@@ -19,7 +19,18 @@ full control API.
   and coloured hot cues, waveform zoom, headphone pre-listen, smart playlists, configurable
   browser columns.
 - Analysis: tempo with variable-tempo grids, downbeat, musical key and loudness (auto-gain), run
-  once per track on first load.
+  once per track on first load; grids follow drifting tempo; tracks load at the first sound or
+  your own main cue.
+- Metadata safety: per-field edit history with undo, imports that leave hand-edited fields alone,
+  a 30-day trash for deleted tracks (API and command line for now). Audio files are never written.
+- Moving in and out: whole-library import/export as DJ library XML, M3U8 playlists
+  ([docs/INTERCHANGE.md](docs/INTERCHANGE.md)).
+- Export check: names the files a club player will not read before you leave home, and can put a
+  24-bit copy on the stick instead.
+- Effects: chains of up to eight effects in any order per deck, master, microphone and sampler.
+- Library tools: cues that follow a grid change, selective removal of analysis, duplicate finder
+  with merge, trash and edit history.
+- Keyboard: customisable shortcuts with two-handed defaults ([docs/SHORTCUTS.md](docs/SHORTCUTS.md)).
 - Decks: MP3, AAC, FLAC, WAV, AIFF; scrolling three-band waveforms with beat grid; cue, hot cues,
   loops, beat jump, tempo, beat sync, scratch and nudge; key lock and key shift; quantise; slip;
   reverse.
@@ -51,6 +62,8 @@ full control API.
 - Skins: the whole UI is drawn from declarative skin files ([docs/SKINS.md](docs/SKINS.md));
   two- and four-deck default layouts, one example skin, switchable while running.
 - Panels for settings, sampler, MIDI learn and track details.
+- Free-form skins on macOS: shaped transparent windows and detachable floating modules (try
+  the `orbit` skin). Windows and Linux still use one rectangular window.
 
 ## Goals
 - **Stable.** The audio path never blocks; the engine runs as its own process.

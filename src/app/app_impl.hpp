@@ -12,6 +12,8 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -21,6 +23,8 @@
 #include "deckhand/app/api_bridge.hpp"
 #include "deckhand/app/capi.h"
 #include "deckhand/app/controls.hpp"
+#include "deckhand/app/keymap.hpp"
+#include "deckhand/app/stems_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/grid_edit.hpp"
@@ -32,6 +36,7 @@
 #include "deckhand/library/library.hpp"
 #include "deckhand/library/palette.hpp"
 #include "deckhand/log/log.hpp"
+#include "deckhand/skin/windows.hpp"
 #include "deckhand/midi/controller.hpp"
 #include "deckhand/services/track_analysis.hpp"
 #include "deckhand/services/usb_export.hpp"
@@ -108,7 +113,7 @@ struct DeckInfo {
 };
 
 struct Job {
-  enum Kind { Load, Reattach, AddFile, Import, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
+  enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
@@ -169,6 +174,39 @@ struct SyncSummary {
   int skipped = 0;             // files of other devices the last run could not use (passphrase mismatch)
 };
 
+// One window of the UI. In single-window mode these exist too (they hold the arrangement of the modules that are
+// docked into the one window); with a multi-window shell each is a native window.
+struct Win {
+  std::uint32_t id = 0;
+  std::string name;   // skin window id ("main", "four", "browser") or "panel"
+  std::string role;   // main, browser, ... or the panel kind
+  bool panel = false; // the application panel window (settings, ...)
+  int skin_index = -1;
+  skin::WinState st;  // persisted per skin: position, user scale, size, visibility, stacking, docked-to
+  float pt_w = 0, pt_h = 0;               // content size the core wants, points
+  std::uint32_t move_seq = 1;
+  float px_w = 0, px_h = 0, backing = 1;  // as the shell reported them
+  bool reported = false;                  // the shell told us where the window is
+  bool placed = false;                    // the core chose or restored the position (a position the shell merely made up does not count)
+  ui::Input raw;                          // pointer state of this window (points)
+  std::unique_ptr<ui::SkinView> view;
+  skin::WindowShape shape;
+  bool shape_built = false;
+  std::vector<dh_vertex> vtx;
+  std::vector<std::uint32_t> idx;
+  std::vector<dh_draw_cmd> cmds;
+  dh_frame frame{};
+  bool popup = false;                     // panel anchored to a control: closes when it loses focus
+  bool has_anchor = false;
+  float anchor_x = 0, anchor_y = 0;       // desktop point the pop-up hangs from
+  bool focused = false;
+  bool in_drag = false;                   // moved by a core-driven drag: ignore the shell's move echoes
+  bool dirty = false;
+  double dirty_at = 0;
+  std::string title;
+  float user_scale() const { return st.scale; }
+};
+
 // A single-line text field shared by the overlays: the focused one receives typed text.
 struct Field {
   std::string text;
@@ -195,12 +233,40 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   }
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
   void pointer(dh_ptr_kind kind, float x, float y, int clicks);
-  void scroll(float dy) { raw_.scroll += dy / scale_; }
+  void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
   void key(dh_key key, std::uint32_t mods);
   void text(const char* utf8);
+  // Keyboard shortcuts (app_keys.cpp). key_event is the full-fidelity path (physical key, key-up, repeat); it returns true when
+  // a shortcut took the key, and the shell must then not also send its text. key() and text() stay for shells that only know those.
+  bool key_event(std::uint32_t physical, std::uint32_t character, std::uint32_t mods, bool down, bool repeat);
+  void key_release_all();
+  // For the API: the effective keymap as JSON, and replacing the user's overrides (a .dhkeys text; "" resets to the defaults).
+  std::string keymap_json();
+  bool keymap_set_user(const std::string& dhkeys_text, std::vector<std::string>& warnings, std::string& error);
+  std::string api_keymap_json() override { return keymap_json(); }
+  bool api_keymap_set(const std::string& t, std::vector<std::string>& w, std::string& e) override { return keymap_set_user(t, w, e); }
+  StemService* api_stems() override { return stems_.get(); }
   void open_file(const std::string& path, float x, float y);
   void audio_route() { audio_recheck_ = true; }
   const dh_frame* frame();
+
+  // ---- multi-window shells (app_windows.cpp) ----
+  void set_capabilities(std::uint32_t caps) { caps_ = caps; }
+  void begin_frame(double dt);
+  std::uint32_t window_list(dh_window_info* out, std::uint32_t cap);
+  void window_display(std::uint32_t id, float w_px, float h_px, float backing);
+  const dh_frame* window_frame(std::uint32_t id);
+  const dh_frame* end_frame();
+  void window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks);
+  void window_scroll(std::uint32_t id, float dy);
+  void window_open_file(std::uint32_t id, const std::string& path, float x, float y);
+  dh_hit hit_test(std::uint32_t id, float x, float y);
+  void window_drag(std::uint32_t id, dh_drag_kind kind, dh_drag_phase phase, float gx, float gy, std::uint32_t mods);
+  void window_event(std::uint32_t id, dh_window_event kind, float a, float b);
+  void window_set_visible(std::uint32_t id, bool visible);
+  void windows_reset();
+  std::string api_debug_windows() override;
+  std::string api_debug_hit(const std::string& window, float x, float y) override;
 
   // ApiHost (called from API threads)
   IEngine& api_engine() override { return *engine_; }
@@ -219,7 +285,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     j.deck = deck >= 0 && !engine_->deck(deck).playing ? deck : -1;
     post(j);
   }
-  bool api_export(const std::string& destination, std::int64_t playlist_id, std::string& error) override {
+  std::string api_export_report() override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return last_export_report_;
+  }
+  bool api_export(const std::string& destination, std::int64_t playlist_id, std::string& error, bool convert_incompatible,
+                  const std::string& player_profile) override {
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       if (exporting_) {
@@ -232,6 +303,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     j.kind = Job::Export;
     j.path = destination;
     j.track_id = playlist_id;
+    j.flag = convert_incompatible;
+    j.text = player_profile;
     post(j);
     return true;
   }
@@ -382,18 +455,29 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
   void commit_settings();
   std::string export_what_();
   void draw_overlays();
+  // ---- keyboard shortcuts (app_keys.cpp)
+  void load_keymap();
+  bool save_keymap();
+  bool text_has_keyboard();  // a text field (search, rename, overlay field) is taking typed characters
+  void run_key_call(const KeyCall& c);
+  void do_ui_action(const std::string& name, bool has_value, double value);
+  void draw_shortcuts(const Rect& m);
+  void keys_commit_capture(const KeyChord& chord);
+  void keys_export_cheat_sheet();
   void draw_settings(const Rect& m);
   void draw_sampler(const Rect& m);
   void draw_learn(const Rect& m);
   void draw_tags(const Rect& m);
   void draw_relink(const Rect& m);
+  void draw_tools(const Rect& m);  // app_tools.cpp: stem models, trash, edit history, duplicates
+  void tools_reload();
   void draw_export_menu(const Rect& m);
   void draw_add_menu(const Rect& m);
   void draw_cue_edit(const Rect& m);
@@ -414,6 +498,38 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void draw_controller_section(float x, float& y, float rw);
   bool choose_folder(const std::string& title, std::string& out);
   static std::string host_name();
+
+  // ---- windows and modules (app_windows.cpp) -------------------------------------------
+  bool multi() const { return (caps_ & DH_CAP_MULTI_WINDOW) != 0; }
+  void sync_windows();
+  Win* find_win(std::uint32_t id);
+  Win* find_win_role(const std::string& role);
+  void bind_window(Win& w, int skin_index);
+  void load_win_state(Win& w);
+  void save_win_state(Win& w);
+  void mark_dirty(Win& w) {
+    w.dirty = true;
+    w.dirty_at = now_;
+  }
+  void place_modules();
+  Rect win_frame_rect(const Win& w) const { return {w.st.x, w.st.y, w.pt_w, w.pt_h}; }
+  float win_eff_scale(const Win& w) const;
+  void ensure_shape(Win& w);
+  void do_window_action(const std::string& action);
+  void set_module_visible(const std::string& role, int how);  // 0 hide, 1 show, 2 toggle
+  bool module_visible(const std::string& role) const;
+  bool module_known(const std::string& role) const;
+  static const char* panel_role(Panel p);
+  void sync_panel_window();
+  void draw_window_pass(Win& w);
+  void draw_panel_window(Win& w);
+  void compose_single();
+  void serve_debug_requests();
+  std::string run_on_ui(std::function<std::string()> fn);
+  void prepare_frame();
+  void collect_uploads(std::vector<dh_tex_upload>& uploads, std::vector<std::uint32_t>& releases);
+  Rect panel_size(float w, float h, std::string& title);
+  void draw_panel_body(const Rect& m, const std::string& title);
 
   // ---- legacy code-drawn fallback (app_legacy.cpp) ---------------------------------------
   void draw_legacy();
@@ -437,6 +553,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::unique_ptr<HidIO> hid_;
   std::unique_ptr<HubApi> hub_;
   std::thread signal_thread_;
+  std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   std::unique_ptr<ApiBridge> api_;
   std::unique_ptr<StreamBridge> stream_;
   gfx::DrawList dl_;
@@ -461,6 +578,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool input_stereo_ = false;             // audio.input_stereo
   float talk_depth_ = -12.0f;             // audio.mic_depth, dB
   bool importing_ = false, exporting_ = false;
+  std::string last_export_report_;  // JSON of the last export's compatibility check; state_mutex_
   std::atomic<bool> rows_dirty_{true};
   std::atomic<bool> audio_recheck_{false};
 
@@ -540,6 +658,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<std::string> bcols_;                   // shown columns, in order
   std::map<std::string, float> bwidth_;              // user widths: px, or weight for the flexible columns
   bool bcols_loaded_ = false, key_musical_ = false, compat_on_ = false;
+  std::atomic<bool> settings_synced_{false};  // set by the sync worker: reload the browser settings
   std::int64_t compat_ref_id_ = 0;
   unsigned frame_count_ = 0;
   std::set<int> multi_;                              // selected row indices (browse_mutex_)
@@ -582,12 +701,46 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool import_ok_ = false;
   float width_px_ = 1280, height_px_ = 800, scale_ = 1, inset_[4] = {0, 0, 0, 0};
   bool touch_ = false;
+  int tools_tab_ = 0, tools_dup_left_ = 0, tools_dup_confirm_ = -1;
+  std::vector<StemModelRow> tools_models_;
+  std::vector<DeletedTrack> tools_trash_;
+  std::vector<TrackEditRecord> tools_edits_;
+  std::vector<DuplicateGroup> tools_dups_;
+  std::string tools_licence_id_, tools_install_seen_;
   std::string status_note_;  // UI thread; shown via set_status on the next frame
   double now_ = 0;
   DeckView views_[kMaxDecks];
   MixerView mixer_;
   DeckInfo info_[kMaxDecks];
   SamplerView samplers_[kSamplerSlots];
+
+  // ---- windows
+  std::uint32_t caps_ = 0;  // DH_CAP_* the shell announced (0 = one rectangular window)
+  std::vector<std::unique_ptr<Win>> wins_;
+  std::uint32_t next_win_id_ = 1;
+  int z_counter_ = 1;
+  unsigned skin_gen_ = 0, arr_gen_ = ~0u;  // bumped by use_skin(); the arrangement follows
+  std::string arr_variant_;
+  Win* cur_win_ = nullptr;   // the window being drawn (null: the single window)
+  float fit_ = 1;            // single-window fallback: uniform shrink of the docked canvas
+  bool any_down_ = false;    // a pointer button is down in some window
+  std::mutex dbg_mutex_;
+  std::vector<std::function<void()>> dbg_queue_;
+  dh_frame end_frame_{};
+  std::vector<dh_tex_upload> end_uploads_;
+  std::vector<std::uint32_t> end_releases_;
+  bool arrangement_reset_ = false;         // windows_reset(): ignore the saved arrangement while rebuilding
+  bool panel_anchor_valid_ = false;        // the open pop-up hangs from this desktop point
+  float panel_anchor_x_ = 0, panel_anchor_y_ = 0;
+  struct DragSession {                     // a core-driven window move or resize
+    bool active = false, alone = false;
+    std::uint32_t win = 0;
+    dh_drag_kind kind = DH_DRAG_MOVE;
+    float gx = 0, gy = 0, start_scale = 1;
+    skin::Frame start;
+    std::string corner, attach;
+    std::vector<std::pair<std::uint32_t, skin::Point>> group;  // windows that move along, with their start positions
+  } drag_;
 
   std::unique_ptr<ui::SkinView> skin_;
   ui::Theme theme_ = ui::Theme::defaults();
@@ -603,6 +756,23 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool export_other_ = false;  // the last entry of the export menu is "Other folder..." (needs choose_folder)
   Field* focus_ = nullptr;  // focused overlay field
   Field f_period_, f_port_, f_obs_host_, f_obs_port_, f_obs_source_, f_search_learn_;
+  Keymap keymap_;                       // keymap_mutex_
+  std::mutex keymap_mutex_;
+  std::string keymap_user_path_, keymap_warnings_;
+  std::string swallow_text_;            // the character of a key a shortcut took: its text event must not type it
+  struct KeysUi {
+    Field search;
+    std::string capture_control;        // the action being rebound ("" = none)
+    KeyAction capture_action;
+    bool capture_add = false;           // add a chord instead of replacing
+    bool have_pending = false;          // a chord that conflicts, waiting for replace / cancel
+    KeyChord pending;
+    KeyContext pending_ctx = KeyContext::Global;
+    std::string pending_other;          // what it is bound to now
+    std::string note;
+    bool confirm_reset = false;
+    float scroll = 0, content = 0;
+  } keys_ui_;
   Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_, f_sync_pass_;
   Field* last_focus_ = nullptr;
   std::map<std::string, std::string> sv_;  // settings shown in the settings panel

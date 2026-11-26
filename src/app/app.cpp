@@ -4,6 +4,8 @@
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
 
+#include <cctype>
+
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -57,6 +59,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   talk_depth_ = std::clamp(static_cast<float>(std::atof(lib_->setting("audio.mic_depth", "-12").c_str())), -24.0f, 0.0f);
   variant_ = lib_->setting("ui.layout", "main") == "four" ? "four" : "main";
   load_prep_settings();
+  load_keymap();
   preview_master_ = lib_->setting("preview.master", "0") == "1";
 
   std::vector<std::string> folders;
@@ -106,6 +109,11 @@ App::App(const dh_platform& platform, const dh_config& config)
     post(j);
   }
 
+  stems_ = std::make_unique<StemService>(data_dir_, resource_dir_, [this] {
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (engine_->deck(i).playing) return true;
+    return false;
+  });
   api_ = std::make_unique<ApiBridge>(*this, data_dir_);
   stream_ = std::make_unique<StreamBridge>(*engine_, data_dir_, [this](int deck, TrackRow& row) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -130,6 +138,7 @@ App::App(const dh_platform& platform, const dh_config& config)
 
 App::~App() {
   api_.reset();  // stop outside callers first
+  stems_.reset();
   stream_.reset();
   quit_ = true;
   job_cv_.notify_all();
@@ -410,6 +419,13 @@ void App::control_main() {
           decks_[e.deck].hot_label[e.slot].clear();
           decks_[e.deck].hot_color[e.slot] = -1;
         }
+      } else if (e.type == EventType::CueSet) {  // the main cue point is the track's load cue from now on
+        const DeckView dv = engine_->deck(e.deck);
+        if (dv.sample_rate > 0) {
+          j.kind = Job::SaveMainCue;
+          j.ms = e.frame / dv.sample_rate * 1000.0;
+          post(j);
+        }
       }
     }
     DeckView views[kMaxDecks];
@@ -551,14 +567,23 @@ void App::run_job(Library& lib, const Job& j) {
       set_status(T("status.imported", {{"added", s.tracks_added}, {"updated", s.tracks_updated}, {"playlists", s.playlists}}));
       break;
     }
+    case Job::SaveMainCue: lib.set_main_cue_ms(j.track_id, j.ms); break;
     case Job::SaveHotCue: lib.set_hot_cue(j.track_id, j.slot, j.ms, j.ms_end); break;
     case Job::ClearHotCue: lib.clear_hot_cue(j.track_id, j.slot); break;
     case Job::SaveGrid:
       if (j.ms >= 0) {  // an edited grid: sections, the track's tempo, and the lock that keeps analysis away from it
-        lib.replace_beatgrid(j.track_id, j.grid);
-        lib.set_bpm(j.track_id, j.ms);
+        // One journal batch (undoable) for grid, tempo and lock. Cues are only proposed here (setting cues_follow_grid:
+        // ask | always | never): moving them needs the API call (POST .../cues/follow-grid) until the panel has a confirm.
+        const CueFollow mode = cue_follow_from(lib.setting("cues_follow_grid", "ask"));
+        const GridCommit c = lib.commit_grid(j.track_id, j.grid, j.ms, j.flag, mode == CueFollow::Never ? CueFollow::Never : CueFollow::Ask);
+        if (!c.proposal.moves.empty()) {
+          lib.set_setting("cues_follow_pending", std::to_string(j.track_id) + ":" + std::to_string(c.batch_id));
+          set_status(std::to_string(c.proposal.moves.size()) + " cues sit on the old grid; move them with the cues/follow-grid API call (edit batch " +
+                     std::to_string(c.batch_id) + ")");
+        }
+      } else {
+        lib.set_grid_locked(j.track_id, j.flag);
       }
-      lib.set_grid_locked(j.track_id, j.flag);
       break;
     case Job::SaveMemCues: lib.replace_memory_cues(j.track_id, j.cues); break;
     case Job::SaveHotStyle: {
@@ -579,6 +604,8 @@ void App::run_job(Library& lib, const Job& j) {
       }
       UsbExportRequest req;
       req.destination = j.path;
+      req.convert_incompatible = j.flag || lib.setting("export.convert_incompatible") == "1";
+      req.player_profile = j.text.empty() ? lib.setting("export.player_profile") : j.text;
       if (j.track_id > 0) req.playlist_ids.push_back(j.track_id);
       else if (j.track_id < 0) req.smart_playlist_ids.push_back(-j.track_id);  // a smart playlist, sent negative
       UsbExportResult res;
@@ -591,9 +618,14 @@ void App::run_job(Library& lib, const Job& j) {
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         exporting_ = false;
+        if (!res.report_json.empty())
+          last_export_report_ = "{\"report\":" + res.report_json + ",\"converted\":" + std::to_string(res.converted) +
+                                ",\"remaining_will_not_play\":" + std::to_string(res.remaining_will_not_play) + "}";
       }
       if (!ok) set_status(T("status.export_failed", {{"message", error}}));
       else if (res.missing_files) set_status(T("status.exported_missing", {{"tracks", res.tracks}, {"playlists", res.playlists}, {"missing", res.missing_files}}));
+      else if (res.converted > 0 || res.remaining_will_not_play > 0)
+        set_status(T("status.exported_report", {{"tracks", res.tracks}, {"converted", res.converted}, {"remaining", res.remaining_will_not_play}, {"path", j.path}}));
       else set_status(T("status.exported", {{"tracks", res.tracks}, {"playlists", res.playlists}, {"path", j.path}}));
       break;
     }
@@ -698,6 +730,7 @@ void App::sync_job(Library& lib, bool run) {
     set_status(T("status.sync_failed", {{"message", r.error}}));
   } else if (r.records_written > 0 || r.records_applied > 0) {
     rows_dirty_ = true;
+    if (r.records_applied > 0) settings_synced_ = true;
     set_status(T("status.synced", {{"sent", r.records_written}, {"files", r.records_applied}}));
   }
 }
@@ -760,6 +793,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   std::optional<double> gain = lib.gain_db(track_id);
   if (grid.empty() || !gain) {  // not analysed yet: do it once and keep the result
     const TrackAnalysis a = analyse_track(*audio);
+    EditScope analysis_scope("analysis");  // what is stored below is DeckHand's own result, not a user edit
+    if (a.has_audible) lib.set_analysis_cues(track_id, a.suggested_cue_ms, a.first_audible_ms);
     if (grid.empty() && a.has_grid && !grid_locked) {  // a locked grid is never replaced by analysis
       grid = a.grid;
       lib.replace_beatgrid(track_id, grid);
@@ -777,6 +812,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     rows_dirty_ = true;
     DH_LOG(Info, "analysed %s: %.2f BPM, key %s, gain %+.1f dB", row->title.c_str(), a.bpm, a.key.c_str(), a.gain_db);
   }
+  loaded->cue_point = initial_cue_ms(lib, track_id, *audio) / 1000.0 * sr;
   for (const BeatSection& b : grid) {
     loaded->grid.push_back({b.first_beat_ms / 1000.0 * sr, b.bpm, b.bar_beat});
   }
@@ -922,8 +958,8 @@ void App::load_selected(int deck) {
 
 // ---- input ----------------------------------------------------------------------------
 void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
-  raw_.x = x / scale_;
-  raw_.y = y / scale_;
+  raw_.x = x / (scale_ * fit_);
+  raw_.y = y / (scale_ * fit_);
   if (kind == DH_PTR_DOWN) {
     raw_.down = raw_.pressed = true;
     raw_.clicks = clicks;
@@ -962,7 +998,10 @@ void App::move_selection(int steps) {  // browse_mutex_ held
 void App::key(dh_key key, std::uint32_t mods) {
   if (focus_ && field_key(key)) return;  // an overlay text field has the keyboard
   if (panel_ != Panel::None) {
-    if (key == DH_KEY_ESCAPE) close_panel();
+    if (key == DH_KEY_ESCAPE) {
+      if (panel_ == Panel::Shortcuts && !keys_ui_.capture_control.empty()) keys_ui_.capture_control.clear();
+      else close_panel();
+    }
     return;
   }
   std::int64_t load_id = 0;
@@ -1035,6 +1074,16 @@ void App::key(dh_key key, std::uint32_t mods) {
 
 void App::text(const char* utf8) {
   if (!utf8 || !*utf8 || static_cast<unsigned char>(*utf8) < 0x20) return;
+  if (!swallow_text_.empty()) {  // the text event of a key a shortcut already took (shells that send both)
+    const std::string typed = utf8;
+    std::string key = swallow_text_;
+    swallow_text_.clear();
+    const auto fold = [](std::string s) {
+      for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return s;
+    };
+    if (fold(typed) == fold(key)) return;
+  }
   if (focus_) {
     if (focus_->text.size() < 200) focus_->text += utf8;
     return;
@@ -1055,7 +1104,7 @@ void App::text(const char* utf8) {
 }
 
 void App::open_file(const std::string& path, float x, float y) {
-  const float px = x / scale_, py = y / scale_;
+  const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
   if (panel_ == Panel::Sampler && x >= 0) {  // dropped on a sampler slot
     for (int i = 0; i < kSamplerSlots; ++i) {
       if (sampler_slot_rect_[i].contains(px, py)) {
@@ -1084,8 +1133,8 @@ void App::open_file(const std::string& path, float x, float y) {
       }
     }
     // Before the first layout, or off any deck widget in the upper part of the window: left half = deck A.
-    if (j.deck < 0 && py < (height_px_ / scale_) * 0.5f && (!skin_ || skin_->current().widgets.empty()))
-      j.deck = px < (width_px_ / scale_) / 2 ? 0 : 1;
+    if (j.deck < 0 && py < (height_px_ / (scale_ * fit_)) * 0.5f && (!skin_ || skin_->current().widgets.empty()))
+      j.deck = px < (width_px_ / (scale_ * fit_)) / 2 ? 0 : 1;
   }
   if (j.deck >= 0 && engine_->deck(j.deck).playing) j.deck = -1;
   post(j);
@@ -1171,8 +1220,11 @@ void App::refresh_rows() {
   }
 }
 
-const dh_frame* App::frame() {
+// Everything a frame needs before any pixel is drawn: test aids, status, library rows, one consistent snapshot of the
+// engine and deck state. Shared by the single-window frame() and the multi-window begin_frame().
+void App::prepare_frame() {
   now_ = now_seconds();
+  swallow_text_.clear();
   if (frame_count_ < 900 && ++frame_count_ > 90 && panel_ == Panel::None) {  // test aid: DECKHAND_OPEN_PANEL=columns|smart|smart-new|cue1|settings opens that overlay once, for screenshots
     if (const char* want = std::getenv("DECKHAND_OPEN_PANEL")) {
       const std::string w = want;
@@ -1189,11 +1241,7 @@ const dh_frame* App::frame() {
     status_note_.clear();
   }
   if (rows_dirty_.exchange(false)) refresh_rows();
-  const float w = width_px_ / scale_, h = height_px_ / scale_;
-  dl_.begin(width_px_, height_px_, scale_);
-  dl_.rect(0, 0, w, h, theme_.bg);
 
-  // One consistent snapshot of the engine and deck state for the whole frame.
   for (int i = 0; i < kMaxDecks; ++i) views_[i] = engine_->deck(i);
   mixer_ = engine_->mixer();
   for (int i = 0; i < kSamplerSlots; ++i) samplers_[i] = engine_->sampler(i);
@@ -1213,6 +1261,23 @@ const dh_frame* App::frame() {
       rows_dirty_ = true;
     }
   }
+}
+
+const dh_frame* App::frame() {
+  prepare_frame();
+  serve_debug_requests();
+  sync_windows();
+  const bool docked = !multi() && skin_ && skin_->loaded() && !legacy_ && [&] {  // modules shown inside the one window
+    for (const auto& w : wins_)
+      if (!w->panel && w->role != "main" && w->st.visible) return true;
+    return false;
+  }();
+  if (!docked) fit_ = 1;
+  const float eff = scale_ * fit_;
+  const float w = width_px_ / eff, h = height_px_ / eff;
+  dl_.begin(width_px_, height_px_, eff);
+  dl_.rect(0, 0, w, h, theme_.bg);
+
   raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
   in_ = raw_;
   if (overlay_open()) {  // the overlay owns the pointer: the main UI sees it far away and never pressed
@@ -1221,10 +1286,15 @@ const dh_frame* App::frame() {
     in_.clicks = 0;
     in_.scroll = 0;
   }
+  any_down_ = raw_.down;
 
-  if (skin_ && skin_->loaded() && !legacy_) draw_skin_ui();
+  if (docked) compose_single();
+  else if (skin_ && skin_->loaded() && !legacy_) draw_skin_ui();
   else draw_legacy();
+  const float saved_scale = scale_;
+  scale_ = eff;  // the overlays and the pointer bookkeeping below work in the same units the layout does
   draw_overlays();
+  scale_ = saved_scale;
 
   raw_.pressed = raw_.released = false;
   raw_.clicks = 0;
@@ -1248,33 +1318,7 @@ const dh_frame* App::frame() {
   frame_.idx_count = static_cast<std::uint32_t>(dl_.indices().size());
   frame_.cmds = cmds_out_.data();
   frame_.cmd_count = static_cast<std::uint32_t>(cmds_out_.size());
-  uploads_out_.clear();
-  releases_out_ = dl_.take_image_releases();
-  for (const gfx::DrawList::ImageUpload& im : dl_.take_image_uploads()) {  // skin images: whole RGBA textures
-    dh_tex_upload u{};
-    u.id = im.id;
-    u.tex_w = u.w = static_cast<std::uint32_t>(im.width);
-    u.tex_h = u.h = static_cast<std::uint32_t>(im.height);
-    u.fmt = DH_TEX_RGBA8;
-    u.stride = u.tex_w * 4;
-    u.pixels = im.pixels;
-    uploads_out_.push_back(u);
-  }
-  int y0 = 0, y1 = 0;
-  if (dl_.atlas_dirty(y0, y1)) {
-    upload_.id = 1;
-    upload_.tex_w = gfx::DrawList::kAtlasWidth;
-    upload_.tex_h = gfx::DrawList::kAtlasHeight;
-    upload_.fmt = DH_TEX_A8;
-    upload_.x = 0;
-    upload_.y = static_cast<std::uint32_t>(y0);
-    upload_.w = gfx::DrawList::kAtlasWidth;
-    upload_.h = static_cast<std::uint32_t>(y1 - y0);
-    upload_.stride = gfx::DrawList::kAtlasWidth;
-    upload_.pixels = dl_.atlas() + static_cast<std::size_t>(y0) * gfx::DrawList::kAtlasWidth;
-    uploads_out_.push_back(upload_);
-    dl_.clear_atlas_dirty();
-  }
+  collect_uploads(uploads_out_, releases_out_);
   frame_.uploads = uploads_out_.empty() ? nullptr : uploads_out_.data();
   frame_.upload_count = static_cast<std::uint32_t>(uploads_out_.size());
   frame_.releases = releases_out_.empty() ? nullptr : releases_out_.data();
@@ -1288,6 +1332,38 @@ const dh_frame* App::frame() {
     frame_.wants_text_input = search_focus_ || rename_id_ != 0 || focus_ != nullptr;
   }
   return &frame_;
+}
+
+// Textures the shell must create, update or destroy before it draws the frame(s): new skin images (whole RGBA textures)
+// and the dirty rows of the glyph atlas. One namespace for all windows.
+void App::collect_uploads(std::vector<dh_tex_upload>& uploads, std::vector<std::uint32_t>& releases) {
+  uploads.clear();
+  releases = dl_.take_image_releases();
+  for (const gfx::DrawList::ImageUpload& im : dl_.take_image_uploads()) {
+    dh_tex_upload u{};
+    u.id = im.id;
+    u.tex_w = u.w = static_cast<std::uint32_t>(im.width);
+    u.tex_h = u.h = static_cast<std::uint32_t>(im.height);
+    u.fmt = DH_TEX_RGBA8;
+    u.stride = u.tex_w * 4;
+    u.pixels = im.pixels;
+    uploads.push_back(u);
+  }
+  int y0 = 0, y1 = 0;
+  if (dl_.atlas_dirty(y0, y1)) {
+    upload_.id = 1;
+    upload_.tex_w = gfx::DrawList::kAtlasWidth;
+    upload_.tex_h = gfx::DrawList::kAtlasHeight;
+    upload_.fmt = DH_TEX_A8;
+    upload_.x = 0;
+    upload_.y = static_cast<std::uint32_t>(y0);
+    upload_.w = gfx::DrawList::kAtlasWidth;
+    upload_.h = static_cast<std::uint32_t>(y1 - y0);
+    upload_.stride = gfx::DrawList::kAtlasWidth;
+    upload_.pixels = dl_.atlas() + static_cast<std::size_t>(y0) * gfx::DrawList::kAtlasWidth;
+    uploads.push_back(upload_);
+    dl_.clear_atlas_dirty();
+  }
 }
 
 }  // namespace deckhand
@@ -1320,10 +1396,35 @@ void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, i
 void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }
 void dh_app_text(dh_app* app, const char* utf8) { app->app.text(utf8); }
+bool dh_app_key_event(dh_app* app, uint32_t physical, uint32_t character, uint32_t mods, bool is_down, bool is_repeat) {
+  return app->app.key_event(physical, character, mods, is_down, is_repeat);
+}
+void dh_app_key_release_all(dh_app* app) { app->app.key_release_all(); }
 void dh_app_open_file(dh_app* app, const char* path, float x, float y) {
   if (path) app->app.open_file(path, x, y);
 }
 void dh_app_audio_route(dh_app* app) { app->app.audio_route(); }
 const dh_frame* dh_app_frame(dh_app* app, double) { return app->app.frame(); }
+
+void dh_app_set_capabilities(dh_app* app, uint32_t caps) { app->app.set_capabilities(caps); }
+void dh_app_begin_frame(dh_app* app, double dt) { app->app.begin_frame(dt); }
+uint32_t dh_app_windows(dh_app* app, dh_window_info* out, uint32_t cap) { return app->app.window_list(out, cap); }
+void dh_app_window_display(dh_app* app, uint32_t window, float w, float h, float backing) { app->app.window_display(window, w, h, backing); }
+const dh_frame* dh_app_window_frame(dh_app* app, uint32_t window) { return app->app.window_frame(window); }
+const dh_frame* dh_app_end_frame(dh_app* app) { return app->app.end_frame(); }
+void dh_app_window_pointer(dh_app* app, uint32_t window, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
+  app->app.window_pointer(window, kind, x, y, clicks);
+}
+void dh_app_window_scroll(dh_app* app, uint32_t window, float, float, float, float dy) { app->app.window_scroll(window, dy); }
+void dh_app_window_open_file(dh_app* app, uint32_t window, const char* path, float x, float y) {
+  if (path) app->app.window_open_file(window, path, x, y);
+}
+dh_hit dh_app_hit_test(dh_app* app, uint32_t window, float x, float y) { return app->app.hit_test(window, x, y); }
+void dh_app_window_drag(dh_app* app, uint32_t window, dh_drag_kind kind, dh_drag_phase phase, float gx, float gy, uint32_t mods) {
+  app->app.window_drag(window, kind, phase, gx, gy, mods);
+}
+void dh_app_window_event(dh_app* app, uint32_t window, dh_window_event kind, float a, float b) { app->app.window_event(window, kind, a, b); }
+void dh_app_window_set_visible(dh_app* app, uint32_t window, bool visible) { app->app.window_set_visible(window, visible); }
+void dh_app_windows_reset(dh_app* app) { app->app.windows_reset(); }
 
 }  // extern "C"

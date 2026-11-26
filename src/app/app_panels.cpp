@@ -81,6 +81,11 @@ bool App::field_key(dh_key key) {
 void App::close_panel() {
   if (panel_ == Panel::Settings) commit_settings();
   if (panel_ == Panel::Learn) hub_->learn_cancel();
+  if (panel_ == Panel::Shortcuts) {
+    keys_ui_.capture_control.clear();
+    keys_ui_.have_pending = false;
+    keys_ui_.confirm_reset = false;
+  }
   panel_ = Panel::None;
   focus_ = nullptr;
 }
@@ -140,6 +145,14 @@ void App::begin_export_menu() {
 
 void App::open_panel(Panel p) {
   if (panel_ == Panel::Settings && p != Panel::Settings) commit_settings();
+  panel_anchor_valid_ = false;
+  if (cur_win_ && cur_win_->view && cur_win_->st.have_pos) {  // a pop-up hangs from the control that opened it
+    const skin::Rect r = cur_win_->view->last_press_rect();
+    const float k = win_eff_scale(*cur_win_) / std::max(0.1f, cur_win_->backing);
+    panel_anchor_x_ = cur_win_->st.x + r.x * k;
+    panel_anchor_y_ = cur_win_->st.y + r.bottom() * k + 2;
+    panel_anchor_valid_ = true;
+  }
   panel_ = p;
   panel_fresh_ = true;
   panel_scroll_ = 0;
@@ -168,6 +181,11 @@ void App::open_panel(Panel p) {
       break;
     }
     case Panel::Export: begin_export_menu(); break;
+    case Panel::Tools: tools_reload(); break;
+    case Panel::Shortcuts:
+      keys_ui_ = KeysUi();
+      key_release_all();
+      break;
     case Panel::Learn: {
       learn_list_.clear();
       learn_action_.clear();
@@ -251,21 +269,9 @@ void App::commit_settings() {
   if (sv_["sync.folder"] != old_folder) post_kind(Job::SyncInfo);
 }
 
-void App::draw_overlays() {
-  ov_ = raw_;
-  if (panel_fresh_) {  // the click that opened the panel must not reach it
-    ov_.pressed = false;
-    ov_.clicks = 0;
-    panel_fresh_ = false;
-  }
-  if (panel_ == Panel::None) return;
-  const ui::Theme& th = theme_;
-  const float w = width_px_ / scale_, h = height_px_ / scale_;
-  const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
-  if (!popup) dl_.rect(0, 0, w, h, rgba(0, 0, 0, 120));
-
+// Natural size and title of the open panel inside a w x h window (the panels shrink to fit small windows).
+Rect App::panel_size(float w, float h, std::string& title) {
   Rect m;
-  std::string title;
   switch (panel_) {
     case Panel::Settings: m = {0, 0, std::min(640.0f, w - 24), std::min(600.0f, h - 24)}; title = T("settings.title"); break;
     case Panel::Sampler: m = {0, 0, std::min(560.0f, w - 24), std::min(420.0f, h - 24)}; title = T("sampler.title"); break;
@@ -274,6 +280,8 @@ void App::draw_overlays() {
     case Panel::Relink: m = {0, 0, std::min(560.0f, w - 24), std::min(250.0f, h - 24)}; title = T("relink.title"); break;
     case Panel::Columns: m = {0, 0, std::min(400.0f, w - 24), std::min(496.0f, h - 24)}; title = T("browser.columns_title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
+    case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
+    case Panel::Shortcuts: m = {0, 0, std::min(700.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
     case Panel::CueEdit:
       m = {0, 0, std::min(430.0f, w - 24), std::min(250.0f, h - 24)};
       title = cue_edit_slot_ >= 0 ? T("cue.edit_hot", {{"slot", cue_edit_slot_ + 1}}) : T("cue.edit_memory");
@@ -291,19 +299,12 @@ void App::draw_overlays() {
     title = T("browser.add_to");
   }
   m.h = std::min(m.h, h - 12);
-  if (panel_ == Panel::Export) {
-    m.x = std::max(8.0f, w - m.w - 8 - inset_[2]);
-    m.y = 34 + inset_[1];
-  } else {
-    m.x = (w - m.w) / 2;
-    m.y = (h - m.h) / 2;
-  }
-  panel_rect_ = m;
+  return m;
+}
 
-  if (ov_.pressed && !m.contains(ov_.x, ov_.y)) {
-    close_panel();
-    return;
-  }
+// Frame, title, close button and content of the open panel inside `m`.
+void App::draw_panel_body(const Rect& m, const std::string& title) {
+  const ui::Theme& th = theme_;
   dl_.rrect(m.x - 1, m.y - 1, m.w + 2, m.h + 2, 8, with_alpha(th.accent, 160));
   dl_.rrect(m.x, m.y, m.w, m.h, 8, th.panel);
   const std::string head = skin_->fit(title, 14, 1, m.w - 70);
@@ -322,6 +323,36 @@ void App::draw_overlays() {
   else if (panel_ == Panel::Columns) draw_columns_panel(m);
   else if (panel_ == Panel::Smart) draw_smart_editor(m);
   else if (panel_ == Panel::Relink) draw_relink(m);
+  else if (panel_ == Panel::Shortcuts) draw_shortcuts(m);
+  else if (panel_ == Panel::Tools) draw_tools(m);
+}
+
+void App::draw_overlays() {
+  ov_ = raw_;
+  if (panel_fresh_) {  // the click that opened the panel must not reach it
+    ov_.pressed = false;
+    ov_.clicks = 0;
+    panel_fresh_ = false;
+  }
+  if (panel_ == Panel::None) return;
+  const float w = width_px_ / scale_, h = height_px_ / scale_;
+  const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
+  if (!popup) dl_.rect(0, 0, w, h, rgba(0, 0, 0, 120));
+  std::string title;
+  Rect m = panel_size(w, h, title);
+  if (panel_ == Panel::Export) {
+    m.x = std::max(8.0f, w - m.w - 8 - inset_[2]);
+    m.y = 34 + inset_[1];
+  } else {
+    m.x = (w - m.w) / 2;
+    m.y = (h - m.h) / 2;
+  }
+  panel_rect_ = m;
+  if (ov_.pressed && !m.contains(ov_.x, ov_.y)) {
+    close_panel();
+    return;
+  }
+  draw_panel_body(m, title);
 }
 
 std::string App::export_what_() {
@@ -409,6 +440,20 @@ void App::draw_settings(const Rect& m) {
   float y = body.y + 4 - panel_scroll_;
   const float line = 28;
 
+  ui_heading(x, y, T("settings.keys"));
+  y += 18;
+  if (ui_button({x, y, 260, 24}, T("keys.open"))) {
+    open_panel(Panel::Shortcuts);
+    dl_.pop_clip();
+    return;
+  }
+  y += line;
+  if (ui_button({x, y, 260, 24}, T("tools.open"))) {
+    open_panel(Panel::Tools);
+    dl_.pop_clip();
+    return;
+  }
+  y += line;
   ui_heading(x, y, T("settings.language"));
   y += 18;
   {

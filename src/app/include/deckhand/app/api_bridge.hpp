@@ -3,10 +3,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "deckhand/audio/engine.hpp"
 
 namespace deckhand {
+
+class StemService;
 
 // Arguments of a track-preparation action (grid editing, cues, loops). Which fields an action reads is in docs/API.md.
 struct PrepArgs {
@@ -26,7 +29,11 @@ class ApiHost {
   virtual IEngine& api_engine() = 0;
   virtual bool api_load(int deck, std::int64_t track_id, std::string& error) = 0;
   virtual void api_add_file(const std::string& path, int deck) = 0;  // deck -1 = just add
-  virtual bool api_export(const std::string& destination, std::int64_t playlist_id, std::string& error) = 0;
+  // convert_incompatible / player_profile: the export's compatibility fix and rule table (profile empty = default).
+  virtual bool api_export(const std::string& destination, std::int64_t playlist_id, std::string& error,
+                          bool convert_incompatible, const std::string& player_profile) = 0;
+  // The compatibility report of the last export as JSON ({"report", "converted", "remaining_will_not_play"}), or empty.
+  virtual std::string api_export_report() { return {}; }
   virtual void api_library_changed() = 0;
   // start = true begins recording the master output; path receives the file in both cases.
   virtual bool api_record(bool start, std::string& path, std::string& error) = 0;
@@ -40,8 +47,22 @@ class ApiHost {
   // error when there is no headphone output and "preview on master" is off.
   virtual bool api_preview_load(std::int64_t track_id, bool play, std::string& error) = 0;
   virtual std::string api_preview_title() = 0;
+  // The effective keyboard shortcuts as JSON, and replacing the user's overrides with a .dhkeys text ("" resets them).
+  // Defaults: "not available".
+  virtual std::string api_keymap_json() { return {}; }
+  virtual bool api_keymap_set(const std::string& dhkeys_text, std::vector<std::string>& warnings, std::string& error) {
+    (void)dhkeys_text; (void)warnings;
+    error = "keyboard shortcuts are not available";
+    return false;
+  }
+  // Stem separation (models, queue, cache); null when the host has none.
+  virtual StemService* api_stems() { return nullptr; }
   virtual std::string api_status() = 0;
   virtual std::string api_audio_device() = 0;
+  // Debug (admin scope): the windows the UI has (JSON array) and what a click at (x, y) of a window would do (JSON object).
+  // x and y are window points. Empty = not available. Runs on the UI thread, so the call waits for the next frame.
+  virtual std::string api_debug_windows() { return {}; }
+  virtual std::string api_debug_hit(const std::string& window, float x, float y) { (void)window; (void)x; (void)y; return {}; }
 };
 
 class ApiBridge {

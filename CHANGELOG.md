@@ -6,6 +6,43 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Effect chains: up to eight effects in any order on each deck, the master, the microphone and
+  the sampler, edited without clicks (tails ring out); new isolator, slicer, build-up and one-knob
+  filter; chain presets; controls and REST routes (`/v1/fx/chains/...`). Engine protocol 5.
+- Cues follow the grid: committing a grid change offers to move on-beat cues and loops with it, as
+  one undoable step (`cues_follow_grid` setting). Off-beat cues stay.
+- Selective analysis removal across many tracks (grid, key, loudness, waveform, first sound, stems).
+- Duplicate finder (same audio, or same artist/title/length) with merge of cues, playlists and
+  history into the kept track; removed entries go to the trash; audio files are never touched.
+  Library schema 6.
+- "Library tools" panel: stem models, trash, edit history, duplicates. Keymap over the API.
+- Stem separation groundwork: seamless chunked separation that sums back to the input, a
+  content-keyed disk cache, a background queue that pauses while a deck plays, and a model
+  installer that fetches weights from their authors on the user's request after showing the
+  licence ([docs/STEMS.md](docs/STEMS.md)). No model ships, and no inference runtime is linked
+  yet, so separation does not run.
+- Metadata safety: every tag edit is journalled per field (up to 200 per track) and can be undone
+  singly or as a batch; imports no longer overwrite fields edited by hand unless asked; deleted
+  tracks go to a trash that keeps cues, grid and playlist places for 30 days. Library schema 5.
+  DeckHand never writes to audio files ([docs/BACKUP.md](docs/BACKUP.md)).
+- Library interchange: import and export of the whole library (tags, cues, loops, grids, playlist
+  tree) through the common DJ library XML, and M3U8 playlists in and out
+  ([docs/INTERCHANGE.md](docs/INTERCHANGE.md)). Not yet tried against files from other applications.
+- USB export compatibility check: reports before export which files a club player will not read
+  (for example 32-bit float WAV), and can write a 24-bit copy to the stick instead. The rule table
+  is unverified against hardware ([docs/EXPORT.md](docs/EXPORT.md)).
+- Analysis finds the first audible sound and suggests a load cue on the first downbeat; tracks load
+  at the user's own main cue (now remembered), else at that suggestion (`load_cue_mode` setting).
+- Customisable keyboard shortcuts (`.dhkeys`), two-handed defaults for the whole workflow, a
+  shortcuts panel with rebinding and a printable cheat sheet ([docs/SHORTCUTS.md](docs/SHORTCUTS.md)).
+  macOS and Linux forward full key events; Windows keeps the fixed keys for now. Untested on screen.
+- Sync: grid locks, smart playlists (including rules that name a playlist) and the browser
+  column and key-notation settings now carry between devices.
+- Free-form skins on macOS: transparent, shaped windows whose empty areas let clicks through
+  to the desktop; modules (library, sampler, panels) as separate floating windows with
+  remembered positions, snapping and group dragging, uniform scaling; sliders along a path
+  and arc meters; the `orbit` example skin; optional pop-out library in the default skin.
+  Shells that do not support this keep the single-window layout ([docs/SHELL-WINDOWS.md](docs/SHELL-WINDOWS.md)).
 - Application icon: a ship's helm whose rim is a record. macOS .icns, Windows .ico, Linux
   desktop icons and window icon, an iOS icon set, overlay favicon; `tools/make_icons.sh`
   regenerates everything ([docs/BRAND.md](docs/BRAND.md)).
@@ -106,10 +143,14 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Tempos within 0.05 of a whole number were rounded, drifting about 20 ms over six minutes
+  (174.02 BPM); they now snap only when the drift stays under 3 ms.
 - Windows: minimum window size no longer exceeds the screen at high display scaling; the
   `--screenshot` canvas scales with `DECKHAND_SCALE`; quit on session end stops the helper.
 - Tests: the analysis speed check is a real-time-factor bound; the export test uses its own temp folder.
 - API server: a WebSocket close frame is no longer lost on Windows when the client is still sending.
+- `build-windows.ps1`: an existing build folder keeps its CMake generator, so configuring no
+  longer fails after a newer Visual Studio is installed.
 - Windows paths are no longer stored with a leading slash in the library and sync code.
 - The macOS build script no longer bundles a stale core library after a compile error.
 - iOS: the engine no longer overrides the audio session the shell configures.
