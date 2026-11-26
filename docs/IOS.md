@@ -52,3 +52,5 @@ a way to hand the core an audio device config instead of miniaudio opening one i
 - Core is configured with `-DDECKHAND_WITH_API=OFF` (no OpenSSL/API server on iOS); the app links skin, services, i18n, analysis, export and broadcast libs.
 - `controllers/`, `resources/lang` and `resources/skins` are bundled as folder resources (the core reads them from the bundle root). The real skinned UI now fits portrait with safe areas.
 - Not yet wired: `dh_app_modifiers` (needs a hardware keyboard).
+- App icon: `platform/ios/Assets.xcassets/AppIcon.appiconset` (copied from `design/icon/ios`; light/dark/tinted), `ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon`.
+- SQLite: the core's vendored SQLCipher (CommonCrypto, FTS5) is built for iOS (`dh_sqlcipher`, `-framework Security`); system sqlite is no longer linked. HID is a no-op on iOS.

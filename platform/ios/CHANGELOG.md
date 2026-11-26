@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- App icon asset catalog; link vendored SQLCipher (dh_sqlcipher) instead of system sqlite; merged origin/main
 - Merged skin-driven core: DECKHAND_WITH_API=OFF, new libs linked, skins/lang bundled (controllers were not being bundled before); Bluetooth buttons moved bottom-left
 - Bluetooth: native MIDI pairing sheet and audio route picker overlay; AirPlay allowed in the audio session
 - Swift/UIKit shell: Metal draw-list renderer, CoreText rasteriser, multi-touch, keyboard, safe areas.
