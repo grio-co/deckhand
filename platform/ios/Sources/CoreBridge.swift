@@ -28,6 +28,10 @@ final class CoreBridge {
     func pointer(_ k: dh_ptr_kind, id: UInt32, x: Float, y: Float, clicks: Int32 = 1) { dh_app_pointer(app, k, id, x, y, clicks) }
     func scroll(x: Float, y: Float, dx: Float, dy: Float) { dh_app_scroll(app, x, y, dx, dy) }
     func key(_ k: dh_key, mods: UInt32 = 0) { dh_app_key(app, k, mods) }
+    func keyEvent(_ physical: UInt32, _ ch: UInt32, _ mods: UInt32, _ down: Bool, _ rep: Bool) -> Bool {
+        dh_app_key_event(app, physical, ch, mods, down, rep)
+    }
+    func keysReleased() { dh_app_key_release_all(app) }
     func text(_ s: String) { dh_app_text(app, s) }
     func audioRouteChanged() { dh_app_audio_route(app) }
     func openFile(_ path: String) { dh_app_open_file(app, path, -1, -1) }

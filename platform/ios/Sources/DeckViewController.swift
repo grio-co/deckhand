@@ -9,17 +9,46 @@ final class DeckView: MTKView, UIKeyInput {
     var hasText: Bool { true }
     func insertText(_ text: String) { text == "\n" ? onKey?(DH_KEY_ENTER) : onText?(text) }
     func deleteBackward() { onKey?(DH_KEY_BACKSPACE) }
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    var onKeyEvent: ((_ physical: UInt32, _ character: UInt32, _ mods: UInt32, _ down: Bool, _ repeat: Bool) -> Bool)?
+    var onKeysReleased: (() -> Void)?
+    private var heldKeys = Set<UInt32>()
+
+    private func mods(_ f: UIKeyModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if f.contains(.shift) { m |= UInt32(DH_MOD_SHIFT) }
+        if f.contains(.command) { m |= UInt32(DH_MOD_COMMAND) }
+        if f.contains(.alternate) { m |= UInt32(DH_MOD_ALT) }
+        if f.contains(.control) { m |= UInt32(DH_MOD_CONTROL) }
+        return m
+    }
+    private func handle(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
         var rest = presses
         for p in presses {
             guard let k = p.key else { continue }
+            let usage = UInt32(k.keyCode.rawValue)
+            let ch = k.charactersIgnoringModifiers.unicodeScalars.first.map { UInt32($0.value) } ?? 0
+            let again = down && heldKeys.contains(usage)
+            if down { heldKeys.insert(usage) } else { heldKeys.remove(usage) }
+            if onKeyEvent?(usage, ch, mods(k.modifierFlags), down, again) == true { rest.remove(p); continue }
+            // Not a shortcut: navigation keys go through the plain key path (text arrives through UIKeyInput).
             let map: [UIKeyboardHIDUsage: dh_key] = [.keyboardUpArrow: DH_KEY_UP, .keyboardDownArrow: DH_KEY_DOWN,
                 .keyboardLeftArrow: DH_KEY_LEFT, .keyboardRightArrow: DH_KEY_RIGHT, .keyboardEscape: DH_KEY_ESCAPE,
                 .keyboardTab: DH_KEY_TAB]
-            if let m = map[k.keyCode] { onKey?(m); rest.remove(p) }
+            if down, let m = map[k.keyCode] { onKey?(m); rest.remove(p) }
         }
-        super.pressesBegan(rest, with: event)
+        return rest
     }
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesBegan(handle(presses, down: true), with: event)
+    }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesEnded(handle(presses, down: false), with: event)
+    }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        heldKeys.removeAll(); onKeysReleased?()
+        super.pressesCancelled(presses, with: event)
+    }
+    override func resignFirstResponder() -> Bool { heldKeys.removeAll(); onKeysReleased?(); return super.resignFirstResponder() }
     var keyboardType: UIKeyboardType = .default
     var autocorrectionType: UITextAutocorrectionType = .no
 }
@@ -50,6 +79,8 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         core = CoreBridge(dataDir: FileAccess.documentsURL.path, resourceDir: Bundle.main.resourcePath ?? "")
         deck.onText = { [weak self] in self?.core.text($0) }
         deck.onKey = { [weak self] in self?.core.key($0) }
+        deck.onKeyEvent = { [weak self] p, c, m, d, r in self?.core.keyEvent(p, c, m, d, r) ?? false }
+        deck.onKeysReleased = { [weak self] in self?.core.keysReleased() }
         audio.onRouteChange = { [weak self] in self?.core.audioRouteChanged() }
         files.restoreBookmarks()
         #if DEBUG

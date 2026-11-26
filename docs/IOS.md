@@ -54,3 +54,12 @@ a way to hand the core an audio device config instead of miniaudio opening one i
 - Not yet wired: `dh_app_modifiers` (needs a hardware keyboard).
 - App icon: `platform/ios/Assets.xcassets/AppIcon.appiconset` (copied from `design/icon/ios`; light/dark/tinted), `ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon`.
 - SQLite: the core's vendored SQLCipher (CommonCrypto, FTS5) is built for iOS (`dh_sqlcipher`, `-framework Security`); system sqlite is no longer linked. HID is a no-op on iOS.
+
+## Feature parity with macOS (status)
+The core is shared, so everything drawn by the core is present on iOS; this lists what is verified vs. not.
+- Built into the app and bundled: stems module (`dh_stems`; no ONNX runtime, so separation is unavailable until one is vendored for iOS), keymaps, stem-model manifests, skins, languages, controller maps.
+- Same UI as macOS (verified on the iPad simulator 2026-11-26): decks, mixer/EQ, sampler, library, smart playlists, Library tools, Export USB button, MIC/TALK, effects rows.
+- Hardware keyboard shortcuts: wired (`dh_app_key_event`, key-up and release-all on focus loss); compiled, not exercised yet.
+- Needs touch UI work (core): shortcuts without a keyboard, right-click/hover actions, shift-modifier gestures, drag-drop (use the picker meanwhile), dense toolbars at phone width.
+- Cannot work / differs on iOS: separate engine process (iOS runs the engine in-process), HID controllers (`create_hid_io` is null; MIDI over USB/Bluetooth works), API server (OpenSSL off), multi-window/shaped skins (single window), USB export to arbitrary drives (needs a security-scoped folder from the picker; unverified), on-device stem separation (no ONNX).
+- Mic channel: `NSMicrophoneUsageDescription` added; the audio session is `.playback`, so live mic input needs a `.playAndRecord` switch (open item; the earlier miniaudio session conflict is why the shell owns the session).
