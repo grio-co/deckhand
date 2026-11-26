@@ -1,16 +1,17 @@
 // The single view: forwards input to the core and renders what the core draws.
 import AppKit
+import CDeckHand
 import MetalKit
 
-final class DeckHandView: MTKView, MTKViewDelegate {
+public final class DeckHandView: MTKView, MTKViewDelegate {
   private var core: OpaquePointer?
   private var renderer: Renderer?
   private var lastFrame = CACurrentMediaTime()
 
-  override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  public override var isFlipped: Bool { true }
+  public override var acceptsFirstResponder: Bool { true }
 
-  override init(frame: CGRect, device: MTLDevice?) {
+  public override init(frame: CGRect, device: MTLDevice?) {
     super.init(frame: frame, device: device)
     colorPixelFormat = .bgra8Unorm
     preferredFramesPerSecond = 60
@@ -20,21 +21,36 @@ final class DeckHandView: MTKView, MTKViewDelegate {
                                    owner: self, userInfo: nil))
   }
 
-  required init(coder: NSCoder) { fatalError("not used") }
+  public required init(coder: NSCoder) { fatalError("not used") }
+
+  /// Where DeckHand keeps its data and finds its resources. The defaults suit the standalone app; a host that
+  /// embeds DeckHand passes its own folders (and the helper, if it is not beside the host executable).
+  public struct Configuration {
+    public var dataDir: String?       // nil: ~/Library/Application Support/DeckHand (or portable mode)
+    public var resourceDir: String?   // nil: the main bundle's resources
+    public var engineHelper: String?  // nil: deckhand-engine beside the executable
+    public var logLevel: String?      // error|warn|info|debug|trace; nil: $DECKHAND_LOG or info
+    public init(dataDir: String? = nil, resourceDir: String? = nil, engineHelper: String? = nil, logLevel: String? = nil) {
+      self.dataDir = dataDir; self.resourceDir = resourceDir; self.engineHelper = engineHelper; self.logLevel = logLevel
+    }
+  }
 
   /// Creates the renderer and the core. Returns false if either cannot start.
-  func start() -> Bool {
+  public func start(_ configuration: Configuration = Configuration()) -> Bool {
     guard let device, let renderer = Renderer(device: device, pixelFormat: colorPixelFormat) else {
       NSLog("DeckHand: renderer could not be created")
       return false
     }
     self.renderer = renderer
+    if let helper = configuration.engineHelper { setenv("DECKHAND_ENGINE_HELPER", helper, 1) }
 
     // Portable mode: a file named "portable" beside the app keeps all data next to it.
     let fm = FileManager.default
     let beside = Bundle.main.bundleURL.deletingLastPathComponent()
     let dataDir: String
-    if fm.fileExists(atPath: beside.appendingPathComponent("portable").path) {
+    if let d = configuration.dataDir {
+      dataDir = d
+    } else if fm.fileExists(atPath: beside.appendingPathComponent("portable").path) {
       dataDir = beside.appendingPathComponent("DeckHandData").path
     } else {
       let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -42,8 +58,8 @@ final class DeckHandView: MTKView, MTKViewDelegate {
       dataDir = support.appendingPathComponent("DeckHand").path
     }
     let levels = ["error": 0, "warn": 1, "info": 2, "debug": 3, "trace": 4]
-    let level = levels[ProcessInfo.processInfo.environment["DECKHAND_LOG"] ?? "info"] ?? 2
-    let resources = Bundle.main.resourcePath ?? ""
+    let level = levels[configuration.logLevel ?? ProcessInfo.processInfo.environment["DECKHAND_LOG"] ?? "info"] ?? 2
+    let resources = configuration.resourceDir ?? Bundle.main.resourcePath ?? ""
 
     // list_export_targets stays NULL: the core's own scan of /Volumes is right on macOS.
     var platform = dh_platform(user: nil, rasterise_text: rasteriseText, show_bluetooth_midi: Platform.showBluetooth,
@@ -59,13 +75,13 @@ final class DeckHandView: MTKView, MTKViewDelegate {
     return core != nil
   }
 
-  func shutdown() {
+  public func shutdown() {
     isPaused = true
     if let core { dh_app_destroy(core) }
     core = nil
   }
 
-  func openFile(_ path: String, at point: CGPoint?) {
+  public func openFile(_ path: String, at point: CGPoint?) {
     guard let core else { return }
     let s = scale
     path.withCString { dh_app_open_file(core, $0, point.map { Float($0.x) * s } ?? -1, point.map { Float($0.y) * s } ?? -1) }
@@ -74,11 +90,11 @@ final class DeckHandView: MTKView, MTKViewDelegate {
   private var scale: Float { Float(window?.backingScaleFactor ?? 1) }
 
   // MARK: drawing
-  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+  public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
   private var inFrame = false  // a modal panel opened by the core (folder picker) can re-enter draw
 
-  func draw(in view: MTKView) {
+  public func draw(in view: MTKView) {
     guard !inFrame else { return }
     inFrame = true
     defer { inFrame = false }
@@ -97,12 +113,12 @@ final class DeckHandView: MTKView, MTKViewDelegate {
     let p = convert(event.locationInWindow, from: nil)
     dh_app_pointer(core, kind, 0, Float(p.x) * scale, Float(p.y) * scale, Int32(clicks))
   }
-  override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
-  override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
-  override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
-  override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
+  public override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+  public override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
+  public override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
+  public override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
 
-  override func scrollWheel(with event: NSEvent) {
+  public override func scrollWheel(with event: NSEvent) {
     guard let core else { return }
     let p = convert(event.locationInWindow, from: nil)
     let unit: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
@@ -111,7 +127,7 @@ final class DeckHandView: MTKView, MTKViewDelegate {
   }
 
   // MARK: keyboard
-  override func flagsChanged(with event: NSEvent) {
+  public override func flagsChanged(with event: NSEvent) {
     guard let core else { return }
     var mods: UInt32 = 0
     if event.modifierFlags.contains(.shift) { mods |= UInt32(DH_MOD_SHIFT) }
@@ -121,7 +137,7 @@ final class DeckHandView: MTKView, MTKViewDelegate {
     dh_app_modifiers(core, mods)
   }
 
-  override func keyDown(with event: NSEvent) {
+  public override func keyDown(with event: NSEvent) {
     guard let core else { return }
     var mods: UInt32 = 0
     if event.modifierFlags.contains(.shift) { mods |= UInt32(DH_MOD_SHIFT) }
@@ -142,9 +158,9 @@ final class DeckHandView: MTKView, MTKViewDelegate {
   }
 
   // MARK: drag and drop
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+  public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+  public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let point = convert(sender.draggingLocation, from: nil)
     let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                      options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []

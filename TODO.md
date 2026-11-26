@@ -9,6 +9,8 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Read controls' initial positions at connect (needs a documented method)
 
 ## Done
+- [x] Library search through an FTS5 trigram index (schema 3, triggers keep it current; LIKE scan below 3 characters or without FTS5): 100k tracks ~200 ms -> ~17 ms
+- [x] Track table keeps ids and fetches only the visible rows: 100k-track refresh 0.2-0.3 s -> 10-50 ms (tools/bench_library.cpp)
 - [x] Repository, CMake skeleton, module layout, licence, schema
 - [x] M1 Library storage and read-only importer, `deckhandctl`
 - [x] Audio engine (in-process), decoding, waveforms
@@ -41,20 +43,23 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Controllers: effect unit assignment, master cue, learn choices by name
 
 ## Next
-- [ ] Linux: rerun the container build against the skin-driven UI; fall back to no audio device
-      cleanly; audio-route change notifications; test on a real machine (audio, MIDI, Wayland)
+- [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
+- [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows: build and test on the real PC (MSVC build, WASAPI audio, MIDI, Media Foundation
       codecs, HiDPI); then enable the separate engine process there (needs the UI-side quit
       handling on Windows)
-- [ ] Sync: passphrase encryption, tombstone clean-up
+- [x] Sync: passphrase encryption, tombstone clean-up (long-deleted details dropped at compaction)
+- [ ] Sync: passphrase encryption on iOS (no OpenSSL there); encryption never tried across two real computers;
+      removing tombstones altogether needs per-device acknowledgements
 - [ ] Bluetooth MIDI pairing: try with a real device
-- [ ] Skins: window shapes, images/sprites and rotate animations are parsed but not drawn;
-      hidden widgets keep their layout space
-- [ ] Controllers: microphone input (engine has none yet); HID controllers
+- [ ] Skins: non-rectangular window shapes (needs drag regions in the skin format)
+- [ ] Microphone: try a real input device (macOS permission prompt from the helper process is untested)
+- [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
-- [ ] USB export: check against a reference export, then the CDJ-3000 test; write exportExt.pdb
-- [ ] CI on all platforms; vendored dependencies for portable builds
+- [ ] USB export: run `compare_exports` against a reference stick (docs/EXPORT.md says how to make one),
+      then the CDJ-3000 test; 11 format details are still undocumented guesses
+- [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
 - [ ] iOS app (pull request open; touch layout pending)
 
 ## Known limits of the current build

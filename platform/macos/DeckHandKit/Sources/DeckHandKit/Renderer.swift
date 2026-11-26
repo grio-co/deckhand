@@ -1,4 +1,5 @@
 // Renders the core's draw list: one pipeline, textured triangles, scissor per command.
+import CDeckHand
 import Metal
 import MetalKit
 

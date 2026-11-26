@@ -31,6 +31,7 @@
 #include "deckhand/midi/controller.hpp"
 #include "deckhand/services/track_analysis.hpp"
 #include "deckhand/services/usb_export.hpp"
+#include "deckhand/sync/sync.hpp"
 #include "hub_api.hpp"
 #include "skin_view.hpp"
 
@@ -138,11 +139,13 @@ struct SyncSummary {
   std::string error;           // last failure
   int sent = -1, received = -1;  // changes of the last sync run in this session (-1 = unknown)
   int other_devices = 0;       // devices seen in the folder besides this one
+  int skipped = 0;             // files of other devices the last run could not use (passphrase mismatch)
 };
 
 // A single-line text field shared by the overlays: the focused one receives typed text.
 struct Field {
   std::string text;
+  bool secret = false;  // drawn as dots
 };
 
 }  // namespace detail
@@ -264,6 +267,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void stop_signal_watch();
   void start_audio();
   void restart_audio();
+  void apply_input(bool force);  // microphone input from the settings (opens nothing while none is chosen)
   void set_status(const std::string& s) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     status_ = s;
@@ -335,6 +339,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_setting(const std::string& key, const std::string& value) { lib_->set_setting(key, value); }
   bool field_key(dh_key key);
   void draw_sync_section(float x, float& y, float rw);
+  void draw_microphone_section(float x, float& y, float rw);
   void draw_controller_section(float x, float& y, float rw);
   bool choose_folder(const std::string& title, std::string& out);
   static std::string host_name();
@@ -358,6 +363,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   RemoteEngine* remote_ = nullptr;        // engine_ when it runs in its own process
   std::unique_ptr<ControllerHub> local_hub_;  // in-process mode only; otherwise the hub lives in the engine process
   std::unique_ptr<MidiIO> midi_;
+  std::unique_ptr<HidIO> hid_;
   std::unique_ptr<HubApi> hub_;
   std::thread signal_thread_;
   std::unique_ptr<ApiBridge> api_;
@@ -379,13 +385,53 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   DeckInfo decks_[kMaxDecks];
   std::string status_, audio_label_, audio_choice_, audio_pref_, last_audio_error_;
   std::uint32_t audio_period_ = 256;
+  std::string input_pref_, input_error_;  // audio.input_device ("" = no microphone) and the last open error
+  int input_channel_ = 0;                 // audio.input_channel, 0-based
+  bool input_stereo_ = false;             // audio.input_stereo
+  float talk_depth_ = -12.0f;             // audio.mic_depth, dB
   bool importing_ = false, exporting_ = false;
   std::atomic<bool> rows_dirty_{true};
   std::atomic<bool> audio_recheck_{false};
 
   std::mutex browse_mutex_;  // guards the browse state, shared with the controller thread
   std::vector<TreeItem> tree_;
-  std::vector<TrackRow> rows_;
+  // The track table: all ids, rows fetched lazily for the part on screen (so a 100k library does not build 100k rows
+  // per refresh). id() touches no database and is safe under browse_mutex_ from any thread; operator[] reads the
+  // library and is for the UI thread only.
+  class TrackList {
+   public:
+    void set(Library* lib, std::vector<std::int64_t> ids) {
+      lib_ = lib;
+      ids_ = std::move(ids);
+      cache_.clear();
+      lo_ = 0;
+    }
+    std::size_t size() const { return ids_.size(); }
+    bool empty() const { return ids_.empty(); }
+    std::int64_t id(std::size_t i) const { return ids_[i]; }
+    const TrackRow& operator[](std::size_t i) {
+      if (i < lo_ || i >= lo_ + cache_.size()) {
+        lo_ = i > 32 ? i - 32 : 0;
+        const std::size_t hi = std::min(ids_.size(), lo_ + 160);
+        cache_.clear();
+        for (std::size_t k = lo_; k < hi; ++k) {
+          std::optional<TrackRow> row = lib_ ? lib_->track(ids_[k]) : std::nullopt;
+          if (!row) {
+            row.emplace();  // removed meanwhile: keep the slot, the table is rebuilt on the next refresh
+            row->id = ids_[k];
+          }
+          cache_.push_back(std::move(*row));
+        }
+      }
+      return cache_[i - lo_];
+    }
+
+   private:
+    Library* lib_ = nullptr;
+    std::vector<std::int64_t> ids_;
+    std::vector<TrackRow> cache_;  // rows [lo_, lo_ + cache_.size())
+    std::size_t lo_ = 0;
+  } rows_;
   TreeItem::Kind view_ = TreeItem::Collection;  // what the track table shows
   std::int64_t playlist_id_ = 0;                // playlist or history session, by view_
   int tree_sel_ = 0;                            // index into tree_
@@ -437,13 +483,14 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool export_other_ = false;  // the last entry of the export menu is "Other folder..." (needs choose_folder)
   Field* focus_ = nullptr;  // focused overlay field
   Field f_period_, f_port_, f_obs_host_, f_obs_port_, f_obs_source_, f_search_learn_;
-  Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_;
+  Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_, f_sync_pass_;
   Field* last_focus_ = nullptr;
   std::map<std::string, std::string> sv_;  // settings shown in the settings panel
   int tag_rating_ = 0;
   std::string tag_path_;
   float dev_scroll_ = 0, panel_content_h_ = 0;
-  std::vector<std::string> output_devices_;
+  std::vector<std::string> output_devices_, input_devices_;
+  float in_scroll_ = 0;
   float panel_scroll_ = 0;
   std::int64_t edit_track_ = 0;
   std::string relink_old_;

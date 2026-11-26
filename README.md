@@ -1,5 +1,7 @@
 # DeckHand
 
+[![CI](https://github.com/grio-co/deckhand/actions/workflows/ci.yml/badge.svg)](https://github.com/grio-co/deckhand/actions/workflows/ci.yml)
+
 A stable, skinnable, cross-platform DJ application with CDJ-compatible USB export and a
 full control API.
 
@@ -21,6 +23,7 @@ full control API.
   master (14 beat effects); 16-slot sampler.
 - Crash isolation: the audio engine is a separate process that owns the sound device,
   recorder and controllers. If the UI crashes the music keeps playing, and the UI re-attaches.
+- Library backups: copied before any upgrade; back up and restore with `deckhandctl` ([docs/BACKUP.md](docs/BACKUP.md)).
 - Library sync between machines through any folder your cloud drive or a USB stick replicates
   ([docs/SYNC.md](docs/SYNC.md)); set `sync.folder` (no settings screen for it yet).
 - Recording of the master output to 24-bit WAV (the file stays playable if the app is killed).
@@ -32,7 +35,8 @@ full control API.
 - Streaming: now-playing files, a browser overlay and an OBS WebSocket connection
   ([docs/STREAMING.md](docs/STREAMING.md)); tested against a mock, not yet a real OBS.
 - Languages: English, German, French, Spanish and Japanese packs; switch from the top bar.
-- Controllers: declarative mapping files, any matching MIDI device; DDJ-FLX4 mapping included.
+- Controllers: declarative mapping files for MIDI and HID devices; DDJ-FLX4 mapping included.
+- Microphone channel with talkover.
 - Linux: builds and passes its tests in an Ubuntu container and renders under a virtual
   display ([docs/LINUX.md](docs/LINUX.md)); not yet run on a real Linux machine.
 - Windows: cross-compiles and passes its tests under Wine, and renders correctly there

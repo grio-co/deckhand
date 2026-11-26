@@ -1,6 +1,7 @@
 // Text rasteriser handed to the core: CoreText shapes and draws any script into an 8-bit
 // alpha bitmap. The buffer is malloc'd here and freed by the core.
 import AppKit
+import CDeckHand
 import CoreText
 
 func rasteriseText(_ user: UnsafeMutableRawPointer?, _ utf8: UnsafePointer<CChar>?, _ px: Float,

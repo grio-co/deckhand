@@ -1,5 +1,6 @@
 // Platform callbacks the core can ask the shell for (the optional members of dh_platform).
 import AppKit
+import CDeckHand
 import CoreAudioKit
 
 enum Platform {

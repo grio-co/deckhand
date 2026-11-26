@@ -6,6 +6,26 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Continuous integration on GitHub for macOS, Linux and Windows (build and all test suites).
+- Microphone channel: input device chooser, level, EQ, noise gate, talkover ducking, optional
+  headphone monitoring; included in recordings and the stream output; controls in the API,
+  skin and controller mappings. The input is only opened after a device is chosen.
+- HID controllers: `.dhmap` rules for HID reports (buttons, absolute values, wrapping jog
+  counters, touch, LED output reports, init reports), learn for HID, platform layers for macOS,
+  Linux and Windows. Keyboards and mice are always refused.
+- USB export: structural validator, comparison tool for a reference export, experimental
+  `exportExt.pdb`, atomic staging with rollback; index-page header and colour-preview layout
+  corrected against the public documentation.
+- Library sync keeps what it had published when a library is restored from an older backup; the source-library
+  import no longer starts by itself without its key file
+- Library sync: optional passphrase encryption of the sync folder (AES-256-GCM, scrypt; Settings, Library sync);
+  logs compact by themselves past 64 files, dropping the details of items deleted over 180 days ago
+- Library backups: an automatic copy before any schema upgrade, and `deckhandctl backup | backups | restore` (docs/BACKUP.md)
+- Windows: first fixes for the Visual Studio (MSVC) build found on a real PC (atomic store, 64-bit seek, duplicate manifest); not yet rebuilt there
+- Library search uses an FTS5 trigram index (schema 3); falls back to the LIKE scan for 1-2 character terms or an SQLite without FTS5
+- `Library::track_ids()`; the track table holds ids and loads only visible rows (large libraries refresh in tens of ms)
+- Embedding on macOS: `DeckHandKit` Swift package (inline view, pop-out window, helper path and folders set by the host),
+  `scripts/build-embed.sh`, `DECKHAND_ENGINE_HELPER` override; the standalone app builds from the same sources (docs/EMBEDDING.md)
 - macOS application: Swift shell (window, Metal renderer, CoreText text, input, drag and drop)
   over the C++ core; build, bundle and signing script.
 - Audio engine: four decks, varispeed playback with scratch and nudge, cue and hot cues, loops,
@@ -68,6 +88,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- API server: a WebSocket close frame is no longer lost on Windows when the client is still sending.
 - Windows paths are no longer stored with a leading slash in the library and sync code.
 - The macOS build script no longer bundles a stale core library after a compile error.
 - iOS: the engine no longer overrides the audio session the shell configures.

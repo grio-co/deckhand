@@ -3,6 +3,10 @@
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
 #include "app_impl.hpp"
 
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+
 namespace deckhand {
 
 namespace {
@@ -53,7 +57,13 @@ void App::ui_field(const Rect& r, Field& f, const std::string& hint) {
   const bool focus = focus_ == &f;
   dl_.rrect(r.x, r.y, r.w, r.h, 4, rgba(10, 11, 14));
   dl_.rrect_outline(r.x, r.y, r.w, r.h, 4, focus ? th.accent : th.line, 1);
-  const std::string shown = f.text.empty() && !focus ? hint : f.text + (focus ? "|" : "");
+  std::string value = f.text;
+  if (f.secret) {  // one dot per character (UTF-8 continuation bytes do not count)
+    value.clear();
+    for (const char c : f.text)
+      if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) value += "\xE2\x80\xA2";
+  }
+  const std::string shown = f.text.empty() && !focus ? hint : value + (focus ? "|" : "");
   const std::string t = skin_->fit(shown, 12, 0, r.w - 14);
   if (!t.empty()) dl_.text(r.x + 7, r.y + (r.h - dl_.text_height(t, 12, 0)) / 2, t, 12, f.text.empty() && !focus ? th.dim : th.text, Align::Left, r.w - 14);
 }
@@ -139,6 +149,7 @@ void App::open_panel(Panel p) {
   switch (p) {
     case Panel::Settings: {
       output_devices_ = engine_->devices();
+      input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
                                                                           {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}})
@@ -146,6 +157,9 @@ void App::open_panel(Panel p) {
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
       f_sync_name_.text = sv_["sync.device_name"];
+      sv_["sync.password"] = lib_->setting("sync.password");
+      f_sync_pass_.text = sv_["sync.password"];
+      f_sync_pass_.secret = true;
       post_kind(Job::SyncInfo);  // devices and last sync, read on the loader thread
       f_port_.text = sv_["api.port"];
       f_obs_host_.text = sv_["obs.host"];
@@ -233,6 +247,7 @@ void App::commit_settings() {
   const std::string old_folder = sv_["sync.folder"];
   text("sync.folder", f_sync_folder_, true);
   text("sync.device_name", f_sync_name_, false);
+  text("sync.password", f_sync_pass_, true);
   if (sv_["sync.folder"] != old_folder) post_kind(Job::SyncInfo);
 }
 
@@ -480,6 +495,7 @@ void App::draw_settings(const Rect& m) {
     y += 24;
   }
 
+  draw_microphone_section(x, y, rw);
   draw_controller_section(x, y, rw);
   draw_sync_section(x, y, rw);
 
@@ -528,6 +544,84 @@ void App::draw_settings(const Rect& m) {
   panel_content_h_ = y + panel_scroll_ - body.y + 8;
 }
 
+void App::draw_microphone_section(float x, float& y, float rw) {
+  const ui::Theme& th = theme_;
+  const float line = 28;
+  std::string pref, error;
+  int channel;
+  bool stereo;
+  float depth;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    pref = input_pref_;
+    error = input_error_;
+    channel = input_channel_;
+    stereo = input_stereo_;
+    depth = talk_depth_;
+  }
+  ui_heading(x, y, T("settings.mic"));
+  y += 18;
+  const auto change = [&](const std::string& device, int ch, bool st, float db) {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      input_pref_ = device;
+      input_channel_ = ch;
+      input_stereo_ = st;
+      talk_depth_ = db;
+    }
+    save_setting("audio.input_device", device);
+    save_setting("audio.input_channel", std::to_string(ch + 1));
+    save_setting("audio.input_stereo", st ? "1" : "0");
+    save_setting("audio.mic_depth", std::to_string(static_cast<int>(std::lround(db))));
+    apply_input(true);
+  };
+  const float row_h = 24;
+  const std::size_t shown = std::min<std::size_t>(input_devices_.size() + 1, 4);
+  const Rect list{x, y, rw, row_h * static_cast<float>(shown) + 4};
+  dl_.rrect(list.x, list.y, list.w, list.h, 4, rgba(10, 11, 14));
+  dl_.push_clip(list.x, list.y, list.w, list.h);
+  for (std::size_t i = 0; i <= input_devices_.size(); ++i) {
+    const std::string name = i == 0 ? std::string() : input_devices_[i - 1];
+    const Rect row{list.x + 2, list.y + 2 + row_h * static_cast<float>(i) - in_scroll_, list.w - 4, row_h};
+    if (row.y + row.h < list.y || row.y > list.bottom()) continue;
+    const bool sel = name == pref;
+    if (sel) dl_.rrect(row.x, row.y, row.w, row.h, 3, with_alpha(th.accent, 110));
+    else if (row.contains(ov_.x, ov_.y) && list.contains(ov_.x, ov_.y)) dl_.rrect(row.x, row.y, row.w, row.h, 3, with_alpha(th.text, 20));
+    const std::string label = i == 0 ? T("settings.mic_none") : name;
+    dl_.text(row.x + 8, row.y + 5, skin_->fit(label, 12, 0, row.w - 16), 12, th.text, Align::Left, row.w - 16);
+    if (ov_.pressed && row.contains(ov_.x, ov_.y) && list.contains(ov_.x, ov_.y) && !sel) change(name, channel, stereo, depth);
+  }
+  dl_.pop_clip();
+  const float total = row_h * static_cast<float>(input_devices_.size() + 1);
+  if (list.contains(ov_.x, ov_.y) && total > list.h) {
+    in_scroll_ = std::clamp(in_scroll_ - ov_.scroll, 0.0f, total - list.h + 4);
+    panel_scroll_ += ov_.scroll;  // the list takes the wheel, not the panel
+  }
+  y += list.h + 10;
+
+  dl_.text(x, y + 5, T("settings.mic_channel"), 12, th.dim);
+  float bx = x + 130;
+  for (int c = 0; c < 8; ++c) {
+    if (ui_button({bx, y, 30, 24}, std::to_string(c + 1), c == channel) && c != channel) change(pref, c, stereo, depth);
+    bx += 34;
+  }
+  if (ui_toggle({bx + 8, y, std::max(120.0f, x + rw - bx - 8), 24}, T("settings.mic_stereo"), stereo)) change(pref, channel, !stereo, depth);
+  y += line;
+  dl_.text(x, y + 5, T("settings.mic_depth"), 12, th.dim);
+  if (ui_button({x + 130, y, 30, 24}, "-", false)) change(pref, channel, stereo, std::max(-24.0f, depth - 3.0f));
+  dl_.text(x + 166, y + 5, T("settings.mic_depth_value", {{"db", static_cast<double>(depth)}}), 12, th.text, Align::Center, 60);
+  if (ui_button({x + 232, y, 30, 24}, "+", false)) change(pref, channel, stereo, std::min(0.0f, depth + 3.0f));
+  y += line;
+  const InputStatus st = engine_->input_status();
+  std::string note;
+  if (pref.empty()) note = T("settings.mic_off_hint");
+  else if (!error.empty()) note = T("settings.mic_error", {{"message", error}});
+  else if (st.lost) note = T("settings.mic_lost");
+  else if (st.open) note = T("settings.mic_open", {{"device", st.name}});
+  dl_.text(x, y, skin_->fit(note, 11, 0, rw), 11, th.dim, Align::Left, rw);
+  y += 24;
+}
+
 void App::draw_controller_section(float x, float& y, float rw) {
   const ui::Theme& th = theme_;
   ui_heading(x, y, T("settings.controllers"));
@@ -565,6 +659,11 @@ void App::draw_sync_section(float x, float& y, float rw) {
   dl_.text(x, y + 5, T("settings.sync_device"), 12, th.dim, Align::Left, lw - 6);
   ui_field({x + lw, y, std::min(rw - lw, 300.0f), 24}, f_sync_name_, host_name());
   y += line;
+  if (deckhand::sync::SyncEngine::encryption_available()) {
+    dl_.text(x, y + 5, T("settings.sync_passphrase"), 12, th.dim, Align::Left, lw - 6);
+    ui_field({x + lw, y, std::min(rw - lw, 300.0f), 24}, f_sync_pass_, T("settings.sync_passphrase_hint"));
+    y += line;
+  }
 
   SyncSummary s;
   {
@@ -585,6 +684,7 @@ void App::draw_sync_section(float x, float& y, float rw) {
   if (!have_folder) text = T("settings.sync_no_folder");
   else if (s.running) text = T("settings.sync_running"), color = th.text;
   else if (!s.error.empty() && !s.last_ok) text = T("settings.sync_error", {{"message", s.error}}), color = th.warn;
+  else if (s.skipped > 0) text = T("settings.sync_locked", {{"count", s.skipped}}), color = th.warn;
   else if (s.last_ms > 0 && s.sent >= 0) text = T("settings.sync_last", {{"time", date_text(s.last_ms)}, {"sent", s.sent}, {"received", s.received}}), color = th.text;
   else if (s.last_ms > 0) text = T("settings.sync_last_time", {{"time", date_text(s.last_ms)}}), color = th.text;
   else text = T("settings.sync_never");
