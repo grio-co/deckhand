@@ -1,8 +1,12 @@
 #include "deckhand/app/controls.hpp"
 
+#include "deckhand/app/chain_presets.hpp"
+#include "deckhand/app/plugin_service.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace deckhand {
@@ -17,7 +21,7 @@ struct Def {
   double lo, hi;
   const char* range;
   const char* help;
-  bool slot = false;  // name ends in .<slot 1..8>
+  bool slot = false;  // name ends in .<slot 1..16>
 };
 
 // Order matters only for listing. Op values are the engine's own.
@@ -48,6 +52,10 @@ const Def kDeck[] = {
     {"eject", Kind::Trigger, Op::Eject, 0, 1, "none", "Unload the track (refused while playing)"},
     {"key_lock", Kind::Toggle, Op::KeyLock, 0, 1, "0 off, 1 on, none = toggle", "Keep the pitch when the tempo changes"},
     {"key_shift", Kind::Value, Op::KeyShift, -12, 12, "semitones", "Transpose the track"},
+    {"key_sync", Kind::Toggle, Op::KeyFollow, 0, 1, "0 off, 1 on, none = toggle", "Key sync: keep this deck's key matching the other deck as tempos change (sets key shift, engages key lock)"},
+    {"key_sync_mode", Kind::Value, Op::KeySyncConfig, 0, 1, "0 match the key, 1 any compatible key (keeps the fine / limit settings)", "Key sync mode"},
+    {"key_match", Kind::Trigger, Op::KeyMatch, 0, 1, "none", "Key sync once: shift this deck's key to fit the other deck now"},
+    {"key_reset", Kind::Trigger, Op::KeyReset, 0, 1, "none", "Key shift back to 0 and key sync off"},
     {"quantize", Kind::Toggle, Op::Quantize, 0, 1, "0 off, 1 on, none = toggle", "Snap cues, loops and jumps to the beat grid"},
     {"slip", Kind::Toggle, Op::Slip, 0, 1, "0 off, 1 on, none = toggle", "Slip mode: resume where the track would have been"},
     {"reverse", Kind::Toggle, Op::Reverse, 0, 1, "0 off, 1 on, none = toggle", "Play backwards"},
@@ -218,7 +226,7 @@ bool parse(std::string_view name, Parsed& p, std::string& error) {
       return false;
     }
     if (d.slot && (!parse_int(slot_text, p.slot) || p.slot < 1 || p.slot > kHotCues)) {
-      error = "slot must be 1..8";
+      error = "slot must be 1..16";
       return false;
     }
     --p.slot;
@@ -255,6 +263,7 @@ const PrepDef kPrep[] = {
     {"grid_undo", "grid.undo", "none", "Undo the last grid change"},
     {"memory_cue_set", "cue.memory_set", "none = at the playhead, or seconds", "Add a memory cue (body: text = name, color = 0xRRGGBB as a number)"},
     {"memory_cue_delete", "cue.memory_delete", "none; slot-less: nearest to the playhead, or the 1-based number in body slot", "Delete a memory cue"},
+    {"suggest_cues", "cue.suggest", "none = free hot slots, 1 = and memory cues at phrase boundaries", "Fill the free hot-cue slots from the phrase analysis (never overwrites a cue)"},
     {"loop_save", "cue.loop_save", "none", "Store the current loop as a saved (memory) loop"},
     {"loop_recall", "cue.loop_recall", "none = next saved loop, or body slot = its number", "Set the deck's loop to a saved loop"},
     {"loop_delete", "cue.loop_delete", "body slot = its number", "Delete a saved loop"},
@@ -267,7 +276,368 @@ const PrepDef kPrep[] = {
     {"wave_zoom_out", "wave.zoom_out", "none", "Zoom the scrolling waveform out"},
 };
 
+struct LightingDef {
+  const char* name;
+  const char* range;
+  const char* help;
+};
+const LightingDef kLighting[] = {
+    {"blackout", "0 off, 1 on, none = toggle", "Lights out at once (the show carries on underneath)"},
+    {"hold", "0 off, 1 on, none = toggle", "Freeze the current look (strobe stops)"},
+    {"master", "0..1", "Master dimmer of the lighting"},
+    {"strobe", "0 no strobes, 1 allowed, none = toggle", "Allow strobing (0 removes every strobe: for photosensitive audiences)"},
+    {"enable", "0 off, 1 on, none = toggle", "Run the lighting show (outputs still need to be enabled in the lighting settings)"},
+};
+
+struct AutomixDef {
+  const char* name;
+  const char* range;
+  const char* help;
+};
+const AutomixDef kAutomix[] = {
+    {"run", "0 stop, 1 start, none = toggle", "Start automix (plays the queue) or stop it"},
+    {"start", "none", "Start automix: plays the play queue, or carries on from what is playing"},
+    {"stop", "none", "Stop automix; the decks go on playing, a running transition finishes first"},
+    {"pause", "0 resume, 1 pause, none = toggle", "Pause automix: no new transition starts, what plays goes on"},
+    {"skip", "none", "Start the next transition now, on the next bar"},
+    {"next_type", "none", "Cycle the global transition type (crossfade, cut, fade, echo out)"},
+    {"next_length", "none", "Cycle the global transition length (4, 8, 16, 32 beats)"},
+    {"queue_clear", "none", "Empty the play queue (what plays now is not touched)"},
+    {"queue_shuffle", "none", "Shuffle the queue behind the play-next entries"},
+    {"queue_skip", "none", "Drop the next entry of the play queue without playing it"},
+    {"queue_back", "none", "Go back to the previous track (the one playing now follows it)"},
+};
+
+
+// ---- stem controls: deck1.stem.vocals.mute, deck2.stems.acapella ... -----------------------------------------------------
+const char* const kStemNames[kStemCount] = {"vocals", "drums", "bass", "other"};
+struct StemCtl {
+  int deck = 0;
+  int stem = -1;       // 0..3, or -1 for a preset / enable / detach control
+  std::string verb;    // mute solo isolate level | acapella instrumental drums_only no_drums reset enable detach
+};
+bool parse_stem_control(std::string_view name, StemCtl& out) {
+  if (name.size() < 12 || name.substr(0, 4) != "deck") return false;
+  const auto dot = name.find('.');
+  int deck = 0;
+  if (dot == std::string_view::npos || !parse_int(name.substr(4, dot - 4), deck) || deck < 1 || deck > kMaxDecks) return false;
+  std::string_view rest = name.substr(dot + 1);
+  if (rest.substr(0, 5) == "stem.") {
+    rest.remove_prefix(5);
+    const auto d2 = rest.find('.');
+    if (d2 == std::string_view::npos) return false;
+    int stem = -1;
+    for (int i = 0; i < kStemCount; ++i)
+      if (rest.substr(0, d2) == kStemNames[i]) stem = i;
+    const std::string_view verb = rest.substr(d2 + 1);
+    if (stem < 0 || (verb != "mute" && verb != "solo" && verb != "isolate" && verb != "level")) return false;
+    out = StemCtl{deck - 1, stem, std::string(verb)};
+    return true;
+  }
+  if (rest.substr(0, 6) == "stems.") {
+    const std::string_view verb = rest.substr(6);
+    for (const char* v : {"acapella", "instrumental", "drums_only", "no_drums", "reset", "enable", "detach"})
+      if (verb == v) {
+        out = StemCtl{deck - 1, -1, std::string(verb)};
+        return true;
+      }
+  }
+  return false;
+}
+bool is_stem_control(std::string_view name) {
+  StemCtl c;
+  return parse_stem_control(name, c);
+}
+bool build_stem_control(std::string_view name, bool has_value, double value, std::vector<Command>& out, std::string& error) {
+  StemCtl c;
+  if (!parse_stem_control(name, c)) return false;
+  if (has_value && !std::isfinite(value)) {
+    error = "value must be a finite number";
+    return false;
+  }
+  Command cmd;
+  cmd.deck = static_cast<std::uint8_t>(c.deck);
+  if (c.stem >= 0) {
+    cmd.op = Op::StemParam;
+    StemField f = StemField::Mute;
+    if (c.verb == "solo") f = StemField::Solo;
+    else if (c.verb == "isolate") f = StemField::Isolate;
+    else if (c.verb == "level") f = StemField::Level;
+    cmd.i = (c.stem << 8) | static_cast<int>(f);
+    if (f == StemField::Level) {
+      if (!has_value || value < 0 || value > kStemMaxLevel) {
+        error = "value needed: 0..1.5 (1 = unity)";
+        return false;
+      }
+      cmd.f = static_cast<float>(value);
+    } else {
+      cmd.f = has_value ? (value != 0 ? 1.0f : 0.0f) : -1.0f;
+    }
+  } else if (c.verb == "enable") {
+    cmd.op = Op::StemEnable;
+    cmd.i = has_value ? (value != 0 ? 1 : 0) : -1;
+  } else if (c.verb == "detach") {
+    cmd.op = Op::StemDetach;
+  } else {
+    cmd.op = Op::StemPreset;
+    cmd.i = static_cast<int>(c.verb == "acapella" ? StemPresetId::Acapella : c.verb == "instrumental" ? StemPresetId::Instrumental
+                             : c.verb == "drums_only" ? StemPresetId::DrumsOnly : c.verb == "no_drums" ? StemPresetId::NoDrums
+                                                                                                          : StemPresetId::Reset);
+  }
+  out.push_back(cmd);
+  return true;
+}
+bool read_stem_control(const IEngine& engine, std::string_view name, double& value) {
+  StemCtl c;
+  if (!parse_stem_control(name, c)) return false;
+  const DeckView v = engine.deck(c.deck);
+  if (c.stem >= 0) {
+    const std::uint32_t bit = 1u << c.stem;
+    if (c.verb == "mute") value = (v.stem_mute & bit) ? 1 : 0;
+    else if (c.verb == "solo") value = (v.stem_solo & bit) ? 1 : 0;
+    else if (c.verb == "isolate") value = (v.stem_isolate & bit) ? 1 : 0;
+    else value = v.stem_level[c.stem];
+    return true;
+  }
+  if (c.verb == "enable") {
+    value = v.stems_on ? 1 : 0;
+    return true;
+  }
+  return false;
+}
+
+// ---- step sequencer and slicing controls (protocol 8) -------------------------------------------------------------------
+//   seq.run, seq.record (toggle)            seq.bpm (0 = follow the decks / 120)     seq.swing (0..0.75)
+//   seq.pattern.N.select / .queue (N 1..8)  seq.clear (none = this pattern, 0 = all, N = pattern N)
+//   seq.step.S.slotK (S 1..16, K 1..16): a step of the pattern being played: 0 off, 0..1 on at that velocity, none = toggle
+//   sampler.slot.K.slices (0 / 8 / 16)   sampler.slot.K.slice.J (J 1..16, value = velocity 0..1)
+//   sampler.slot.K.scratch (1 grab, 0 release, none = toggle)   sampler.slot.K.scratch.delta (seconds of the sample, signed)
+struct SeqCtl {
+  enum Kind { Run, Record, Bpm, Swing, Select, Queue, Clear, Step, Slices, Slice, Scratch, ScratchDelta } kind = Run;
+  int a = 0, b = 0;  // pattern | step, slot | slice (0-based)
+};
+
+bool parse_seq_control(std::string_view name, SeqCtl& out) {
+  const auto number = [](std::string_view s, int lo, int hi, int& v) { return parse_int(s, v) && v >= lo && v <= hi; };
+  if (name.substr(0, 4) == "seq.") {
+    const std::string_view r = name.substr(4);
+    if (r == "run") return out.kind = SeqCtl::Run, true;
+    if (r == "record") return out.kind = SeqCtl::Record, true;
+    if (r == "bpm") return out.kind = SeqCtl::Bpm, true;
+    if (r == "swing") return out.kind = SeqCtl::Swing, true;
+    if (r == "clear") return out.kind = SeqCtl::Clear, true;
+    if (r.substr(0, 8) == "pattern.") {
+      const auto dot = r.find('.', 8);
+      int n = 0;
+      if (dot == std::string_view::npos || !number(r.substr(8, dot - 8), 1, kSeqPatterns, n)) return false;
+      const std::string_view verb = r.substr(dot + 1);
+      if (verb != "select" && verb != "queue") return false;
+      out.kind = verb == "select" ? SeqCtl::Select : SeqCtl::Queue;
+      out.a = n - 1;
+      return true;
+    }
+    if (r.substr(0, 5) == "step.") {  // step.S.slotK
+      const auto dot = r.find('.', 5);
+      int s = 0, k = 0;
+      if (dot == std::string_view::npos || !number(r.substr(5, dot - 5), 1, kSeqSteps, s)) return false;
+      const std::string_view tail = r.substr(dot + 1);
+      if (tail.substr(0, 4) != "slot" || !number(tail.substr(4), 1, kSamplerSlots, k)) return false;
+      out.kind = SeqCtl::Step;
+      out.a = s - 1;
+      out.b = k - 1;
+      return true;
+    }
+    return false;
+  }
+  if (name.substr(0, 13) == "sampler.slot.") {
+    const std::string_view r = name.substr(13);
+    const auto dot = r.find('.');
+    int k = 0;
+    if (dot == std::string_view::npos || !number(r.substr(0, dot), 1, kSamplerSlots, k)) return false;
+    out.a = k - 1;
+    const std::string_view tail = r.substr(dot + 1);
+    if (tail == "slices") return out.kind = SeqCtl::Slices, true;
+    if (tail == "scratch") return out.kind = SeqCtl::Scratch, true;
+    if (tail == "scratch.delta") return out.kind = SeqCtl::ScratchDelta, true;
+    int j = 0;
+    if (tail.substr(0, 6) == "slice." && number(tail.substr(6), 1, 16, j)) {
+      out.kind = SeqCtl::Slice;
+      out.b = j - 1;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool build_seq_control(const IEngine& engine, std::string_view name, bool has_value, double value, std::vector<Command>& out,
+                       std::string& error) {
+  SeqCtl s;
+  if (!parse_seq_control(name, s)) return false;
+  if (has_value && !std::isfinite(value)) {
+    error = "value must be a finite number";
+    return false;
+  }
+  const auto need = [&](double lo, double hi, const char* range) {
+    if (has_value && value >= lo && value <= hi) return true;
+    error = std::string("value needed: ") + range;
+    return false;
+  };
+  Command c;
+  switch (s.kind) {
+    case SeqCtl::Run:
+    case SeqCtl::Record:
+      c.op = s.kind == SeqCtl::Run ? Op::SeqRun : Op::SeqRecord;
+      c.i = has_value ? (value != 0 ? 1 : 0) : -1;
+      break;
+    case SeqCtl::Bpm:
+      if (!need(0, 400, "0..400 (0 = follow the decks, else 120)")) return false;
+      c.op = Op::SeqBpm;
+      c.f = static_cast<float>(value);
+      break;
+    case SeqCtl::Swing:
+      if (!need(0, 0.75, "0..0.75")) return false;
+      c.op = Op::SeqSwing;
+      c.f = static_cast<float>(value);
+      break;
+    case SeqCtl::Select:
+    case SeqCtl::Queue:
+      c.op = Op::SeqSelect;
+      c.i = s.a;
+      c.d = s.kind == SeqCtl::Queue ? 1 : 0;
+      break;
+    case SeqCtl::Clear: {
+      c.op = Op::SeqClear;
+      c.d = -1;
+      if (!has_value) c.i = engine.step_seq().current;
+      else if (value == 0) c.i = -1;
+      else if (value >= 1 && value <= kSeqPatterns) c.i = static_cast<int>(std::lround(value)) - 1;
+      else {
+        error = "value: none = this pattern, 0 = all patterns, 1..8 = that pattern";
+        return false;
+      }
+      break;
+    }
+    case SeqCtl::Step: {
+      const StepSeqView v = engine.step_seq();
+      c.op = Op::SeqStep;
+      c.deck = static_cast<std::uint8_t>(s.b);
+      c.i = v.current * kSeqSteps + s.a;
+      bool on = false;
+      c.f = -1;
+      if (has_value) {
+        if (value < 0 || value > 1) {
+          error = "value: 0 off, 0..1 on at that velocity, none = toggle";
+          return false;
+        }
+        on = value > 0;
+        if (on) c.f = static_cast<float>(value);
+      } else {
+        on = (v.pattern[v.current].cell[s.a][s.b] & 0x80) == 0;
+        if (on) c.f = 0.8f;
+      }
+      c.d = on ? 1 : 0;
+      break;
+    }
+    case SeqCtl::Slices:
+      if (!need(0, 16, "0 (off), 8 or 16") || (value != 0 && value != 8 && value != 16)) {
+        if (error.empty()) error = "value needed: 0 (off), 8 or 16";
+        return false;
+      }
+      c.op = Op::SamplerSlice;
+      c.deck = static_cast<std::uint8_t>(s.a);
+      c.i = static_cast<int>(value);
+      break;
+    case SeqCtl::Slice:
+      if (has_value && (value < 0 || value > 1)) {
+        error = "value: velocity 0..1 (0 or none = full)";
+        return false;
+      }
+      c.op = Op::SamplerSliceTrigger;
+      c.deck = static_cast<std::uint8_t>(s.a);
+      c.i = s.b;
+      c.f = has_value ? static_cast<float>(value) : 0.0f;
+      break;
+    case SeqCtl::Scratch:
+      c.op = Op::SamplerScratch;
+      c.deck = static_cast<std::uint8_t>(s.a);
+      c.i = has_value ? (value != 0 ? 1 : 0) : (engine.sampler(s.a).scratching ? 0 : 1);
+      break;
+    case SeqCtl::ScratchDelta:
+      if (!need(-3600, 3600, "seconds of the sample, signed")) return false;
+      c.op = Op::SamplerScratch;
+      c.deck = static_cast<std::uint8_t>(s.a);
+      c.i = 2;
+      c.d = value;
+      break;
+  }
+  out.push_back(c);
+  return true;
+}
+
+bool read_seq_control(const IEngine& engine, std::string_view name, double& value) {
+  SeqCtl s;
+  if (!parse_seq_control(name, s)) return false;
+  const StepSeqView v = engine.step_seq();
+  switch (s.kind) {
+    case SeqCtl::Run: value = v.running; return true;
+    case SeqCtl::Record: value = v.recording; return true;
+    case SeqCtl::Bpm: value = v.bpm; return true;
+    case SeqCtl::Swing: value = v.swing; return true;
+    case SeqCtl::Select: value = v.current == s.a ? 1 : 0; return true;
+    case SeqCtl::Queue: value = v.queued == s.a ? 1 : 0; return true;
+    case SeqCtl::Step: {
+      const std::uint8_t cell = v.pattern[v.current].cell[s.a][s.b];
+      value = (cell & 0x80) ? (cell & 0x7F) / static_cast<double>(kSeqVelMax) : 0;
+      return true;
+    }
+    case SeqCtl::Slices: value = engine.sampler(s.a).slices; return true;
+    case SeqCtl::Scratch: value = engine.sampler(s.a).scratching ? 1 : 0; return true;
+    default: return false;
+  }
+}
+
+void list_seq_controls(std::vector<ControlInfo>& out) {
+  out.push_back({"seq.run", "toggle", "0 stop, 1 run, none = toggle", "Start or stop the step sequencer"});
+  out.push_back({"seq.record", "toggle", "0 off, 1 on, none = toggle", "While running, sampler triggers are written into the pattern"});
+  out.push_back({"seq.bpm", "value", "0..400 (0 = follow the decks, else 120)", "Sequencer tempo when no deck leads"});
+  out.push_back({"seq.swing", "value", "0..0.75", "Delay every second step by this fraction of a step"});
+  for (int n = 1; n <= kSeqPatterns; ++n) {
+    out.push_back({"seq.pattern." + std::to_string(n) + ".select", "trigger", "none", "Play this pattern now"});
+    out.push_back({"seq.pattern." + std::to_string(n) + ".queue", "trigger", "none", "Play this pattern from the next bar"});
+  }
+  out.push_back({"seq.clear", "trigger", "none = this pattern, 0 = all, 1..8 = that pattern", "Empty a pattern"});
+  out.push_back({"seq.step.<1..16>.slot<1..16>", "toggle", "0 off, 0..1 on at that velocity, none = toggle", "One cell of the pattern being played (256 controls)"});
+  for (int k = 1; k <= kSamplerSlots; ++k) {
+    const std::string b = "sampler.slot." + std::to_string(k) + ".";
+    out.push_back({b + "slices", "value", "0 (off), 8 or 16", "Cut the sample into equal slices"});
+    out.push_back({b + "slice.<1..16>", "trigger", "velocity 0..1, none = full", "Play one slice once"});
+    out.push_back({b + "scratch", "toggle", "1 grab, 0 release, none = toggle", "Hold the sample's position so it can be scratched"});
+    out.push_back({b + "scratch.delta", "value", "seconds of the sample, signed", "Move the held sample"});
+  }
+}
 }  // namespace
+
+bool parse_automix_control(std::string_view name, std::string& action) {
+  if (name.substr(0, 8) != "automix.") return false;
+  const std::string_view rest = name.substr(8);
+  for (const AutomixDef& d : kAutomix)
+    if (rest == d.name) {
+      action = d.name;
+      return true;
+    }
+  return false;
+}
+
+bool parse_lighting_control(std::string_view name, std::string& action) {
+  if (name.substr(0, 9) != "lighting.") return false;
+  const std::string_view rest = name.substr(9);
+  for (const LightingDef& d : kLighting)
+    if (rest == d.name) {
+      action = d.name;
+      return true;
+    }
+  return false;
+}
 
 bool parse_prep_control(std::string_view name, int& deck, std::string& action, int& slot) {
   const auto dot = name.find('.');
@@ -313,6 +683,10 @@ std::vector<ControlInfo> list_controls() {
       }
     }
   }
+  for (const AutomixDef& d : kAutomix)
+    out.push_back({std::string("automix.") + d.name, std::strcmp(d.range, "none") != 0 ? "value" : "trigger", d.range, d.help});
+  for (const LightingDef& d : kLighting)
+    out.push_back({std::string("lighting.") + d.name, std::strcmp(d.range, "0..1") == 0 ? "value" : "toggle", d.range, d.help});
   for (const Def& d : kMixer) out.push_back({std::string("mixer.") + d.name, kind_name(d.kind), d.range, d.help});
   for (int unit = 1; unit <= kMaxDecks + 1; ++unit) {
     const std::string group = unit <= kMaxDecks ? "deck" + std::to_string(unit) : std::string("mixer");
@@ -334,10 +708,34 @@ std::vector<ControlInfo> list_controls() {
       out.push_back({b + "bypass", "toggle", "0 off, 1 on", "Bypass the whole chain"});
       out.push_back({b + "wet", "value", "0..1", "Chain wet / dry"});
       out.push_back({b + "clear", "trigger", "none", "Remove every unit"});
+      out.push_back({b + "insert_plugin", "trigger", "body text = plug-in id (GET /v1/fx/plugins)", "Add a plug-in unit at the end of the chain (also insert_plugin.<pos>; insert_plugin_on starts it on)"});
+      out.push_back({b + "unit.pp<index>.<id>", "value", "0..1", "A plug-in unit's parameter by its position in the unit's parameter list"});
+      out.push_back({b + "preset_save", "trigger", "body text = preset name", "Save the chain (and its plug-in states) as a named preset"});
+      out.push_back({b + "preset_load", "trigger", "body text = preset name", "Replace the chain with a named preset"});
+      out.push_back({b + "preset_delete", "trigger", "body text = preset name", "Delete a named preset"});
       out.push_back({b + "save", "trigger", "none", "Returns the chain preset as JSON"});
       out.push_back({b + "load", "trigger", "body text = preset JSON", "Replace the chain with a preset"});
     }
   }
+  for (int deck = 1; deck <= kMaxDecks; ++deck) {
+    const std::string dk = "deck" + std::to_string(deck);
+    for (int st = 0; st < kStemCount; ++st) {
+      const std::string b = dk + ".stem." + kStemNames[st] + ".";
+      out.push_back({b + "mute", "toggle", "0 off, 1 on, none = toggle", std::string("Mute the ") + kStemNames[st] + " stem (needs stems on the deck)"});
+      out.push_back({b + "solo", "toggle", "0 off, 1 on, none = toggle", std::string("Solo the ") + kStemNames[st] + " stem"});
+      out.push_back({b + "isolate", "button", "1 press (solo while held), 0 release, none = toggle", std::string("Momentary solo of the ") + kStemNames[st] + " stem"});
+      out.push_back({b + "level", "value", "0..1.5 (1 = unity)", std::string("Level of the ") + kStemNames[st] + " stem"});
+    }
+    out.push_back({dk + ".stems.acapella", "trigger", "none", "Vocals only"});
+    out.push_back({dk + ".stems.instrumental", "trigger", "none", "Everything except the vocals"});
+    out.push_back({dk + ".stems.drums_only", "trigger", "none", "Drums only"});
+    out.push_back({dk + ".stems.no_drums", "trigger", "none", "Everything except the drums"});
+    out.push_back({dk + ".stems.reset", "trigger", "none", "All stems on at unity level"});
+    out.push_back({dk + ".stems.enable", "toggle", "0 original mix, 1 stems, none = toggle", "Play the stems or the original mix"});
+    out.push_back({dk + ".stems.detach", "trigger", "none", "Drop the stems of the loaded track"});
+  }
+  out.push_back({"plugins.rescan", "trigger", "none", "Scan for installed effect plug-ins and probe the new ones (progress in the status line)"});
+  list_seq_controls(out);
   for (const Def& d : kPreview) out.push_back({std::string("preview.") + d.name, kind_name(d.kind), d.range, d.help});
   for (int slot = 1; slot <= kSamplerSlots; ++slot)
     for (const Def& d : kSampler) out.push_back({"sampler." + std::to_string(slot) + "." + d.name, kind_name(d.kind), d.range, d.help});
@@ -346,6 +744,11 @@ std::vector<ControlInfo> list_controls() {
 
 bool build_control(const IEngine& engine, std::string_view name, bool has_value, double value, std::vector<Command>& out,
                    std::string& error) {
+  if (is_stem_control(name)) return build_stem_control(name, has_value, value, out, error);
+  {
+    SeqCtl sc;
+    if (parse_seq_control(name, sc)) return build_seq_control(engine, name, has_value, value, out, error);
+  }
   if (is_chain_control(name)) {
     error = "effect chain edits are applied at once and cannot be scheduled";
     return false;
@@ -468,6 +871,9 @@ bool build_control(const IEngine& engine, std::string_view name, bool has_value,
         c.i = value < 0 ? -1 : 1;
       } else if (d.op == Op::ColorFx) {
         c.i = static_cast<int>(std::lround(value));
+      } else if (d.op == Op::KeySyncConfig) {  // mode only: fine and the limit stay as they are
+        c.i = static_cast<int>(std::lround(value)) | (view.key_sync_fine ? 0x100 : 0);
+        c.f = view.key_sync_limit;
       } else {
         c.f = static_cast<float>(value);
       }
@@ -479,11 +885,33 @@ bool build_control(const IEngine& engine, std::string_view name, bool has_value,
 }
 
 bool apply_control(IEngine& engine, std::string_view name, bool has_value, double value, std::string& error) {
+  if (name == "plugins.rescan") {
+    if (!plugin_service().status().supported) {
+      error = "this build cannot host plug-ins";
+      return false;
+    }
+    plugin_service().rescan(true);
+    return true;
+  }
   {
     int deck = 0, slot = 0;
     std::string action;
     if (parse_prep_control(name, deck, action, slot)) {
       error = "this control edits the loaded track and is carried out by the application, not the engine";
+      return false;
+    }
+  }
+  {
+    std::string action;
+    if (parse_automix_control(name, action)) {
+      error = "this control drives automix and is carried out by the application, not the engine";
+      return false;
+    }
+  }
+  {
+    std::string action;
+    if (parse_lighting_control(name, action)) {
+      error = "this control drives the lighting module and is carried out by the application, not the engine";
       return false;
     }
   }
@@ -497,7 +925,26 @@ bool apply_control(IEngine& engine, std::string_view name, bool has_value, doubl
   return true;
 }
 
+KeySyncSettings parse_key_sync_settings(const std::string& mode, const std::string& fine, const std::string& limit) {
+  KeySyncSettings st;
+  st.mode = mode == "1" ? 1 : 0;
+  st.fine = fine == "1";
+  if (!limit.empty()) {
+    char* end = nullptr;
+    const double v = std::strtod(limit.c_str(), &end);
+    if (end != limit.c_str() && std::isfinite(v)) st.limit = std::clamp(v, 0.0, 12.0);
+  }
+  return st;
+}
+
+void apply_key_sync_settings(IEngine& engine, const KeySyncSettings& st, int deck) {
+  for (int d = 0; d < kMaxDecks; ++d)
+    if (deck < 0 || d == deck) engine.key_sync_config(d, st.mode, st.fine, st.limit);
+}
+
 bool read_control(const IEngine& engine, std::string_view name, double& value) {
+  if (is_stem_control(name)) return read_stem_control(engine, name, value);
+  if (read_seq_control(engine, name, value)) return true;
   if (is_chain_control(name)) {
     const auto at = name.find(".chain.");
     int target = 0;
@@ -592,6 +1039,8 @@ bool read_control(const IEngine& engine, std::string_view name, double& value) {
     case Op::Pfl: value = v.pfl; return true;
     case Op::KeyLock: value = v.key_lock; return true;
     case Op::KeyShift: value = v.key_shift; return true;
+    case Op::KeyFollow: value = v.key_sync_follow; return true;
+    case Op::KeySyncConfig: value = v.key_sync_mode; return true;
     case Op::Quantize: value = v.quantize; return true;
     case Op::Slip: value = v.slip; return true;
     case Op::Reverse: value = v.reverse; return true;
@@ -683,7 +1132,39 @@ bool apply_chain_control(IEngine& engine, std::string_view name, bool has_value,
     }
     return true;
   };
-  const double kind_hi = static_cast<double>(EffectKind::Count) - 1;
+  const double kind_hi = static_cast<double>(EffectKind::Plugin) - 1;  // plug-ins have their own control
+  if (verb == "insert_plugin" || verb == "insert_plugin_on") {
+    if (text.empty()) {
+      error = "insert_plugin needs the plug-in id as the request's \"text\" (ids are in GET /v1/fx/plugins)";
+      return false;
+    }
+    e.verb = FxChainVerb::Insert;
+    e.kind = EffectKind::Plugin;
+    e.text = text;
+    e.pos = has_n ? n : -1;
+    e.value = verb == "insert_plugin_on" ? 1 : 0;
+    if (!run()) return false;
+    out_text = std::to_string(r.id);
+    return true;
+  }
+  if (verb == "preset_save" || verb == "preset_load" || verb == "preset_delete") {
+    const std::string clean = chain_preset_clean_name(text);
+    if (clean.empty()) {
+      error = "give the preset's name as the request's \"text\"";
+      return false;
+    }
+    if (verb == "preset_delete") return chain_preset_delete(clean, error);
+    if (verb == "preset_save") return chain_preset_save(clean, fx_chain_save_full(engine, target), error);
+    std::string body;
+    if (!chain_preset_read(clean, body, error)) return false;
+    std::string note;
+    if (!fx_chain_load_full(engine, target, body, &note)) {
+      error = note.empty() ? "the engine refused the preset" : note;
+      return false;
+    }
+    out_text = note;  // plug-ins that could not be restored, if any
+    return true;
+  }
   if (verb == "insert" || verb == "insert_on") {
     if (!need_value(1, kind_hi, "effect number 1.. from GET /v1/effects")) return false;
     e.verb = FxChainVerb::Insert;
@@ -731,6 +1212,17 @@ bool apply_chain_control(IEngine& engine, std::string_view name, bool has_value,
           if (i < ci.count && ci.unit[i].id == n) e.value = ci.unit[i].on ? 0 : 1;
         }
       }
+      return run();
+    }
+    if (f.size() > 2 && f.substr(0, 2) == "pp") {  // a plug-in parameter by index
+      int idx = 0;
+      if (!parse_int(f.substr(2), idx) || idx < 0 || idx > 4095) {
+        error = "plug-in parameters look like unit.pp3.<id> (the index in the unit's parameter list)";
+        return false;
+      }
+      if (!need_value(0, 1, "0..1")) return false;
+      e.field = kFxFieldPluginParam + idx;
+      e.value = value;
       return run();
     }
     if (f == "wet") e.field = static_cast<int>(FxField::Wet);

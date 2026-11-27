@@ -408,10 +408,10 @@ void test_commands_and_wire() {
   CHECK(!validate_command(w, c));
   w = WireCommand{};
   w.op = static_cast<std::uint8_t>(Op::HotCueSetAt);
-  w.i = 8;
+  w.i = kHotCues;
   w.d = 1000;
   CHECK(!validate_command(w, c));
-  w.i = 7;
+  w.i = kHotCues - 1;
   CHECK(validate_command(w, c) && c.op == Op::HotCueSetAt);
   w.d = -1;
   CHECK(validate_command(w, c));
@@ -467,9 +467,9 @@ void test_commands_and_wire() {
   CHECK(validate_command(w, c));
   w = WireCommand{};
   w.op = static_cast<std::uint8_t>(Op::HotCueDown);
-  w.i = 8;
+  w.i = kHotCues;
   CHECK(!validate_command(w, c));
-  w.i = 7;
+  w.i = kHotCues - 1;
   CHECK(validate_command(w, c));
   w = WireCommand{};
   w.op = static_cast<std::uint8_t>(Op::FxEnable);
@@ -935,7 +935,7 @@ void test_prep_ipc(const std::string& base) {
   m.memory_cues = {1000, 2000, 3000};
   eng.set_track_meta(0, 0, m);
   CHECK(wait_for([&] { return eng.deck(0).meta_rev == rev + 1; }, 5));
-  CHECK(std::fabs(eng.deck(0).position - 33333) < 1 && eng.deck(0).loaded);
+  CHECK(wait_for([&] { return std::fabs(eng.deck(0).position - 33333) < 1 && eng.deck(0).loaded; }, 5));  // the seek travels the command ring, the meta an RPC
   CHECK(std::fabs(eng.deck(0).bpm - 90) < 1e-6);
   // hostile requests are refused and change nothing
   TrackMeta bad;

@@ -1,6 +1,7 @@
 // The track browser: configurable columns, multi-select, drag and drop onto playlists and inside a playlist, rating and
 // colour cells, the compatible-tracks filter, and the editors for columns and smart playlists.
 #include "app_impl.hpp"
+#include "column_order.hpp"
 
 #include <cctype>
 #include <cstring>
@@ -24,6 +25,7 @@ const ColDef kCols[] = {
     {"plays", 52, false, true, SortKey::PlayCount},  {"played", 90, false, false, SortKey::LastPlayed},
     {"color", 44, false, false, SortKey::Color},     {"format", 54, false, false, SortKey::Format},
     {"bitrate", 62, false, true, SortKey::Bitrate},
+    {"source", 1.0f, true, false, SortKey::Default},  // folder view: the playlist a track came from
 };
 constexpr int kColCount = static_cast<int>(sizeof kCols / sizeof kCols[0]);
 
@@ -166,6 +168,7 @@ void App::draw_tracks(const Rect& table, const ui::Theme& th, const std::string&
   for (const std::string& id : bcols_) {
     const ColDef* d = col_def(id);
     if (!d) continue;
+    if (id == "source" && view_ != TreeItem::Folder) continue;  // only a folder view knows where a track came from
     const auto it = bwidth_.find(id);
     cols.push_back({d, it != bwidth_.end() ? it->second : d->w});
   }
@@ -184,7 +187,7 @@ void App::draw_tracks(const Rect& table, const ui::Theme& th, const std::string&
   const float head_h = row_h + 2;
   dl_.rect(table.x, table.y, table.w, head_h, th.panel2);
 
-  // Header: click to sort (ascending, descending, natural); drag the right edge of a column to resize it.
+  // Header: click to sort (ascending, descending, natural); drag it to move the column; drag its right edge to resize.
   for (std::size_t i = 0; i < cols.size(); ++i) {
     const ColDef& c = *cols[i].def;
     const bool active = sort_ == c.key && c.key != SortKey::Default;
@@ -198,11 +201,30 @@ void App::draw_tracks(const Rect& table, const ui::Theme& th, const std::string&
       col_drag_ = static_cast<int>(i);
       col_drag_x_ = in_.x;
       col_drag_w_ = c.flex ? flex_w * cols[i].w / flex_sum : cols[i].w;
-    } else if (clicked({x0[i], table.y, x1[i] - x0[i] - 4, head_h}) && view_ != TreeItem::HistorySession && col_drag_ < 0) {
-      if (!active) { sort_ = c.key; sort_desc_ = false; }
-      else if (!sort_desc_) sort_desc_ = true;
-      else sort_ = SortKey::Default;
-      rows_dirty_ = true;
+    } else if (clicked({x0[i], table.y, x1[i] - x0[i] - 4, head_h}) && col_drag_ < 0) {
+      col_move_ = static_cast<int>(i);  // a click or the start of a move: decided on release
+      col_move_x_ = in_.x;
+      col_moving_ = false;
+    }
+  }
+  if (col_move_ >= static_cast<int>(cols.size()) || in_.x < -1000) col_move_ = -1;  // columns changed, or an overlay opened
+  if (col_move_ >= 0) {
+    const ColDef& c = *cols[static_cast<std::size_t>(col_move_)].def;
+    col_moving_ = col_moving_ || std::fabs(in_.x - col_move_x_) > 6;
+    const std::size_t slot = column_drop_slot(x0, x1, in_.x);
+    if (in_.down) {
+      if (col_moving_)
+        dl_.rect((slot < cols.size() ? x0[slot] : x1.back()) - 1, table.y + 1, 3, head_h - 2, th.accent);
+    } else {
+      if (col_moving_) {
+        if (move_column(bcols_, c.id, slot < cols.size() ? cols[slot].def->id : "")) save_browser_settings();
+      } else if (view_ != TreeItem::HistorySession) {  // history keeps its play order
+        if (sort_ != c.key || c.key == SortKey::Default) { sort_ = c.key; sort_desc_ = false; }
+        else if (!sort_desc_) sort_desc_ = true;
+        else sort_ = SortKey::Default;
+        rows_dirty_ = true;
+      }
+      col_move_ = -1;
     }
   }
   if (col_drag_ >= 0) {
@@ -254,7 +276,10 @@ void App::draw_tracks(const Rect& table, const ui::Theme& th, const std::string&
       else if (id == "artist") dl_.text(x0[c], ty, skin_->fit(t.artist, 12, 0, cw - 10), 12, soft, Align::Left, cw - 10);
       else if (id == "album") dl_.text(x0[c], ty, skin_->fit(t.album, 12, 0, cw - 10), 12, soft, Align::Left, cw - 10);
       else if (id == "genre") dl_.text(x0[c], ty, skin_->fit(t.genre, 12, 0, cw - 8), 12, soft, Align::Left, cw - 8);
-      else if (id == "comment") dl_.text(x0[c], ty, skin_->fit(t.comment, 12, 0, cw - 10), 12, soft, Align::Left, cw - 10);
+      else if (id == "source") {
+        const auto src = sources_.find(t.id);
+        if (src != sources_.end()) dl_.text(x0[c], ty, skin_->fit(src->second, 12, 0, cw - 10), 12, soft, Align::Left, cw - 10);
+      } else if (id == "comment") dl_.text(x0[c], ty, skin_->fit(t.comment, 12, 0, cw - 10), 12, soft, Align::Left, cw - 10);
       else if (id == "bpm" && t.bpm > 0) dl_.text(x1[c] - 8, ty, fmt("%.1f", t.bpm), 12, main, Align::Right);
       else if (id == "key") dl_.text(x0[c] + 4, ty, display_key(t.key, key_musical_), 12, soft, Align::Left, cw - 6);
       else if (id == "time" && t.duration_ms > 0) dl_.text(x1[c] - 6, ty, clock_text(t.duration_ms / 1000.0), 12, soft, Align::Right);

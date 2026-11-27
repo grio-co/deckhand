@@ -25,9 +25,13 @@ class RemoteEngine final : public IEngine {
     std::string resource_dir;  // controller mappings are read from <resource_dir>/controllers
     std::string helper_path;   // empty: deckhand-engine beside this executable
     bool null_audio = false;   // tests: the engine opens miniaudio's null device
+    std::vector<std::string> extra_args;  // tests: more helper arguments (e.g. --fake-midi NAME)
     int log_level = 2;
     bool auto_restart = true;
     int backoff_ms = 500;      // first restart delay; doubles after each quick failure
+    int start_wait_s = 60;     // how long connect() waits for a helper it started (a loaded machine has needed over 20 s)
+    // Called about once a second while waiting for a helper to come up, with the seconds waited so far (from 2 on).
+    std::function<void(int)> on_start_wait;
   };
   enum class Status {
     Attached,      // connected to an engine that was already running
@@ -72,6 +76,14 @@ class RemoteEngine final : public IEngine {
   std::string hub_learn_device() const;
   std::string hub_learn_error() const;
   std::vector<std::string> hub_connected() const;
+  // Per-controller settings, live (the hub runs in the engine process). False when the engine did not answer.
+  // options_text = DeviceOptions::to_text(); `applied` (optional) receives the text the hub is using after sanitising.
+  bool hub_set_options(const std::string& mapping, const std::string& options_text, std::string* applied = nullptr);
+  // layer 0 / 1, -1 = toggle; false when the mapping is not switchable or no such controller is connected. `now` = layer after.
+  bool hub_switch_decks(const std::string& mapping, int layer, int* now = nullptr);
+  double hub_jog_ticks(const std::string& mapping);
+  bool hub_reload_mappings();
+  bool hub_prefer_mappings(const std::vector<std::string>& names);
   bool hub_audio_hint(std::string& device_match, int& master_channel, int& phones_channel) const;
 
   // ---- IEngine ----
@@ -91,6 +103,8 @@ class RemoteEngine final : public IEngine {
   MixerView mixer() const override;
   SamplerView sampler(int slot) const override;
   void sampler_load(int slot, std::unique_ptr<LoadedSample> sample) override;
+  StepSeqView step_seq() const override;
+  bool seq_pattern_set(int pattern, const std::string& text) override;
   bool record_open(const std::string& path, bool pre_clip, std::string& error, bool include_mic = true) override;
   void record_stop() override;
   void record_close() override;
@@ -114,7 +128,12 @@ class RemoteEngine final : public IEngine {
   void collect_garbage() override {}  // the engine process frees its own garbage
   // Effect chains live in the engine process; edits are control-socket requests, reads are cached for ~100 ms.
   bool fx_chain_edit(const FxChainEdit& edit, FxChainResult& result) override;
+  bool plugin_op(const PluginOp& op, PluginOpResult& result) override;
+  // Takes the restart snapshot of every edited chain now (the monitor thread does it a moment after edits settle).
+  void snapshot_chains_now() { snapshot_chains(true); }
   FxChainInfo fx_chain(int target) const override;
+  // The engine process reads the stem cache file itself (it has the same file access as the UI).
+  bool stems_attach(int deck, std::int64_t track_id, const std::string& path, std::string& error) override;
 
  private:
   void share_track(Op op, int deck, std::unique_ptr<LoadedTrack> track);
@@ -133,6 +152,14 @@ class RemoteEngine final : public IEngine {
     bool valid = false;
   };
   void invalidate_chain(int target);
+  // Effect chains survive an engine restart: after edits settle, the monitor thread keeps a full preset (plug-in states
+  // included) of every edited chain; when it starts a fresh engine process it loads them back.
+  void snapshot_chains(bool force);
+  void restore_chains();
+  mutable std::mutex snap_mutex_;
+  std::string snap_[kFxTargetCount];
+  bool snap_dirty_[kFxTargetCount] = {};
+  std::chrono::steady_clock::time_point snap_edit_[kFxTargetCount];
   mutable std::mutex chain_mutex_;
   mutable ChainCache chain_cache_[kFxTargetCount];
 

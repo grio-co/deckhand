@@ -170,6 +170,10 @@ bool App::key_event(std::uint32_t physical, std::uint32_t character, std::uint32
     else if (!c.key.empty() && !repeat) keys_commit_capture(c);
     return true;
   }
+  if (down && !text_has_keyboard() && ev.mods == 0 && (panel_ == Panel::Suggest || panel_ == Panel::PrepMode)) {
+    const KeyChord c = Keymap::chord_of(ev);  // the panel's own keys (listed at its foot)
+    if (panel_ == Panel::Suggest ? suggest_key(c.key) : prep_key(c.key)) return true;
+  }
   const KeyFocus focus = text_has_keyboard() ? KeyFocus::Text : panel_ != Panel::None ? KeyFocus::Panel : KeyFocus::Browser;
   std::vector<KeyCall> calls;
   bool taken;
@@ -198,6 +202,14 @@ void App::run_key_call(const KeyCall& c) {
   }
   int deck = 0, slot = 0;
   std::string action, error;
+  if (parse_automix_control(c.control, action)) {
+    if (!automix_control(action, c.has_value, c.value, error) && !error.empty()) status_note_ = error;
+    return;
+  }
+  if (parse_lighting_control(c.control, action)) {
+    if (!lighting_ || !lighting_->control(action, c.has_value, c.value, error)) status_note_ = error.empty() ? std::string("lighting is not available") : error;
+    return;
+  }
   if (parse_prep_control(c.control, deck, action, slot)) {
     PrepArgs a;
     a.has_value = c.has_value;
@@ -277,6 +289,8 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
       const double now_s = pv.position / std::max(1.0, pv.sample_rate);
       apply_control(*engine_, "preview.seek", true, std::max(0.0, now_s + value), error);
     }
+  } else if (n == "queue_add" || n == "queue_play_next") {
+    queue_selected(n == "queue_play_next");
   } else if (n == "add_to_prepare") {
     std::int64_t target = 0;
     for (const PlaylistNode& p : lib_->playlists())
@@ -323,17 +337,35 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     action("edit_track");
   } else if (n == "compatible") {
     action("compatible");
+  } else if (n == "chain" || n.compare(0, 6, "chain.") == 0) {
+    action(n.c_str());
   } else if (n == "settings") {
     action("settings");
+  } else if (n == "controller") {
+    if (panel_ == Panel::Controller) close_panel();
+    else open_panel(Panel::Controller);
+  } else if (n.compare(0, 5, "link.") == 0 && n.size() == 8 && n[6] == '.' && n[5] >= '1' && n[5] <= '4' && n[7] >= '1' && n[7] <= '4') {
+    link_decks(n[5] - '1', n[7] - '1');
+  } else if (n == "controller.switch_decks") {
+    controller_switch_decks(has_value ? (value != 0 ? 1 : 0) : -1);
   } else if (n == "shortcuts") {
     if (panel_ == Panel::Shortcuts) close_panel();
     else open_panel(Panel::Shortcuts);
+  } else if (n == "suggestions") {
+    if (panel_ == Panel::Suggest) close_panel();
+    else open_panel(Panel::Suggest);
+  } else if (n == "prep") {
+    if (panel_ == Panel::PrepMode) close_panel();
+    else open_panel(Panel::PrepMode);
+  } else if (n == "queue_suggestion") {
+    queue_top_suggestion();
   } else if (n == "sampler") {
     action("sampler");
   } else if (n == "learn") {
     action("learn");
-  } else if (n == "columns") {
-    action("columns");
+  } else if (n == "columns" || n == "trash" || n == "layouts" || n == "locate" || n == "split" || n == "focus_pane" || n == "layout_next" ||
+             n == "layout_prev") {
+    action(n.c_str());
   } else if (n == "close_panel") {
     key(DH_KEY_ESCAPE, 0);  // closes the panel, or clears the search
   } else if (n == "window.browser") {
@@ -355,6 +387,11 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
       c.i = 0;  // the side of the platter: pitch bend
       engine_->send(c);
     }
+  } else if (trailing_number(n, "key_shift.", deck)) {
+    const std::string ctl = "deck" + std::to_string(deck) + ".key_shift";
+    double cur = 0;
+    std::string error;
+    if (has_value && read_control(*engine_, ctl, cur)) apply_control(*engine_, ctl, true, std::clamp(cur + value, -12.0, 12.0), error);
   } else if (trailing_number(n, "tempo_step.", deck)) {
     const std::string ctl = "deck" + std::to_string(deck) + ".tempo";
     double cur = 0;

@@ -1,6 +1,8 @@
 #include "deckhand/audio/remote_engine.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <fstream>
 #include <filesystem>
 
 #include "deckhand/audio/ipc.hpp"
@@ -155,12 +157,29 @@ bool RemoteEngine::establish(std::string& error, bool allow_spawn, bool& spawned
       args.push_back(opt_.resource_dir);
     }
     if (opt_.null_audio) args.push_back("--null-audio");
+    for (const std::string& a : opt_.extra_args) args.push_back(a);
+    // A helper that comes up after we gave up must not stay beside the in-process fallback: it leaves by itself when no
+    // UI attached (and nothing is loaded) shortly after our own wait would have ended.
+    args.push_back("--exit-unattached");
+    args.push_back(std::to_string(opt_.start_wait_s + 15));
+    std::error_code rm_ec;
+    std::filesystem::remove(std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon", rm_ec);  // a note from an earlier run
     std::uint32_t child = 0;
     if (!spawn_detached(helper, args, opt_.data_dir + "/deckhand-engine.out", child, error)) return false;
     spawned = true;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    // On a heavily loaded machine the helper has taken over 20 s to open its devices and answer.
+    // The loop below already stops early if the helper exits, so a generous limit costs nothing
+    // in the normal case and avoids falling back to in-process audio with a late helper left running.
+    const auto started = std::chrono::steady_clock::now();
+    const auto deadline = started + std::chrono::seconds(opt_.start_wait_s);
     bool up = false;
+    int reported = 0;
     while (std::chrono::steady_clock::now() < deadline) {
+      const int waited = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count());
+      if (waited >= 2 && waited != reported) {  // once a second: a host that can paint shows "Starting the audio engine..."
+        reported = waited;
+        if (opt_.on_start_wait) opt_.on_start_wait(waited);
+      }
       bool mismatch = false;
       if (Conn::connect(names_->socket, l->conn)) {
         if (hello(mismatch)) {
@@ -182,7 +201,12 @@ bool RemoteEngine::establish(std::string& error, bool allow_spawn, bool& spawned
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     if (!up) {
-      if (error.empty()) error = "the engine did not start in time";
+      if (error.empty()) {
+        error = "the engine did not start in time";
+        // Tell the late helper to go: it checks for this note once it runs, and also leaves by itself (see above).
+        const std::filesystem::path note = std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon";
+        std::ofstream(note, std::ios::binary | std::ios::trunc) << child;  // closed at the end of the statement
+      }
       return false;
     }
     l->ours = spawned;
@@ -241,6 +265,7 @@ void RemoteEngine::monitor_main() {
     }
     if (stopping_) break;
     const auto l = link();
+    if (l) snapshot_chains(false);
     if (l) {
       const bool gone = (l->ours && reap_child(l->pid)) || !process_alive(l->pid) ||
                         l->sh->hdr.session_id.load() != l->session;
@@ -269,11 +294,42 @@ void RemoteEngine::monitor_main() {
     bool spawned = false;
     last_start_ns = now_ns();
     if (establish(error, true, spawned)) {
+      if (spawned) restore_chains();
       notify(Status::Restarted, spawned ? "the audio engine was restarted; load your tracks again" : "re-attached to the audio engine");
     } else {
       DH_LOG(Warn, "engine restart failed: %s", error.c_str());
       ++quick_failures;
     }
+  }
+}
+
+void RemoteEngine::snapshot_chains(bool force) {
+  const auto now = std::chrono::steady_clock::now();
+  for (int t = 0; t < kFxTargetCount; ++t) {
+    if (!fx_target_valid(t)) continue;
+    {
+      std::lock_guard<std::mutex> lock(snap_mutex_);
+      if (!snap_dirty_[t] || (!force && now - snap_edit_[t] < std::chrono::milliseconds(300))) continue;
+      snap_dirty_[t] = false;
+    }
+    const FxChainInfo info = fx_chain(t);
+    std::string text = info.exists || info.count > 0 ? fx_chain_save_full(*this, t) : std::string();
+    std::lock_guard<std::mutex> lock(snap_mutex_);
+    if (!snap_dirty_[t]) snap_[t] = std::move(text);
+  }
+}
+
+void RemoteEngine::restore_chains() {
+  for (int t = 0; t < kFxTargetCount; ++t) {
+    std::string text;
+    {
+      std::lock_guard<std::mutex> lock(snap_mutex_);
+      text = snap_[t];
+    }
+    if (text.empty()) continue;
+    std::string err;
+    if (!fx_chain_load_full(*this, t, text, &err)) DH_LOG(Warn, "could not restore effect chain %d after the engine restart: %s", t, err.c_str());
+    else if (!err.empty()) DH_LOG(Warn, "effect chain %d restored with notes: %s", t, err.c_str());
   }
 }
 
@@ -398,7 +454,9 @@ bool RemoteEngine::fx_chain_edit(const FxChainEdit& edit, FxChainResult& result)
     result.error = "request too large";
     return false;
   }
-  if (!rpc(kReqFxChain, payload, reply, 4000)) {
+  // Loading a plug-in may probe it first (a throw-away process, seconds); a preset can name several.
+  const int timeout = (edit.kind == EffectKind::Plugin || edit.verb == FxChainVerb::Load) ? 30000 : 4000;
+  if (!rpc(kReqFxChain, payload, reply, timeout)) {
     result.error = "the engine did not answer";
     return false;
   }
@@ -414,9 +472,45 @@ bool RemoteEngine::fx_chain_edit(const FxChainEdit& edit, FxChainResult& result)
   }
   result.ok = ok;
   if (fx_target_valid(edit.target)) {
-    std::lock_guard<std::mutex> lock(chain_mutex_);
-    chain_cache_[edit.target] = ChainCache{result.info, std::chrono::steady_clock::now(), true};
+    {
+      std::lock_guard<std::mutex> lock(chain_mutex_);
+      chain_cache_[edit.target] = ChainCache{result.info, std::chrono::steady_clock::now(), true};
+    }
+    if (ok && edit.verb != FxChainVerb::Get && edit.verb != FxChainVerb::Save) {
+      std::lock_guard<std::mutex> lock(snap_mutex_);
+      snap_dirty_[edit.target] = true;
+      snap_edit_[edit.target] = std::chrono::steady_clock::now();
+    }
   }
+  return ok;
+}
+
+bool RemoteEngine::plugin_op(const PluginOp& op, PluginOpResult& result) {
+  result = PluginOpResult{};
+  if (op.data.size() > kPluginBlobMax) {
+    result.error = "request too large";
+    return false;
+  }
+  Wr w;
+  w.u8(static_cast<std::uint8_t>(op.kind));
+  w.u8(static_cast<std::uint8_t>(op.target));
+  w.i32(op.id);
+  w.blob(op.data);
+  std::vector<std::uint8_t> reply;
+  if (!rpc(kReqPluginOp, w.bytes(), reply, 8000)) {
+    result.error = "the engine did not answer";
+    return false;
+  }
+  Rd rd(reply.data(), reply.size());
+  const bool ok = rd.u8() != 0;
+  result.error = rd.str();
+  result.data = rd.blob(kPluginBlobMax);
+  if (!rd.ok()) {
+    result = PluginOpResult{};
+    result.error = "bad reply from the engine";
+    return false;
+  }
+  result.ok = ok;
   return ok;
 }
 
@@ -493,6 +587,26 @@ void RemoteEngine::share_track(Op op, int deck, std::unique_ptr<LoadedTrack> tra
   }
 }
 
+bool RemoteEngine::stems_attach(int deck, std::int64_t track_id, const std::string& path, std::string& error) {
+  if (deck < 0 || deck >= kMaxDecks || path.empty() || path.size() > 1024) {
+    error = "bad request";
+    return false;
+  }
+  Wr w;
+  w.u8(static_cast<std::uint8_t>(deck));
+  w.i64(track_id);
+  w.str(path);
+  std::vector<std::uint8_t> reply;
+  if (!rpc(kReqStemsAttach, w.bytes(), reply, 4000)) {
+    error = "the engine did not answer";
+    return false;
+  }
+  Rd rd(reply.data(), reply.size());
+  const bool ok = rd.u8() != 0;
+  error = rd.str();
+  return ok && rd.ok();
+}
+
 void RemoteEngine::set_track_meta(int deck, std::int64_t track_id, const TrackMeta& meta) {
   if (deck < 0 || deck >= kMaxDecks || meta.grid.size() > kMaxMetaGrid || meta.memory_cues.size() > kMaxMetaCues) return;
   Wr w;
@@ -543,6 +657,24 @@ void RemoteEngine::sampler_load(int slot, std::unique_ptr<LoadedSample> sample) 
     const std::string why = rd.str();
     notify(Status::LoadRejected, "the engine refused the sample: " + why);
   }
+}
+
+StepSeqView RemoteEngine::step_seq() const {
+  const auto l = link();
+  return l ? l->sh->stepseq.read() : StepSeqView{};
+}
+
+bool RemoteEngine::seq_pattern_set(int pattern, const std::string& text) {
+  const auto l = link();
+  SeqPatternData probe;
+  if (!l || pattern < 0 || pattern >= kSeqPatterns || !seq_pattern_from_text(text, probe)) return false;
+  Wr w;
+  w.i32(pattern);
+  w.str(text);
+  std::vector<std::uint8_t> r;
+  if (!rpc(*l, kReqSeqPattern, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  return rd.u8() != 0;
 }
 
 bool RemoteEngine::deck_info(int deck, std::int64_t& track_id, std::string& path) const {
@@ -817,6 +949,59 @@ std::string RemoteEngine::hub_learn_error() const {
   if (!l) return {};
   const HubInfo h = l->sh->hub.read();
   return cstr(h.learn_error, sizeof h.learn_error);
+}
+bool RemoteEngine::hub_set_options(const std::string& mapping, const std::string& options_text, std::string* applied) {
+  Wr w;
+  w.u8(0);
+  w.str(mapping);
+  w.str(options_text);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  const bool ok = rd.u8() != 0;
+  const std::string text = rd.str();
+  if (applied && rd.ok()) *applied = text;
+  return ok;
+}
+bool RemoteEngine::hub_switch_decks(const std::string& mapping, int layer, int* now) {
+  Wr w;
+  w.u8(4);
+  w.str(mapping);
+  w.i32(layer);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  const bool ok = rd.u8() != 0;
+  const int l = rd.i32();
+  if (now && rd.ok()) *now = l;
+  return ok;
+}
+double RemoteEngine::hub_jog_ticks(const std::string& mapping) {
+  Wr w;
+  w.u8(1);
+  w.str(mapping);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return 0;
+  Rd rd(r.data(), r.size());
+  return rd.f64();
+}
+bool RemoteEngine::hub_reload_mappings() {
+  Wr w;
+  w.u8(2);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 8000)) return false;
+  Rd rd(r.data(), r.size());
+  return rd.u8() != 0;
+}
+bool RemoteEngine::hub_prefer_mappings(const std::vector<std::string>& names) {
+  Wr w;
+  w.u8(3);
+  w.u16(static_cast<std::uint16_t>(std::min<std::size_t>(names.size(), 64)));
+  for (std::size_t i = 0; i < names.size() && i < 64; ++i) w.str(names[i]);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  return rd.u8() != 0;
 }
 std::vector<std::string> RemoteEngine::hub_connected() const {
   std::vector<std::string> out;

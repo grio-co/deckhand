@@ -6,6 +6,91 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Effect chain editor: a panel (CHAIN button on each deck, Cmd/Ctrl+Alt+Shift+C) to add, remove,
+  reorder, switch and mix the effects of a deck, the master, the microphone, the sampler or a stem
+  bus, with named presets. Never seen on screen.
+- Audio Unit plug-ins in effect chains (macOS): each plug-in is test-loaded in a separate process
+  first and blocklisted if it fails; parameters appear as sliders; state is saved with chain
+  presets and restored after an engine restart ([docs/PLUGINS.md](docs/PLUGINS.md)). The engine
+  helper carries the `disable-library-validation` entitlement so plug-ins signed by other makers
+  can load. No plug-in windows, no host tempo, no VST3. Only Apple's built-in units have been
+  loaded; unheard. Engine protocol 9.
+- Three effects: Tape Echo, Beat Reverb, Tape Stop. Unheard.
+- Browser: layout presets, a second browser pane, recursive folder and on-disk folder views,
+  finding moved files (`deckhandctl relocate`, a Locate panel, relink a track and its
+  neighbours), and trash and edit-history panels. Never seen on screen.
+- Sync: linked mix points; optional analysis data (phrases, vocal regions, analysis cues; about
+  1.9 KB per track, off by default); optional audio files per playlist, de-duplicated,
+  hash-verified, resumable, within size budgets, encrypted with the sync passphrase
+  ([docs/SYNC.md](docs/SYNC.md)). Settings in the sync panel; `GET /v1/sync`,
+  `POST /v1/sync/run`, `PUT /v1/sync/config`. Tested on macOS with test data only.
+- 24 new REST operations (176 in all) for chains, plug-ins, browser and sync.
+- Sampler step sequencer: 8 patterns of 16 steps over the 16 slots, locked to the playing deck's
+  beat grid (or a set tempo), swing, record from pads, pattern changes queued to the next bar;
+  grid in the sampler panel, shortcuts, REST routes; patterns are saved and survive an engine
+  restart ([docs/SEQUENCER.md](docs/SEQUENCER.md)). Loop slicing (8 or 16 slices) and sample
+  scratch for sampler slots. Engine protocol 8. Unheard.
+- Linked mix points: tie a position in one track to a position in another, with an optional
+  transition length and type. Automix uses the link, suggestions rank linked tracks higher,
+  links follow grid edits, are undoable, and move to the kept track when duplicates are merged.
+  Markers on the waveform, a list in track details, Cmd+Shift+L / B to link the two playheads.
+  Library schema 10. Not synced between devices yet.
+- Vocal regions: found from a track's cached vocal stem after separation and drawn as a thin
+  band on the main waveform. Tested on synthetic audio only.
+- Controller settings: deck side (1/2, 3/4, or switchable with a mapped button or "Switch decks
+  now"), jog touch behaviour (vinyl or bend-only; let a scratch finish on release), crossfader
+  curve, EQ kill, filter centre snap, fader inverts. Fake MIDI only.
+- One copy per data folder: a second copy started on the same folder says so and exits before
+  touching the audio engine.
+- Controller settings: click the controller's name in the status row (or Cmd/Ctrl+Shift+C) to open
+  a panel for that device: mapping in use with a chooser, decks, pad modes, jog sensitivity and a
+  ticks-per-turn calibration helper, soft takeover, LED feedback, Learn, reload mapping, and a jump
+  to the audio settings. Settings are stored per controller. `GET /v1/controllers`. Tested with
+  fake MIDI only; deck side (1/2 vs 3/4), jog touch and per-knob behaviour are not settable yet.
+- Key sync: match a deck's key to the master or to a compatible key, per deck, with a status line
+  and shortcuts (Cmd+Alt chords); REST routes and `keysync.*` settings. Engine protocol 7. Unheard.
+- 16 hot cues per track, with a BANK button for 9-16. USB export still writes the first eight;
+  the rest are reported by the export check (`cues.not_exported`), never dropped silently.
+- Controllers: alternate pad modes and a stems pad mode (DDJ-FLX4: second press of SAMPLER).
+- Track suggestions: what to play next from tempo, key, genre, energy and what you have mixed
+  before (library schema 9 keeps transition counts). Panel, routes and shortcuts.
+- Preparation mode: two extra players on decks 3/4 that are heard only in the headphones (the
+  engine guarantees silence on the master), for trying a mix without touching the main output.
+- Shared playlists through the sync folder; play history that arrives by sync updates the
+  transition counts.
+- USB export: stems on the stick (optional), and backup, verify and restore of an exported
+  device library (`deckhandctl` and REST; restore needs admin scope and an explicit folder).
+- Lighting (off by default): a show engine driven by beats, phrases and energy of the deck on
+  air, with Art-Net, sACN and serial DMX outputs, `.dhfix` fixture profiles and safety limits;
+  "Lights" tab in the Tools panel ([docs/LIGHTING.md](docs/LIGHTING.md)). Never run against a
+  real fixture or node.
+- Pre-listen: replacing a playing preview fades the old one out instead of cutting it off.
+- Tests for the library-to-USB export step.
+- Skull skin (`skull`): a shaped, transparent skull with the decks in the eye sockets, one waveform
+  ribbon through both eyes, hot cues and stems on the teeth, the mixer in the open mouth, effects
+  down the spine, and a ribcage library, femur sampler and bone trays as floating windows.
+  Rendered offscreen only; not yet tried with a mouse.
+- Track table: drag a column header to move the column (a click still sorts).
+- macOS: pinch on a waveform to zoom it.
+- Stems: the Mel-Band RoFormer vocal model runs on the built-in engine (vocals within 1.5e-5 of
+  the reference implementation), and a combined recipe uses it for vocals with Demucs for drums,
+  bass and other; the four stems still sum to the input. About 0.7x real time on an Apple silicon
+  laptop under load. Faster portable matrix kernel for Windows and Linux.
+- Stem playback: a deck whose track has cached stems plays the four stems in sample lock; mute,
+  solo, hold-to-isolate and level per stem with click-free ramps, acapella / instrumental /
+  drums-only presets, and an effect chain per stem. With all stems at unity the output is
+  bit-identical to normal playback. Stems attach automatically on load, or live when a
+  separation finishes. Stem buttons in the default skin, shortcuts, REST routes. Engine
+  protocol 6. Nobody has listened to it yet.
+- Automix and play queue: add to end or "play next", reorder, endless fill from a playlist; per-track
+  mix-in/mix-out points, transition length and type, maximum play time; crossfade with bass swap,
+  cut, fade and echo-out, started on a bar line with the incoming beat aligned (0.3 samples in the
+  offline simulation) and the tempo ramped back to the track's own; controls you touch are handed
+  back. Queue tab in the Tools panel. Library schema 7. Nobody has listened to a transition yet.
+- Phrase analysis: sections (intro, build, drop, breakdown, outro...) with an energy level, drawn
+  on the waveform; cue suggestions written to free slots only as one undoable step, biased toward
+  the user's own cue habits; phrase-based mix points for automix. Library schema 8. Tuned on
+  synthetic arrangements only.
 - Effect chains: up to eight effects in any order on each deck, the master, the microphone and
   the sampler, edited without clicks (tails ring out); new isolator, slicer, build-up and one-knob
   filter; chain presets; controls and REST routes (`/v1/fx/chains/...`). Engine protocol 5.
@@ -19,8 +104,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Stem separation groundwork: seamless chunked separation that sums back to the input, a
   content-keyed disk cache, a background queue that pauses while a deck plays, and a model
   installer that fetches weights from their authors on the user's request after showing the
-  licence ([docs/STEMS.md](docs/STEMS.md)). No model ships, and no inference runtime is linked
-  yet, so separation does not run.
+  licence ([docs/STEMS.md](docs/STEMS.md)). No model ships.
+- Stems: a built-in inference engine (no outside runtime; Accelerate on macOS, portable fallback
+  elsewhere) runs the two Demucs four-stem models offline; results agree with a reference
+  implementation to about 5e-4 on synthetic audio. Roughly 3x real time for the standard model on
+  an Apple silicon laptop under load.
 - Metadata safety: every tag edit is journalled per field (up to 200 per track) and can be undone
   singly or as a batch; imports no longer overwrite fields edited by hand unless asked; deleted
   tracks go to a trash that keeps cues, grid and playlist places for 30 days. Library schema 5.
@@ -143,6 +231,13 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Engine helper: a busy UI is no longer reported as lost after 3 s (now 10 s, or 1 s if the UI
+  process is gone), and repeated loss/attach log lines are summarised.
+- Engine helper: a second controller-settings request could hang the helper's service thread.
+- Automix: the playing track's own mix-out point was read too early to see a linked mix point.
+- Engine helper: if the helper misses the start-up wait and the app falls back to in-process
+  audio, the late helper now exits by itself instead of staying attached to the controller; the
+  status line says the engine is starting while the app waits.
 - Tempos within 0.05 of a whole number were rounded, drifting about 20 ms over six minutes
   (174.02 BPM); they now snap only when the drift stays under 3 ms.
 - Windows: minimum window size no longer exceeds the screen at high display scaling; the

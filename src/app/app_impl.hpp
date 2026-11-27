@@ -15,15 +15,28 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <thread>
 
+#include "browser_layouts.hpp"
+#include "browser_panes.hpp"
+#include "trash_history.hpp"
 #include "deckhand/app/api_bridge.hpp"
+#include "deckhand/app/automix.hpp"
+#include "deckhand/app/play_queue.hpp"
 #include "deckhand/app/capi.h"
+#include "deckhand/app/controller_prefs.hpp"
 #include "deckhand/app/controls.hpp"
+#include "deckhand/app/cue_suggest.hpp"
 #include "deckhand/app/keymap.hpp"
+#include "deckhand/app/lighting_bridge.hpp"
+#include "deckhand/app/next_tracks.hpp"
+#include "deckhand/app/seq_store.hpp"
+#include "deckhand/app/prep_mode.hpp"
 #include "deckhand/app/stems_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
 #include "deckhand/audio/engine.hpp"
@@ -107,6 +120,10 @@ struct DeckInfo {
   int hot_color[kHotCues];
   std::vector<MemCue> mem;
   bool grid_locked = false;
+  StoredPhrases phrases;  // sections drawn on the waveform; empty until analysed
+  std::vector<MixLink> links_out, links_in;  // linked mix points: out of this track (marked at from_ms), into it (marked at to_ms)
+  StoredVocals vocals;    // where the singing is (thin band on the waveform); empty until analysed
+  bool has_vocals = false;
   DeckInfo() {
     for (int& c : hot_color) c = -1;
   }
@@ -114,7 +131,7 @@ struct DeckInfo {
 
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
-              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad } kind = Load;
+              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -127,14 +144,16 @@ struct Job {
   std::string text;                   // SaveHotStyle: the name
   int color = -1;                     // SaveHotStyle / SaveTrackColor
   bool flag = false;                  // SaveGrid: lock the grid; PreviewLoad: start playing
+  std::shared_ptr<ApiExportRequest> export_req;  // Export: every option (null = the panel / settings)
 };
 
 struct TreeItem {
-  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart } kind = Collection;
+  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder } kind = Collection;
   std::int64_t id = 0;
   int depth = 0;
   std::string name;
   int count = 0;
+  std::string path;  // DiskFolder: the directory
 };
 
 inline std::int64_t wall_ms() {
@@ -155,7 +174,9 @@ using Rect = skin::Rect;
 constexpr int kUiDecks = 4;  // decks the UI can show (the engine runs kMaxDecks)
 
 constexpr Color kHot[kHotCues] = {rgba(255, 92, 92),  rgba(255, 160, 60), rgba(250, 220, 70), rgba(110, 220, 90),
-                                  rgba(60, 210, 200), rgba(80, 150, 255), rgba(170, 110, 255), rgba(255, 110, 200)};
+                                  rgba(60, 210, 200), rgba(80, 150, 255), rgba(170, 110, 255), rgba(255, 110, 200),
+                                  rgba(255, 140, 120), rgba(255, 200, 120), rgba(210, 230, 110), rgba(130, 235, 160),
+                                  rgba(110, 225, 235), rgba(130, 180, 255), rgba(200, 150, 255), rgba(255, 150, 220)};
 
 struct SkinEntry {
   std::string name, path;  // name = file or folder stem
@@ -172,6 +193,14 @@ struct SyncSummary {
   int sent = -1, received = -1;  // changes of the last sync run in this session (-1 = unknown)
   int other_devices = 0;       // devices seen in the folder besides this one
   int skipped = 0;             // files of other devices the last run could not use (passphrase mismatch)
+  int links_pending = 0;       // linked mix points known here whose track is not in this library yet
+  int analysis_applied = 0;    // analysis items written into the library from other devices
+  // The audio step of the last run (valid when audio_ran).
+  bool audio_ran = false, audio_ok = true;
+  std::string audio_error;
+  int audio_exported = 0, audio_already = 0, audio_imported = 0, audio_relinked = 0, audio_skipped = 0, audio_waiting_budget = 0,
+      audio_waiting_files = 0, audio_failed = 0;
+  std::uint64_t audio_exported_bytes = 0, audio_imported_bytes = 0, audio_store_bytes = 0;
 };
 
 // One window of the UI. In single-window mode these exist too (they hold the arrangement of the modules that are
@@ -234,6 +263,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
   void pointer(dh_ptr_kind kind, float x, float y, int clicks);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
+  void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
   void text(const char* utf8);
   // Keyboard shortcuts (app_keys.cpp). key_event is the full-fidelity path (physical key, key-up, repeat); it returns true when
@@ -246,6 +276,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::string api_keymap_json() override { return keymap_json(); }
   bool api_keymap_set(const std::string& t, std::vector<std::string>& w, std::string& e) override { return keymap_set_user(t, w, e); }
   StemService* api_stems() override { return stems_.get(); }
+  LightingBridge* api_lighting() override { return lighting_.get(); }
+  AutomixService* api_automix() override { return automix_.get(); }
+  bool api_automix_control(const std::string& name, bool has_value, double value, std::string& error) override {
+    return automix_control(name, has_value, value, error);
+  }
   void open_file(const std::string& path, float x, float y);
   void audio_route() { audio_recheck_ = true; }
   const dh_frame* frame();
@@ -259,6 +294,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   const dh_frame* end_frame();
   void window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks);
   void window_scroll(std::uint32_t id, float dy);
+  void window_pinch(std::uint32_t id, float magnification);
   void window_open_file(std::uint32_t id, const std::string& path, float x, float y);
   dh_hit hit_test(std::uint32_t id, float x, float y);
   void window_drag(std::uint32_t id, dh_drag_kind kind, dh_drag_phase phase, float gx, float gy, std::uint32_t mods);
@@ -308,7 +344,54 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     post(j);
     return true;
   }
+  bool api_export_ex(const ApiExportRequest& req, std::string& error) override {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (exporting_) {
+        error = "an export is already running";
+        return false;
+      }
+      exporting_ = true;
+    }
+    Job j;
+    j.kind = Job::Export;
+    j.path = req.destination;
+    j.export_req = std::make_shared<ApiExportRequest>(req);
+    post(j);
+    return true;
+  }
+  std::string api_device_backup_dir() override { return data_dir_ + "/device-backups"; }
   void api_library_changed() override { rows_dirty_ = true; }
+  void api_sync_run() override {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      sync_.running = true;
+    }
+    post_kind(Job::Sync);
+  }
+  std::string api_sync_json() override;
+  void api_browser_changed() override {
+    browser_reload_ = true;
+    settings_synced_ = true;
+    rows_dirty_ = true;
+  }
+  void api_cues_changed(const std::vector<std::int64_t>& track_ids) override {
+    for (const std::int64_t id : track_ids) {
+      for (int d = 0; d < kMaxDecks; ++d) {
+        bool holds = false;
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          holds = decks_[d].row.id == id && decks_[d].audio;
+        }
+        if (!holds) continue;
+        Job j;
+        j.kind = Job::SyncCues;
+        j.track_id = id;
+        post(std::move(j));
+        break;
+      }
+    }
+  }
   bool api_record(bool start, std::string& path, std::string& error) override { return record(start, path, error); }
   void api_load_sample(int slot, const std::string& path) override {
     Job j;
@@ -371,7 +454,62 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void sync_job(Library& lib, bool run);
   void restore_sampler(Library& lib, bool reload);
   void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
+  // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
+  void attach_stems(Library& lib, int deck, std::int64_t track_id);
+  int pad_bank_[kMaxDecks] = {};  // 0: hot cues 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
   void setup_engine(const std::vector<std::string>& mapping_folders);
+  // ---- the Controller panel (app_controller.cpp) ----
+  std::vector<std::string> mapping_folders_;
+  std::vector<MappingFileInfo> ctl_files_;
+  std::vector<std::string> ctl_names_, ctl_synced_;
+  std::size_t ctl_connected_count_ = 0;
+  std::atomic<bool> ctl_resync_{false};
+  std::atomic<bool> seq_ready_{false};  // the stored patterns are in the engine: changes may be saved now
+  SeqWatch seq_watch_;                  // control thread only
+  double seq_dirty_at_ = 0;
+  bool seq_dirty_ = false;
+  int ctl_sel_ = 0;
+  ControllerPrefs ctl_prefs_;
+  Field f_ctl_ticks_;
+  bool ctl_measure_ = false;
+  double ctl_measured_ = 0, ctl_measure_poll_ = 0, ctl_last_sync_ = 0;
+  std::string ctl_note_;
+  void controller_reload();
+  // ---- linked mix points and vocal regions (app_links.cpp) ----
+  std::atomic<int> links_rev_{0};  // bumped when links or vocal regions changed (the API, the panel, a finished analysis)
+  int links_seen_ = 0;             // control thread
+  std::thread vocals_thread_;
+  std::mutex vocals_mutex_;
+  std::condition_variable vocals_cv_;
+  struct VocalWork {
+    std::int64_t track_id = 0;
+    std::string root, key;
+  };
+  std::deque<VocalWork> vocals_queue_;
+  std::set<std::int64_t> vocals_pending_;
+  std::vector<MixLink> tag_links_out_, tag_links_in_;  // the track details panel
+  std::map<std::int64_t, std::string> tag_link_titles_;
+  bool tags_links_stale_ = true;
+  void deck_extras_load(Library& lib, DeckInfo& info, std::int64_t track_id);
+  void queue_vocals(Library& lib, std::int64_t track_id, bool force);
+  void vocals_main();
+  void links_refresh_loop();  // control thread: reload what decks draw when links_rev_ moved
+  bool link_decks(int from_deck, int to_deck);  // 0-based; UI thread
+  void tag_links_refresh();
+  void draw_tag_links(const Rect& r);
+  void draw_link_marks(const DeckInfo& info, const Rect& r, double sr, const std::function<float(double)>& x_of, const ui::Theme& th);
+  std::int64_t api_deck_track(int deck) override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return deck >= 0 && deck < kMaxDecks && decks_[deck].audio ? decks_[deck].row.id : 0;
+  }
+  void api_links_changed() override { ++links_rev_; }
+  void controller_sync(double now);
+  void controller_select(int index);
+  void controller_apply();
+  bool controller_switch_decks(int layer = -1);  // every connected controller with switchable deck sides; true when one switched
+  void draw_controller(const Rect& m);
+  std::string controllers_json(Library& lib);  // called from API threads with the API's own library handle
+  std::string api_controllers_json(Library& lib) override { return controllers_json(lib); }
   void start_signal_watch();
   void stop_signal_watch();
   void start_audio();
@@ -383,6 +521,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     DH_LOG(Info, "%s", s.c_str());
   }
   void request_load(int deck, std::int64_t track_id);
+  void setup_automix();
+  bool automix_control(const std::string& action, bool has_value, double value, std::string& error);
+  void queue_selected(bool play_next);
   bool record(bool start, std::string& path, std::string& error);
   std::string source_db() const {
 #if defined(_WIN32)
@@ -411,6 +552,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void commit_mem(int deck, std::int64_t track_id, std::vector<MemCue> mem);
   void send_meta(int deck, std::int64_t track_id, const std::vector<GridSection>& grid, const std::vector<MemCue>& mem, double bpm);
   void reanalyse(Library& lib, int deck, std::int64_t track_id);
+  // Cue suggestions for the loaded track (loader thread): free hot slots only, one journalled batch; then the deck is synced.
+  void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory);
+  // Brings the engine and the display of every deck holding `track_id` in step with the library's cues (adds only).
+  void sync_deck_cues(Library& lib, std::int64_t track_id);
+  HabitCache habit_cache_;
   void open_cue_editor(int deck, int slot, int mem_index);
   void apply_cue_editor(bool remove);
   void set_wave_zoom(int deck, double seconds);
@@ -429,6 +575,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void toggle_layout();
   void do_action(const ui::Target& t);
   void draw_skin_ui();
+  // Phrase sections as coloured bands (ms0..ms1 spans x0..x0+w); `labels` adds the name and energy under the band.
+  void draw_phrase_bands(const DeckInfo& info, float x0, float y, float w, float h, double ms0, double ms1, bool labels,
+                         const ui::Theme& th);
   void draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th, bool zoomed);
   void draw_overview(int di, const Rect& r, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th);
   void draw_jog(int di, const Rect& r, const DeckView& v, Color base, const skin::Style& st);
@@ -455,7 +604,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
@@ -473,15 +622,54 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void keys_export_cheat_sheet();
   void draw_settings(const Rect& m);
   void draw_sampler(const Rect& m);
+  void draw_sequencer(const Rect& r);
   void draw_learn(const Rect& m);
   void draw_tags(const Rect& m);
   void draw_relink(const Rect& m);
   void draw_tools(const Rect& m);  // app_tools.cpp: stem models, trash, edit history, duplicates
   void tools_reload();
+  // ---- suggestions and preparation mode (app_next.cpp) ----
+  void draw_suggest(const Rect& m);
+  void draw_prep_mode(const Rect& m);
+  void draw_prep_badge();
+  bool suggest_key(const std::string& key);
+  bool prep_key(const std::string& key);
+  std::int64_t selected_track_id();
+  std::int64_t next_seed();
+  int free_deck() const;
+  void next_refresh(bool force);
+  void next_load(std::int64_t id);
+  void next_queue(std::int64_t id, bool play_next);
+  void queue_top_suggestion();
+  std::string next_reason(const NextTrack& n);
+  void prep_enter();
+  void prep_leave();
+  void prep_load(int slot, std::int64_t id);
   void draw_export_menu(const Rect& m);
   void draw_add_menu(const Rect& m);
   void draw_cue_edit(const Rect& m);
   void draw_columns_panel(const Rect& m);
+  // ---- panes, layouts, trash and history, relocation (app_library_panels.cpp)
+  void swap_pane();                          // browse_mutex_ held: exchanges the live browser state with the other pane's
+  PaneSnapshot snapshot_live() const;
+  void restore_live(const PaneSnapshot& p);
+  void save_panes();
+  void load_panes();
+  void toggle_split();
+  void focus_other_pane();
+  void draw_browser_panes(const Rect& r, const ui::Theme& th, const std::string& columns, float row_h);
+  BrowserLayouts& layouts();
+  void apply_layout(const BrowserLayout& l);
+  void step_layout(int dir);
+  void draw_layouts_panel(const Rect& m);
+  void draw_trash_panel(const Rect& m);
+  // ---- effect chain editor (app_chain.cpp)
+  void open_chain(int target);
+  void draw_chain_panel(const Rect& m);
+  bool chain_slider(const Rect& track, double v, int id, double& out);
+  void draw_locate_panel(const Rect& m);
+  void start_relocate_scan();
+  void refresh_pane_rows();  // browse_mutex_ held: rebuilds the tree and the rows of the live pane
   void draw_smart_editor(const Rect& m);
   void open_smart_editor(std::int64_t id);  // 0 = a new smart playlist
   void save_smart_editor();
@@ -552,10 +740,17 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::unique_ptr<MidiIO> midi_;
   std::unique_ptr<HidIO> hid_;
   std::unique_ptr<HubApi> hub_;
+  // automix and the play queue (app_automix.cpp); destroyed before the engine, after the API bridge
+  std::unique_ptr<Library> queue_lib_, amx_lib_;
+  std::unique_ptr<PlayQueue> queue_;
+  std::unique_ptr<AutomixHost> amx_host_;
+  std::unique_ptr<AutomixService> automix_;
+  std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   std::unique_ptr<ApiBridge> api_;
   std::unique_ptr<StreamBridge> stream_;
+  std::unique_ptr<LightingBridge> lighting_;  // DMX lighting; off until the user enables it
   gfx::DrawList dl_;
 
   std::atomic<bool> quit_{false};
@@ -637,6 +832,62 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool follow_sel_ = false;
   std::string search_;
   bool search_focus_ = false;
+  std::string disk_path_;                       // the directory shown when view_ is DiskFolder
+  std::set<std::string> disk_open_;             // expanded directories of the "Folders" source
+  bool disk_on_ = false;                        // the "Folders" source is expanded
+  std::map<std::int64_t, std::string> sources_;  // folder view: track -> the playlist it came from
+  // The second track table. The live members above always belong to the focused pane; the other pane waits in pane2_.
+  struct PaneState {
+    TreeItem::Kind view = TreeItem::Collection;
+    std::int64_t playlist_id = 0;
+    std::string disk_path, search;
+    SortKey sort = SortKey::Default;
+    bool desc = false;
+    int sel = 0, anchor = 0;
+    float scroll = 0;
+    bool follow = false;
+    std::set<int> multi;
+    TrackList rows;
+    std::map<std::int64_t, std::string> sources;
+  } pane2_;
+  SplitMode split_ = SplitMode::Off;
+  int live_slot_ = 0;  // which of the two screen slots the live pane occupies
+  bool panes_loaded_ = false;
+  bool reload_panes_ = false;  // load_panes applies the settings even with the split off (sort of the single table)
+  std::optional<BrowserLayouts> layouts_;
+  Field f_layout_name_, f_relink_file_;
+  // effect chain editor
+  std::uint64_t plugin_scan_seen_ = 0;
+  int chain_target_ = kFxMaster;
+  int chain_unit_ = 0, chain_page_ = 0;
+  bool chain_adding_ = false;
+  float chain_add_scroll_ = 0;
+  Field f_chain_preset_;
+  PluginInfoView chain_pinfo_;
+  int chain_pinfo_unit_ = -1, chain_pinfo_target_ = -1;
+  double chain_pinfo_at_ = 0;
+  bool chain_pinfo_dirty_ = false;
+  std::vector<std::string> chain_presets_cache_;
+  // trash / history panel
+  int trash_tab_ = 0;  // 0 trash, 1 history of the selected track, 2 recent edits
+  float trash_scroll_ = 0;
+  bool trash_confirm_empty_ = false;
+  std::string trash_note_;
+  // relocation panel
+  Field f_locate_;
+  RelocateReport loc_report_;
+  bool loc_scanned_ = false, loc_siblings_ = false;
+  std::int64_t loc_last_batch_ = 0;
+  std::string loc_note_;
+  struct HistRow {
+    HistoryStep step;
+    std::string title;
+  };
+  std::vector<DeletedTrack> trash_cache_;
+  std::vector<HistRow> hist_cache_;
+  bool trash_dirty_ = true;
+  std::future<RelocateReport> loc_future_;
+  std::atomic<bool> loc_cancel_{false};
 
   // ---- track preparation state
   std::atomic<bool> grid_edit_[kMaxDecks] = {};
@@ -657,7 +908,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- browser (app_browser.cpp), UI thread
   std::vector<std::string> bcols_;                   // shown columns, in order
   std::map<std::string, float> bwidth_;              // user widths: px, or weight for the flexible columns
-  bool bcols_loaded_ = false, key_musical_ = false, compat_on_ = false;
+  bool bcols_loaded_ = false, key_musical_ = false, show_phrases_ = true, wave_phrases_ = true, compat_on_ = false;
+  std::atomic<bool> browser_reload_{false};  // the API changed layouts / split / panes in the settings
   std::atomic<bool> settings_synced_{false};  // set by the sync worker: reload the browser settings
   std::int64_t compat_ref_id_ = 0;
   unsigned frame_count_ = 0;
@@ -671,6 +923,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   } rdrag_;
   int col_drag_ = -1;
   float col_drag_x_ = 0, col_drag_w_ = 0;
+  int col_move_ = -1;  // header being pressed or dragged to a new place
+  float col_move_x_ = 0;
+  bool col_moving_ = false;
   struct PreviewInfo {
     std::int64_t id = 0;
     std::string title;
@@ -701,6 +956,19 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool import_ok_ = false;
   float width_px_ = 1280, height_px_ = 800, scale_ = 1, inset_[4] = {0, 0, 0, 0};
   bool touch_ = false;
+  NextSettings next_set_;
+  std::vector<NextTrack> next_items_;
+  std::vector<TrackRow> next_rows_;
+  std::int64_t next_seed_ = 0;
+  std::uint64_t next_rev_ = 0;
+  int next_sel_ = 0;
+  bool next_dirty_ = true;
+  std::unique_ptr<PrepMode> prep_;
+  std::string prep_note_;
+  Field f_prep_note_;
+  TrackFacts prep_facts_[2];
+  std::int64_t prep_facts_for_[2] = {0, 0};
+  PhrasePoints prep_mix_[2];
   int tools_tab_ = 0, tools_dup_left_ = 0, tools_dup_confirm_ = -1;
   std::vector<StemModelRow> tools_models_;
   std::vector<DeletedTrack> tools_trash_;
@@ -755,6 +1023,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<std::string> export_targets_;
   bool export_other_ = false;  // the last entry of the export menu is "Other folder..." (needs choose_folder)
   Field* focus_ = nullptr;  // focused overlay field
+  Field f_light_host_, f_light_universe_;
+  bool light_fields_loaded_ = false;
   Field f_period_, f_port_, f_obs_host_, f_obs_port_, f_obs_source_, f_search_learn_;
   Keymap keymap_;                       // keymap_mutex_
   std::mutex keymap_mutex_;
@@ -775,6 +1045,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   } keys_ui_;
   Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_, f_sync_pass_;
   Field* last_focus_ = nullptr;
+  Field f_sync_music_, f_sync_budget_, f_sync_import_;
   std::map<std::string, std::string> sv_;  // settings shown in the settings panel
   int tag_rating_ = 0;
   std::string tag_path_;

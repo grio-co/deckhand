@@ -91,7 +91,9 @@ template topbar dummy {
 template statusbar dummy {
   row h=18 gap=8 pad=8,0 {
     label bind="app.status" font=ui color=dim
-    label bind="app.controller" font=ui color=dim w=240 text_align=right
+    button bind="app.controller.open" tooltip="@app.controller_hint" font=ui color=dim w=240 text_align=right {
+      state hover { color=text }
+    }
     label bind="app.audio" font=ui color=dim w=300 text_align=right
   }
 }
@@ -128,6 +130,7 @@ template gridtools n color {
       use tog bind="deck[${n}].cue.memory_next" label="@cue.mem_next" on=accent
       use tog bind="deck[${n}].cue.loop_save" label="@cue.loop_save" on=accent
       use tog bind="deck[${n}].cue.loop_recall" label="@cue.loop_recall" on=accent
+      use tog bind="deck[${n}].cue.suggest" label="@cue.suggest" on=accent
       spacer w=12
       use tog bind="deck[${n}].grid.add_section" label="@grid.add_section" on=accent
       use tog bind="deck[${n}].grid.remove_section" label="@grid.remove_section" on=bad
@@ -195,18 +198,38 @@ template deck n color {
           use tog bind="deck[${n}].reverse" label="@deck.reverse" on=accent
           use tog bind="deck[${n}].grid.edit" label="@deck.grid_edit" on=warn
         }
+        row h=22 gap=3 show="deck[${n}].stems.available" {
+          use tog bind="deck[${n}].stem.vocals.active" label="@deck.stem_vocals" on=good
+          use tog bind="deck[${n}].stem.drums.active" label="@deck.stem_drums" on=good
+          use tog bind="deck[${n}].stem.bass.active" label="@deck.stem_bass" on=good
+          use tog bind="deck[${n}].stem.other.active" label="@deck.stem_other" on=good
+        }
         row h=22 gap=3 {
           use tog bind="deck[${n}].key_shift.minus" label="@deck.key_down" on=accent
           label bind="deck[${n}].key_shift" font=small color=text text_align=center
           use tog bind="deck[${n}].key_shift.plus" label="@deck.key_up" on=accent
           use tog bind="deck[${n}].key_shift.reset" label="@deck.key_reset" on=accent
         }
+        row h=22 gap=3 {
+          use tog bind="deck[${n}].key_sync" label="@deck.key_sync" on=good
+          use tog bind="deck[${n}].key_match" label="@deck.key_match" on=accent
+          label bind="deck[${n}].key_sync.status" font=small color=dim text_align=left
+        }
         use fxrow n=${n} s=1 color=${color}
         use fxrow n=${n} s=2 color=${color}
         use fxrow n=${n} s=3 color=${color}
+        row h=22 gap=3 {
+          use tog bind="deck[${n}].chain" label="@fx.chain" on=accent
+        }
       }
     }
-    pads bind="deck[${n}].pads" cols=4 rows=2 h=40 bg=panel2 radius=r color=${color}
+    row h=40 gap=3 {
+      pads bind="deck[${n}].pads" cols=4 rows=2 bg=panel2 radius=r color=${color}
+      column w=44 gap=0 {
+        use tog bind="deck[${n}].pads.bank" label="@deck.pad_bank" on=accent
+        label bind="deck[${n}].pads.bank.label" font=small color=dim text_align=center
+      }
+    }
   }
 }
 
@@ -274,10 +297,27 @@ template deck_small n color {
           use tog bind="deck[${n}].reverse" label="@deck.reverse" on=accent
           use tog bind="deck[${n}].grid.edit" label="@deck.grid_edit" on=warn
         }
+        row h=22 gap=3 show="deck[${n}].stems.available" {
+          use tog bind="deck[${n}].stem.vocals.active" label="@deck.stem_vocals" on=good
+          use tog bind="deck[${n}].stem.drums.active" label="@deck.stem_drums" on=good
+          use tog bind="deck[${n}].stem.bass.active" label="@deck.stem_bass" on=good
+          use tog bind="deck[${n}].stem.other.active" label="@deck.stem_other" on=good
+        }
+        row h=22 gap=3 {
+          use tog bind="deck[${n}].key_sync" label="@deck.key_sync" on=good
+          use tog bind="deck[${n}].key_match" label="@deck.key_match" on=accent
+          label bind="deck[${n}].key_sync.status" font=small color=dim text_align=left
+        }
         label bind="deck[${n}].time" font=small color=text text_align=right
       }
     }
-    pads bind="deck[${n}].pads" cols=4 rows=2 h=34 bg=panel2 radius=r color=${color}
+    row h=34 gap=3 {
+      pads bind="deck[${n}].pads" cols=4 rows=2 bg=panel2 radius=r color=${color}
+      column w=44 gap=0 {
+        use tog bind="deck[${n}].pads.bank" label="@deck.pad_bank" on=accent
+        label bind="deck[${n}].pads.bank.label" font=small color=dim text_align=center
+      }
+    }
   }
 }
 
@@ -340,6 +380,10 @@ template library vis {
         spacer
         use tog bind="browser.compatible" label="@browser.compatible" on=good
         use tog bind="browser.columns" label="@browser.columns" on=accent
+        use tog bind="browser.layouts" label="@browser.layouts" on=accent
+        use tog bind="browser.split" label="@browser.split" on=accent
+        use tog bind="browser.locate" label="@browser.locate" on=accent
+        use tog bind="browser.trash" label="@browser.trash" on=accent
         use tog bind="browser.edit" label="@browser.edit" on=accent
         use tog bind="browser.add_to" label="@browser.add_to" on=accent
         button action="window.toggle:browser" show="app.multi_window" text="@browser.pop_out" text_on="@browser.dock" font=small bg=panel2 radius=r w=64 {

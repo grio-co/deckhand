@@ -152,6 +152,13 @@ bool App::read_text(const ui::Target& t, std::string& out) {
         const double beats = (v.loop_out - v.loop_in) / (60.0 / std::max(1.0, v.bpm / (1.0 + v.tempo)) * v.sample_rate);
         out = beats >= 1 ? T("deck.loop", {{"beats", std::lround(beats)}}) : T("deck.loop_fraction", {{"divisor", std::lround(1.0 / std::max(beats, 0.001))}});
       }
+    } else if (n == "pad_bank") {
+      out = pad_bank_[d] ? "9-16" : "1-8";
+    } else if (n == "key_sync_status") {  // empty unless key sync is on or has just been used
+      static const char* const ids[] = {"none", "ok", "too_far", "no_own_key", "no_ref_key", "leader"};
+      out.clear();
+      if (v.loaded && (v.key_sync_follow || v.key_sync_result != 0) && v.key_sync_result < 6 && v.key_sync_result != 0)
+        out = T(std::string("deck.keysync_") + ids[v.key_sync_result]);
     } else if (n == "key_shift") {
       const long semis = std::lround(v.key_shift);
       out = semis == 0 ? "0" : fmt("%+ld", semis);
@@ -209,6 +216,9 @@ bool App::read_text(const ui::Target& t, std::string& out) {
     if (n == "rec") {
       const RecorderStatus rec = engine_->recorder_status();
       out = rec.recording ? T("app.rec") + " " + clock_text(rec.seconds) : T("app.rec");
+    } else if (n == "controller_open") {
+      const auto c = hub_->connected();
+      out = c.empty() ? T("app.no_controller") : c.front();
     } else if (n == "language") {
       out = i18n_.language();
     } else if (n == "skin") {
@@ -232,10 +242,12 @@ bool App::read_flag(const ui::Target& t) {
         t.special == ui::Special::SetValue)
       return false;
     double v = 0;
-    return read_control(*engine_, t.name, v) && v != 0;
+    const bool on = read_control(*engine_, t.name, v) && v != 0;
+    return t.invert ? !on : on;
   }
   const std::string& n = t.name;
   if (t.type == ui::Target::Type::Info) {
+    if (n == "stems_available") return deck_ok && views_[d].stems_state == 2;
     if (n == "loaded") return deck_ok && views_[d].loaded;
     if (n == "has_import") return import_available();
     if (n == "multi_language") return i18n_.available().size() > 1;
@@ -266,6 +278,11 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "learn") return panel_ == Panel::Learn;
     if (n == "layout") return variant_ == "four";
     if (n == "columns") return panel_ == Panel::Columns;
+    if (n == "trash") return panel_ == Panel::Trash;
+    if (n == "chain") return panel_ == Panel::Chain;
+    if (n == "layouts") return panel_ == Panel::Layouts;
+    if (n == "locate") return panel_ == Panel::Locate;
+    if (n == "split") return split_ != SplitMode::Off;
     if (n == "compatible") return compat_on_;
     if (n == "preview_play") return engine_->preview().playing != 0;
     if (n == "grid_edit") return deck_ok && grid_edit_[d];
@@ -371,6 +388,9 @@ void App::do_action(const ui::Target& t) {
     do_window_action(n);
   } else if (n == "sampler" && module_known("sampler")) {  // the skin has its own sampler window: that is the sampler
     set_module_visible("sampler", 2);
+  } else if (n == "controller_open") {
+    if (panel_ == Panel::Controller) close_panel();
+    else open_panel(Panel::Controller);
   } else if (n == "settings" || n == "sampler" || n == "learn") {
     const Panel p = n == "settings" ? Panel::Settings : n == "sampler" ? Panel::Sampler : Panel::Learn;
     if (panel_ == p) close_panel();
@@ -394,6 +414,36 @@ void App::do_action(const ui::Target& t) {
   } else if (n == "columns") {
     if (panel_ == Panel::Columns) close_panel();
     else open_panel(Panel::Columns);
+  } else if (n == "trash" || n == "layouts" || n == "locate") {
+    const Panel p = n == "trash" ? Panel::Trash : n == "layouts" ? Panel::Layouts : Panel::Locate;
+    if (panel_ == p) {
+      close_panel();
+    } else {
+      open_panel(p);
+      if (p == Panel::Locate) {
+        loc_siblings_ = false;
+        loc_scanned_ = false;
+        loc_report_ = {};
+        loc_note_.clear();
+      }
+      trash_dirty_ = true;
+    }
+  } else if (n == "chain" || n.compare(0, 6, "chain.") == 0) {
+    int target = t.deck >= 0 ? t.deck : kFxMaster;
+    if (n.size() > 6) {
+      int parsed = 0;
+      if (parse_fx_target(n.substr(6), parsed)) target = parsed;
+    } else if (panel_ == Panel::Chain && t.deck < 0) {
+      target = chain_target_;
+    }
+    if (panel_ == Panel::Chain && chain_target_ == target) close_panel();
+    else open_chain(target);
+  } else if (n == "split") {
+    toggle_split();
+  } else if (n == "focus_pane") {
+    focus_other_pane();
+  } else if (n == "layout_next" || n == "layout_prev") {
+    step_layout(n == "layout_next" ? 1 : -1);
   } else if (n == "compatible") {
     compat_on_ = !compat_on_;
     rows_dirty_ = true;
@@ -415,7 +465,8 @@ void App::do_action(const ui::Target& t) {
         {"grid_scale", "grid.scale", true},          {"grid_tap", "grid.tap", false},          {"grid_reanalyse", "grid.reanalyse", false},
         {"grid_lock", "grid.lock", false},           {"grid_undo", "grid.undo", false},        {"grid_add_section", "grid.add_section", false},
         {"grid_remove_section", "grid.remove_section", false}, {"cue_memory_set", "cue.memory_set", false},
-        {"cue_memory_delete", "cue.memory_delete", false}, {"cue_loop_save", "cue.loop_save", false}, {"cue_loop_recall", "cue.loop_recall", false}};
+        {"cue_memory_delete", "cue.memory_delete", false}, {"cue_loop_save", "cue.loop_save", false}, {"cue_loop_recall", "cue.loop_recall", false},
+        {"cue_suggest", "cue.suggest", false}};
     for (const auto& m : kMap) {
       if (n != m.id) continue;
       PrepArgs a;
@@ -427,6 +478,8 @@ void App::do_action(const ui::Target& t) {
       if (!prep(t.deck, m.action, a, error) && !error.empty()) status_note_ = T("status.error", {{"message", error}});
       break;
     }
+  } else if (n == "pad_bank") {
+    if (t.deck >= 0 && t.deck < kMaxDecks) pad_bank_[t.deck] ^= 1;
   } else if (n == "sampler_stop") {
     Command c;
     c.op = Op::SamplerStop;
@@ -512,8 +565,11 @@ void App::draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const 
       }
       if (!deck_ok) return;
       const auto mode = w.props.find("mode");
+      const auto ph = w.props.find("phrases");  // skin switch: phrases="off" keeps the bands off this widget
+      wave_phrases_ = ph == w.props.end() || (ph->second != "off" && ph->second != "0" && ph->second != "false");
       if (mode != w.props.end() && mode->second == "overview") draw_overview(d, r, views_[d], info_[d], base, theme_);
       else draw_wave(d, r, views_[d], info_[d], base, theme_, true);
+      wave_phrases_ = true;
       break;
     }
     case skin::Kind::Jog:
@@ -524,7 +580,7 @@ void App::draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const 
     case skin::Kind::Browser: {
       const auto cols = w.props.find("columns");
       const auto rh = w.props.find("row_h");
-      draw_tracks(r, theme_, cols != w.props.end() ? cols->second : "title,artist,bpm,key,time",
+      draw_browser_panes(r, theme_, cols != w.props.end() ? cols->second : "title,artist,bpm,key,time",
                   rh != w.props.end() ? std::clamp(static_cast<float>(std::atof(rh->second.c_str())), 14.0f, 48.0f) : 22.0f);
       break;
     }
@@ -548,6 +604,40 @@ namespace {
 Color rgb_of(int c) { return rgba((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 }  // namespace
 
+namespace {
+Color phrase_color(const std::string& label) {
+  if (label == "intro" || label == "outro") return rgba(110, 140, 190);
+  if (label == "build") return rgba(240, 180, 60);
+  if (label == "drop" || label == "chorus") return rgba(235, 70, 110);
+  if (label == "breakdown") return rgba(70, 200, 220);
+  if (label == "verse") return rgba(120, 200, 120);
+  if (label == "bridge") return rgba(180, 120, 230);
+  return rgba(150, 150, 160);
+}
+}  // namespace
+
+void App::draw_phrase_bands(const DeckInfo& info, float x0, float y, float w, float h, double ms0, double ms1, bool labels,
+                            const ui::Theme& th) {
+  if (!show_phrases_ || !wave_phrases_ || info.phrases.sections.empty() || ms1 <= ms0) return;
+  const float per_ms = w / static_cast<float>(ms1 - ms0);
+  for (const StoredPhraseSection& s : info.phrases.sections) {
+    if (s.end_ms < ms0 || s.start_ms > ms1) continue;
+    const float xa = x0 + static_cast<float>(s.start_ms - ms0) * per_ms, xb = x0 + static_cast<float>(s.end_ms - ms0) * per_ms;
+    const float width = xb - xa;
+    if (width < 1.0f) continue;
+    const bool sure = s.label_confidence >= 0.5;  // a doubtful label is drawn lighter
+    const Color c = phrase_color(s.label);
+    const float bh = std::max(2.0f, h * (0.35f + 0.065f * static_cast<float>(std::clamp(s.energy, 1, 10))));
+    dl_.rect(xa, y + h - bh, std::max(1.0f, width - 1.0f), bh, with_alpha(c, sure ? 200 : 80));
+    // Boundary tick: stronger changes are taller.
+    dl_.rect(xa, y, 1.0f, h * static_cast<float>(0.5 + 0.5 * std::clamp(s.boundary_confidence, 0.0, 1.0)), with_alpha(c, sure ? 230 : 110));
+    if (labels && width > 46) {
+      const std::string text = skin_->fit(T(("phrase.label." + s.label).c_str()) + " " + std::to_string(s.energy), 10, 1, width - 8);
+      dl_.text(xa + 4, y + h + 1, text, 10, with_alpha(sure ? th.text : th.dim, sure ? 235 : 170), Align::Left, 0, 1);
+    }
+  }
+}
+
 void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th, bool) {
   dl_.rect(r.x, r.y, 3, r.h, base);
   if (!info.audio || !v.loaded) {
@@ -563,12 +653,16 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   const auto x_of = [&](double seconds) { return cx + static_cast<float>((seconds - pos) * pt_per_sec); };
   const bool inside = r.contains(in_.x, in_.y);
 
-  // Zoom: the wheel over the waveform and the two small buttons in its corner (remembered per deck).
+  // Zoom: the wheel or a pinch over the waveform, and the two small buttons in its corner (remembered per deck).
   const Rect zout{r.x + r.w - 42, r.y + 2, 18, 16}, zin{r.x + r.w - 22, r.y + 2, 18, 16};
   bool on_button = false;
   if (inside && in_.scroll != 0) {
     set_wave_zoom(di, window * (in_.scroll > 0 ? 1.0 / 1.25 : 1.25));
     in_.scroll = 0;
+  }
+  if (inside && in_.magnify != 0) {
+    set_wave_zoom(di, window / std::clamp(1.0 + static_cast<double>(in_.magnify), 0.5, 2.0));
+    in_.magnify = 0;
   }
   if (clicked(zin)) { set_wave_zoom(di, window / 1.5); on_button = true; }
   if (clicked(zout)) { set_wave_zoom(di, window * 1.5); on_button = true; }
@@ -634,6 +728,7 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     }
     (void)n;
   }
+  if (r.h > 36) draw_phrase_bands(info, r.x, r.y + std::min(13.0f, r.h * 0.5f) + 2, r.w, 5, t0 * 1000.0, t1 * 1000.0, r.h >= 70, th);
   // Cue point, hot cues (colour and name), memory cues.
   const auto marker_frame = [&](int kind, int index, double frame) {
     return cue_drag_.deck == di && cue_drag_.kind == kind && cue_drag_.index == index ? cue_drag_.frame : frame;
@@ -672,6 +767,7 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     dl_.triangle(x - 5, r.y + r.h, x + 5, r.y + r.h, x, r.y + r.h - 9, mc);
     if (!c.label.empty() && r.h > 30) dl_.text(x + 6, r.y + r.h - 24, skin_->fit(c.label, 10, 1, 110), 10, mc, Align::Left, 0, 1);
   }
+  draw_link_marks(info, r, sr, x_of, th);  // linked mix points and the vocal band
   dl_.pop_clip();
   dl_.rect(cx - 1, r.y, 2, r.h, rgba(255, 255, 255));  // playhead
 
@@ -764,6 +860,7 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
     dl_.rect(x, ov.y + (ov.h - h) / 2, cw + 0.5f, h, x - ov.x < played ? mix(base, th.bg, 0.6f) : base);
   }
   const auto x_at = [&](double frame) { return ov.x + static_cast<float>(frame / v.length) * ov.w; };
+  draw_phrase_bands(info, ov.x, ov.y, ov.w, std::min(4.0f, ov.h * 0.3f), 0, v.length / std::max(1u, info.audio ? info.audio->sample_rate : 1u) * 1000.0, false, th);
   if (v.loop_in >= 0 && v.loop_out > v.loop_in)
     dl_.rect(x_at(v.loop_in), ov.y, std::max(1.0f, x_at(v.loop_out) - x_at(v.loop_in)), ov.h, with_alpha(th.accent, v.loop_active ? 80 : 40));
   for (const MemCue& m : info.mem) {  // memory cues: a tick at the foot; saved loops: a band
@@ -856,8 +953,11 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
   const float gap = 3, cw = (r.w - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols),
               ch = (r.h - gap * static_cast<float>(rows + 1)) / static_cast<float>(rows);
   const int id_base = (di + 1) * 100;
-  for (int k = 0; k < cols * rows && k < kHotCues; ++k) {
-    const Rect pr{r.x + gap + static_cast<float>(k % cols) * (cw + gap), r.y + gap + static_cast<float>(k / cols) * (ch + gap), cw, ch};
+  const int cap = cols * rows;  // a grid smaller than the 16 slots shows one bank of them; the skin's "pad_bank" button switches
+  const int base = cap < kHotCues ? std::clamp(pad_bank_[di], 0, (kHotCues - 1) / cap) * cap : 0;
+  for (int pos = 0; pos < cap && base + pos < kHotCues; ++pos) {
+    const int k = base + pos;
+    const Rect pr{r.x + gap + static_cast<float>(pos % cols) * (cw + gap), r.y + gap + static_cast<float>(pos / cols) * (ch + gap), cw, ch};
     const bool set = v.hot_cue[k] >= 0;
     const bool hover = pr.contains(in_.x, in_.y);
     const Color slot_color = pinfo.hot_color[k] >= 0 ? rgb_of(pinfo.hot_color[k]) : kHot[k];
@@ -875,7 +975,7 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
       held_ = id_base + 10 + k;
     }
   }
-  if (in_.released && held_ / 100 == di + 1 && held_ % 100 >= 10 && held_ % 100 < 20) {
+  if (in_.released && held_ / 100 == di + 1 && held_ % 100 >= 10 && held_ % 100 < 30) {
     std::string error;
     apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(held_ % 100 - 10 + 1), true, 0, error);
     held_ = 0;
@@ -906,7 +1006,7 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
         rdrag_ = {};
       }
     }
-    const bool container = item.kind == TreeItem::Folder || item.kind == TreeItem::HistoryHeader;
+    const bool container = item.kind == TreeItem::Folder || item.kind == TreeItem::HistoryHeader || item.kind == TreeItem::DiskHeader;
     const float indent = 10 + 14.0f * static_cast<float>(item.depth) + (item.kind == TreeItem::Collection ? 0 : 6);
     const float ty = row.y + (row_h - 15) / 2;
     if (rename_id_ != 0 && item.id == rename_id_ && (item.kind == TreeItem::Playlist || item.kind == TreeItem::Folder)) {

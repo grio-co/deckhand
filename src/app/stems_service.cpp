@@ -107,6 +107,19 @@ StemService::Result StemService::install(const std::string& model_id, bool accep
     error = "the licence must be accepted";
     return Result::NeedLicence;
   }
+  if (!entry.requires_ids.empty()) {  // a recipe combines models that are already installed
+    std::string missing;
+    for (const std::string& need : entry.requires_ids) {
+      bool have = false;
+      for (const StemModelRow& r : models())
+        if (r.entry.id == need && r.installed && r.usable) have = true;
+      if (!have) missing += (missing.empty() ? "" : ", ") + need;
+    }
+    if (!missing.empty()) {
+      error = "install these models first: " + missing;
+      return Result::Refused;
+    }
+  }
   if (!entry.install_supported) {
     error = "this model cannot be installed yet: " + (entry.blocked_by.empty() ? std::string("conversion step missing") : entry.blocked_by);
     return Result::Refused;
@@ -125,7 +138,8 @@ StemService::Result StemService::install(const std::string& model_id, bool accep
   install_cancel_ = false;
   install_thread_ = std::thread([this, entry] {
     stems::InstallHooks hooks;
-    if (entry.kind == "demucs") hooks.convert = stems::demucs_converter(data_dir_, fs::path(resource_dir_) / "stem-models" / "skeletons");
+    hooks.download = downloader_;
+    hooks.convert = stems::demucs_converter(data_dir_, fs::path(resource_dir_) / "stem-models" / "skeletons");
     float last = -1;
     const stems::InstallResult res = stems::install_model(
         data_dir_, entry, true,
@@ -206,6 +220,8 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
 void StemService::job_changed(const stems::JobInfo& j) {
   if (j.state == stems::JobState::Done || j.state == stems::JobState::AlreadyCached) {
     bool save = false;
+    std::int64_t ready_track = 0;
+    std::function<void(std::int64_t)> ready;
     {
       std::lock_guard<std::mutex> lock(mu_);
       const auto it = job_track_.find(j.id);
@@ -213,9 +229,12 @@ void StemService::job_changed(const stems::JobInfo& j) {
         track_key_[it->second] = j.key;
         track_model_[it->second] = queue_model_;
         save = true;
+        ready_track = it->second;
+        ready = ready_;
       }
     }
     if (save) save_index();
+    if (ready && ready_track != 0) ready(ready_track);
   }
   emit("stems.job", std::to_string(j.id), stems::job_state_name(j.state), j.progress, j.error);
 }
@@ -305,6 +324,27 @@ StemStatus StemService::status() {
 }
 
 // ---- per-track ----------------------------------------------------------------------------------------------------------
+
+std::string StemService::stems_file(std::int64_t id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  const auto k = track_key_.find(id);
+  if (k == track_key_.end() || !cache_.has_stems(k->second)) return {};
+  return cache_.path_for(k->second).string();
+}
+
+void StemService::set_ready_sink(std::function<void(std::int64_t)> fn) {
+  std::lock_guard<std::mutex> lock(mu_);
+  ready_ = std::move(fn);
+}
+
+bool StemService::cache_ref(std::int64_t id, std::string& root, std::string& key) {
+  std::lock_guard<std::mutex> lock(mu_);
+  const auto k = track_key_.find(id);
+  if (k == track_key_.end() || !cache_.has_stems(k->second)) return false;
+  root = cache_.config().root.string();
+  key = k->second;
+  return true;
+}
 
 StemTrackInfo StemService::track(std::int64_t id) {
   StemTrackInfo t;

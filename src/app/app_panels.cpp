@@ -2,6 +2,7 @@
 // sampler, MIDI learn, track details, relink, USB export destinations and the add-to-playlist menu.
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
 #include "app_impl.hpp"
+#include "deckhand/app/sync_settings.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -103,6 +104,8 @@ bool App::choose_folder(const std::string& title, std::string& out) {
 }
 
 void App::begin_export_menu() {
+  sv_["export.stems"] = lib_->setting("export.stems", "0");
+  sv_["export.stems_inline"] = lib_->setting("export.stems_inline", "0");
   export_targets_.clear();
   export_other_ = platform_.choose_folder != nullptr;
   bool listed = false;
@@ -164,8 +167,10 @@ void App::open_panel(Panel p) {
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"browser.key_musical", "0"}, {"obs.host", "127.0.0.1"},
-                                                                          {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}})
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
+                                                                          {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"},
+                                                                          {"sync.allow_unencrypted_audio", "0"}})
         sv_[kv.first] = lib_->setting(kv.first, kv.second);
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
@@ -173,6 +178,9 @@ void App::open_panel(Panel p) {
       sv_["sync.password"] = lib_->setting("sync.password");
       f_sync_pass_.text = sv_["sync.password"];
       f_sync_pass_.secret = true;
+      f_sync_music_.text = sv_["sync.music_folder"];
+      f_sync_budget_.text = sv_["sync.audio_budget_mb"];
+      f_sync_import_.text = sv_["sync.audio_import_budget_mb"];
       post_kind(Job::SyncInfo);  // devices and last sync, read on the loader thread
       f_port_.text = sv_["api.port"];
       f_obs_host_.text = sv_["obs.host"];
@@ -182,6 +190,14 @@ void App::open_panel(Panel p) {
     }
     case Panel::Export: begin_export_menu(); break;
     case Panel::Tools: tools_reload(); break;
+    case Panel::Controller: controller_reload(); break;
+    case Panel::Suggest:
+      next_set_ = next_settings(*lib_);
+      next_dirty_ = true;
+      next_sel_ = 0;
+      panel_scroll_ = 0;
+      break;
+    case Panel::PrepMode: prep_note_.clear(); break;
     case Panel::Shortcuts:
       keys_ui_ = KeysUi();
       key_release_all();
@@ -202,6 +218,8 @@ void App::open_panel(Panel p) {
         if (g == "Mixer") return T("learn.group_mixer");
         if (g == "Master effect") return T("learn.group_master_fx");
         if (g == "Sampler") return T("learn.group_sampler");
+        if (g == "Key") return T("learn.group_key");
+        if (g == "Stems") return T("learn.group_stems");
         return g;
       };
       for (const LearnChoice& c : learn_choices(kUiDecks)) {
@@ -212,6 +230,7 @@ void App::open_panel(Panel p) {
     }
     case Panel::Tags:
     case Panel::Relink: {
+      tags_links_stale_ = true;
       const auto row = lib_->track(edit_track_);
       if (!row) {
         panel_ = Panel::None;
@@ -262,6 +281,21 @@ void App::commit_settings() {
   numeric("obs.port", f_obs_port_);
   text("obs.host", f_obs_host_, false);
   text("obs.text_source", f_obs_source_, true);
+  const auto mib = [&](const char* key, Field& f) {  // a whole number of MiB, 0 = no limit
+    std::string digits;
+    for (const char c : trim(f.text))
+      if (c >= '0' && c <= '9' && digits.size() < 9) digits += c;
+    if (digits.empty()) digits = "0";
+    digits = std::to_string(std::atoll(digits.c_str()));
+    f.text = digits;
+    if (digits != sv_[key]) {
+      save_setting(key, digits);
+      sv_[key] = digits;
+    }
+  };
+  text("sync.music_folder", f_sync_music_, true);
+  mib("sync.audio_budget_mb", f_sync_budget_);
+  mib("sync.audio_import_budget_mb", f_sync_import_);
   const std::string old_folder = sv_["sync.folder"];
   text("sync.folder", f_sync_folder_, true);
   text("sync.device_name", f_sync_name_, false);
@@ -274,19 +308,26 @@ Rect App::panel_size(float w, float h, std::string& title) {
   Rect m;
   switch (panel_) {
     case Panel::Settings: m = {0, 0, std::min(640.0f, w - 24), std::min(600.0f, h - 24)}; title = T("settings.title"); break;
-    case Panel::Sampler: m = {0, 0, std::min(560.0f, w - 24), std::min(420.0f, h - 24)}; title = T("sampler.title"); break;
+    case Panel::Sampler: m = {0, 0, std::min(640.0f, w - 24), std::min(640.0f, h - 24)}; title = T("sampler.title"); break;
     case Panel::Learn: m = {0, 0, std::min(680.0f, w - 24), std::min(540.0f, h - 24)}; title = T("learn.title"); break;
-    case Panel::Tags: m = {0, 0, std::min(520.0f, w - 24), std::min(400.0f, h - 24)}; title = T("tags.title"); break;
-    case Panel::Relink: m = {0, 0, std::min(560.0f, w - 24), std::min(250.0f, h - 24)}; title = T("relink.title"); break;
+    case Panel::Tags: m = {0, 0, std::min(520.0f, w - 24), std::min(580.0f, h - 24)}; title = T("tags.title"); break;
+    case Panel::Relink: m = {0, 0, std::min(560.0f, w - 24), std::min(340.0f, h - 24)}; title = T("relink.title"); break;
     case Panel::Columns: m = {0, 0, std::min(400.0f, w - 24), std::min(496.0f, h - 24)}; title = T("browser.columns_title"); break;
+    case Panel::Chain: m = {0, 0, std::min(780.0f, w - 24), std::min(600.0f, h - 24)}; title = T("chain.title"); break;
+    case Panel::Trash: m = {0, 0, std::min(700.0f, w - 24), std::min(520.0f, h - 24)}; title = T("trash.title"); break;
+    case Panel::Layouts: m = {0, 0, std::min(420.0f, w - 24), std::min(440.0f, h - 24)}; title = T("layouts.title"); break;
+    case Panel::Locate: m = {0, 0, std::min(700.0f, w - 24), std::min(500.0f, h - 24)}; title = T("locate.title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
     case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
+    case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
+    case Panel::PrepMode: m = {0, 0, std::min(780.0f, w - 24), std::min(560.0f, h - 24)}; title = T("prep.title"); break;
+    case Panel::Controller: m = {0, 0, std::min(680.0f, w - 24), std::min(580.0f, h - 24)}; title = T("controller.title"); break;
     case Panel::Shortcuts: m = {0, 0, std::min(700.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
     case Panel::CueEdit:
       m = {0, 0, std::min(430.0f, w - 24), std::min(250.0f, h - 24)};
       title = cue_edit_slot_ >= 0 ? T("cue.edit_hot", {{"slot", cue_edit_slot_ + 1}}) : T("cue.edit_memory");
       break;
-    case Panel::Export: m = {0, 0, std::min(440.0f, w - 16), 38 + 26 * static_cast<float>(export_targets_.size() + (export_other_ ? 1 : 0))}; title = T("export.title", {{"what", export_what_()}}); break;
+    case Panel::Export: m = {0, 0, std::min(440.0f, w - 16), 38 + 26 * static_cast<float>(export_targets_.size() + (export_other_ ? 1 : 0)) + 62}; title = T("export.title", {{"what", export_what_()}}); break;
     default: break;
   }
   if (panel_ == Panel::AddTo) {
@@ -321,10 +362,17 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Tags) draw_tags(m);
   else if (panel_ == Panel::CueEdit) draw_cue_edit(m);
   else if (panel_ == Panel::Columns) draw_columns_panel(m);
+  else if (panel_ == Panel::Trash) draw_trash_panel(m);
+  else if (panel_ == Panel::Chain) draw_chain_panel(m);
+  else if (panel_ == Panel::Layouts) draw_layouts_panel(m);
+  else if (panel_ == Panel::Locate) draw_locate_panel(m);
   else if (panel_ == Panel::Smart) draw_smart_editor(m);
   else if (panel_ == Panel::Relink) draw_relink(m);
   else if (panel_ == Panel::Shortcuts) draw_shortcuts(m);
   else if (panel_ == Panel::Tools) draw_tools(m);
+  else if (panel_ == Panel::Suggest) draw_suggest(m);
+  else if (panel_ == Panel::PrepMode) draw_prep_mode(m);
+  else if (panel_ == Panel::Controller) draw_controller(m);
 }
 
 void App::draw_overlays() {
@@ -334,6 +382,7 @@ void App::draw_overlays() {
     ov_.clicks = 0;
     panel_fresh_ = false;
   }
+  draw_prep_badge();
   if (panel_ == Panel::None) return;
   const float w = width_px_ / scale_, h = height_px_ / scale_;
   const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
@@ -372,8 +421,18 @@ void App::draw_export_menu(const Rect& m) {
   for (std::size_t i = 0; i < export_targets_.size(); ++i) {
     const Rect row{m.x + 6, m.y + 38 + 26 * static_cast<float>(i), m.w - 12, 24};
     if (row.contains(ov_.x, ov_.y)) dl_.rrect(row.x, row.y, row.w, row.h, 4, with_alpha(theme_.accent, 90));
-    dl_.text(row.x + 8, row.y + 5, skin_->fit(export_targets_[i], 12, 0, row.w - 16), 12, theme_.text, Align::Left, row.w - 16);
-    if (ov_.pressed && row.contains(ov_.x, ov_.y)) {
+    dl_.text(row.x + 8, row.y + 5, skin_->fit(export_targets_[i], 12, 0, row.w - 80), 12, theme_.text, Align::Left, row.w - 80);
+    const Rect check{row.x + row.w - 64, row.y + 1, 60, 22};  // "Check": the pre-gig check of the stick that is already there
+    if (ui_button(check, T("export.check"), false)) {
+      Job j;
+      j.kind = Job::VerifyStick;
+      j.path = export_targets_[i];
+      post(j);
+      set_status(T("status.stick_checking"));
+      close_panel();
+      return;
+    }
+    if (ov_.pressed && row.contains(ov_.x, ov_.y) && !check.contains(ov_.x, ov_.y)) {
       Job j;
       j.kind = Job::Export;
       j.path = export_targets_[i];
@@ -381,6 +440,21 @@ void App::draw_export_menu(const Rect& m) {
       post(j);
       close_panel();
       return;
+    }
+  }
+  {  // stems on the stick: off / acapella + instrumental / all four; inline or in a Stems folder
+    const float oy = m.y + 38 + 26 * static_cast<float>(export_targets_.size() + (export_other_ ? 1 : 0)) + 4;
+    const std::string mode = sv_["export.stems"] == "1" || sv_["export.stems"] == "2" ? sv_["export.stems"] : "0";
+    if (ui_button({m.x + 6, oy, m.w - 12, 24}, T("export.stems_" + mode), mode != "0")) {
+      sv_["export.stems"] = mode == "0" ? "1" : mode == "1" ? "2" : "0";
+      save_setting("export.stems", sv_["export.stems"]);
+    }
+    if (mode != "0") {
+      const bool inl = sv_["export.stems_inline"] == "1";
+      if (ui_toggle({m.x + 6, oy + 28, m.w - 12, 24}, T("export.stems_inline"), inl)) {
+        sv_["export.stems_inline"] = inl ? "0" : "1";
+        save_setting("export.stems_inline", sv_["export.stems_inline"]);
+      }
     }
   }
   if (export_other_) {  // pick any folder
@@ -571,11 +645,33 @@ void App::draw_settings(const Rect& m) {
     y += line;
     dl_.text(x, y, skin_->fit(T("settings.preview_master_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
+    const bool stem_auto = sv_["stems.auto_attach"] != "0";
+    if (ui_toggle({x, y, rw, 24}, T("settings.stems_auto_attach"), stem_auto)) {
+      sv_["stems.auto_attach"] = stem_auto ? "0" : "1";
+      save_setting("stems.auto_attach", sv_["stems.auto_attach"]);
+    }
+    y += line;
+    for (const char* k : {"keysync.mode", "keysync.fine"}) {
+      const bool on = sv_[k] == "1";
+      if (ui_toggle({x, y, rw, 24}, T(std::string("settings.") + (k[8] == 'm' ? "keysync_compatible" : "keysync_fine")), on)) {
+        sv_[k] = on ? "0" : "1";
+        save_setting(k, sv_[k]);
+        apply_key_sync_settings(*engine_, parse_key_sync_settings(sv_["keysync.mode"], sv_["keysync.fine"], lib_->setting("keysync.limit")));
+      }
+      y += line;
+    }
     const bool musical = sv_["browser.key_musical"] == "1";
     if (ui_toggle({x, y, rw, 24}, T("settings.key_musical"), musical)) {
       sv_["browser.key_musical"] = musical ? "0" : "1";
       save_setting("browser.key_musical", sv_["browser.key_musical"]);
       key_musical_ = !musical;
+    }
+    y += line;
+    const bool phr = sv_["ui.show_phrases"] != "0";
+    if (ui_toggle({x, y, rw, 24}, T("settings.show_phrases"), phr)) {
+      sv_["ui.show_phrases"] = phr ? "0" : "1";
+      save_setting("ui.show_phrases", sv_["ui.show_phrases"]);
+      show_phrases_ = !phr;
     }
     y += line;
   }
@@ -776,6 +872,88 @@ void App::draw_sync_section(float x, float& y, float rw) {
     dl_.text(x, y, skin_->fit(T("settings.sync_devices", {{"count", s.other_devices}}), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
   }
+  if (s.last_ms > 0 && s.sent >= 0) {
+    dl_.text(x, y, skin_->fit(T("settings.sync_numbers", {{"links", s.links_pending}, {"analysis", s.analysis_applied}}), 11, 0, rw), 11, th.dim, Align::Left, rw);
+    y += 20;
+  }
+  const auto flag = [&](const char* key, const char* label, bool def) {
+    const bool on = sv_[key].empty() ? def : sv_[key] != "0";
+    if (ui_toggle({x, y, rw, 24}, T(label), on)) {
+      const std::string v = on ? "0" : "1";
+      save_setting(key, v);
+      sv_[key] = v;
+    }
+    y += 26;
+  };
+  flag("sync.mix_links", "settings.sync_mix_links", true);
+  flag("sync.analysis", "settings.sync_analysis", false);
+  dl_.text(x + 40, y - 2, skin_->fit(T("settings.sync_analysis_hint"), 11, 0, rw - 40), 11, th.dim, Align::Left, rw - 40);
+  y += 22;
+
+  // ---- audio files: which playlists this device publishes, where other devices' audio lands
+  ui_heading(x, y, T("settings.sync_audio"));
+  y += 18;
+  dl_.text(x, y, skin_->fit(T("settings.sync_audio_help"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+  y += 20;
+  {
+    std::vector<std::int64_t> chosen = parse_id_list(sv_["sync.audio_playlists"]);
+    const std::vector<PlaylistNode> nodes = lib_->playlists();
+    int shown = 0;
+    for (const PlaylistNode& n : nodes) {
+      if (++shown > 24) {
+        dl_.text(x + 8, y, T("settings.sync_audio_more", {{"count", static_cast<int>(nodes.size()) - 24}}), 11, th.dim);
+        y += 18;
+        break;
+      }
+      const bool on = std::find(chosen.begin(), chosen.end(), n.id) != chosen.end();
+      const std::string label = n.name + (n.is_folder ? "  (" + T("settings.sync_audio_folder") + ")" : "  (" + std::to_string(n.track_count) + ")");
+      if (ui_toggle({x + 8, y, rw - 8, 22}, label, on)) {
+        if (on) chosen.erase(std::remove(chosen.begin(), chosen.end(), n.id), chosen.end());
+        else chosen.push_back(n.id);
+        sv_["sync.audio_playlists"] = format_id_list(chosen);
+        save_setting("sync.audio_playlists", sv_["sync.audio_playlists"]);
+      }
+      y += 24;
+    }
+    if (nodes.empty()) {
+      dl_.text(x + 8, y, T("settings.sync_audio_none"), 11, th.dim);
+      y += 20;
+    }
+  }
+  dl_.text(x, y + 5, T("settings.sync_music_folder"), 12, th.dim, Align::Left, lw - 6);
+  ui_field({x + lw, y, rw - lw - (can_choose ? bw + 6 : 0), 24}, f_sync_music_, T("settings.sync_music_hint"));
+  if (can_choose && ui_button({x + rw - bw, y, bw, 24}, T("settings.choose"), false)) {
+    std::string path;
+    if (choose_folder(T("settings.sync_music_choose"), path)) f_sync_music_.text = path;
+  }
+  y += line;
+  dl_.text(x, y + 5, T("settings.sync_budget"), 12, th.dim, Align::Left, lw - 6);
+  ui_field({x + lw, y, 90, 24}, f_sync_budget_, "0");
+  dl_.text(x + lw + 96, y + 5, T("settings.sync_budget_unit"), 11, th.dim);
+  y += line;
+  dl_.text(x, y + 5, T("settings.sync_import_budget"), 12, th.dim, Align::Left, lw - 6);
+  ui_field({x + lw, y, 90, 24}, f_sync_import_, "0");
+  dl_.text(x + lw + 96, y + 5, T("settings.sync_budget_unit"), 11, th.dim);
+  y += line;
+  flag("sync.allow_unencrypted_audio", "settings.sync_unencrypted", false);
+  if (sv_["sync.allow_unencrypted_audio"] == "1") {
+    dl_.text(x + 40, y - 2, skin_->fit(T("settings.sync_unencrypted_warning"), 11, 0, rw - 40), 11, th.warn, Align::Left, rw - 40);
+    y += 22;
+  }
+  if (!deckhand::sync::SyncEngine::encryption_available()) {
+    dl_.text(x, y, skin_->fit(T("settings.sync_no_crypto"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+    y += 20;
+  }
+  if (s.audio_ran) {
+    if (!s.audio_ok) {
+      dl_.text(x, y, skin_->fit(T("settings.sync_audio_error", {{"message", s.audio_error}}), 11, 0, rw), 11, th.warn, Align::Left, rw);
+    } else {
+      dl_.text(x, y, skin_->fit(T("settings.sync_audio_last", {{"exported", s.audio_exported}, {"imported", s.audio_imported}, {"relinked", s.audio_relinked},
+                                                              {"waiting", s.audio_waiting_budget + s.audio_waiting_files}, {"failed", s.audio_failed},
+                                                              {"store", static_cast<int>(s.audio_store_bytes >> 20)}}), 11, 0, rw), 11, th.text, Align::Left, rw);
+    }
+    y += 20;
+  }
   y += 8;
 }
 
@@ -818,7 +996,8 @@ void App::draw_sampler_grid(const Rect& r, int cols, int rows, const ui::Input& 
 
 void App::draw_sampler(const Rect& m) {
   const ui::Theme& th = theme_;
-  const Rect grid{m.x + 16, m.y + 44, m.w - 32, m.h - 44 - 84};
+  const bool tall = m.h >= 560;  // room for the sequencer under the pads
+  const Rect grid{m.x + 16, m.y + 44, m.w - 32, tall ? 150.0f : m.h - 44 - 84};
   draw_sampler_grid(grid, 4, 4, ov_);
   float y = grid.bottom() + 12;
   dl_.text(m.x + 16, y + 5, T("sampler.level"), 12, th.dim);
@@ -842,16 +1021,102 @@ void App::draw_sampler(const Rect& m) {
     c.i = -1;
     engine_->send(c);
   }
+  y += 38;
+  if (tall) {
+    draw_sequencer({m.x + 16, y, m.w - 32, m.bottom() - y - 52});
+    y = m.bottom() - 48;
+  }
   {  // the hint wraps onto a second line at a word boundary when it does not fit
     const std::string hint = T("sampler.hint");
     const float full = dl_.text_width(hint, 11, 0), room = m.w - 32;
     std::size_t cut = std::string::npos;
     if (full > room) cut = hint.rfind(' ', static_cast<std::size_t>(static_cast<float>(hint.size()) * room / full));
+    const float hy = tall ? y : y;
     if (cut == std::string::npos) {
-      dl_.text(m.x + 16, y + 38, skin_->fit(hint, 11, 0, room), 11, th.dim, Align::Left, room);
+      dl_.text(m.x + 16, hy, skin_->fit(hint, 11, 0, room), 11, th.dim, Align::Left, room);
     } else {
-      dl_.text(m.x + 16, y + 38, skin_->fit(hint.substr(0, cut), 11, 0, room), 11, th.dim, Align::Left, room);
-      dl_.text(m.x + 16, y + 53, skin_->fit(hint.substr(cut + 1), 11, 0, room), 11, th.dim, Align::Left, room);
+      dl_.text(m.x + 16, hy, skin_->fit(hint.substr(0, cut), 11, 0, room), 11, th.dim, Align::Left, room);
+      dl_.text(m.x + 16, hy + 15, skin_->fit(hint.substr(cut + 1), 11, 0, room), 11, th.dim, Align::Left, room);
+    }
+  }
+}
+
+// The step sequencer: transport, tempo and swing, eight patterns and a grid of 16 steps for every loaded slot.
+// Clicking a cell toggles it in the pattern being played; shift-click on a pattern queues it for the next bar.
+void App::draw_sequencer(const Rect& r) {
+  const ui::Theme& th = theme_;
+  const StepSeqView sq = engine_->step_seq();
+  const auto ctl = [&](const std::string& name, bool has, double value) {
+    std::string error;
+    apply_control(*engine_, name, has, value, error);
+  };
+  float x = r.x;
+  float y = r.y;
+  dl_.text(x, y + 5, T("sampler.seq_title"), 12, th.text);
+  x += 100;
+  if (ui_button({x, y, 56, 26}, T(sq.running ? "sampler.seq_stop" : "sampler.seq_run"), sq.running != 0)) ctl("seq.run", false, 0);
+  x += 62;
+  if (ui_button({x, y, 56, 26}, T("sampler.seq_rec"), sq.recording != 0, sq.recording ? th.warn : 0)) ctl("seq.record", false, 0);
+  x += 62;
+  if (ui_button({x, y, 56, 26}, T("sampler.seq_clear"), false)) ctl("seq.clear", false, 0);
+  x += 70;
+  {  // tempo and swing: a step button each way; the tempo follows a deck when one leads
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.1f", static_cast<double>(sq.bpm));
+    dl_.text(x, y + 5, T(sq.locked ? "sampler.seq_tempo_deck" : "sampler.seq_tempo", {{"bpm", std::string(buf)}}), 12, th.dim);
+  }
+  x = r.x + 100;
+  y += 32;
+  if (ui_button({x, y, 26, 24}, "-", false)) ctl("seq.bpm", true, std::max(40.0, std::round(static_cast<double>(sq.bpm)) - 1));
+  if (ui_button({x + 30, y, 26, 24}, "+", false)) ctl("seq.bpm", true, std::min(300.0, std::round(static_cast<double>(sq.bpm)) + 1));
+  {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%d", static_cast<int>(std::lround(sq.swing / 0.75 * 100)));
+    dl_.text(x + 70, y + 5, T("sampler.seq_swing", {{"percent", std::string(buf)}}), 12, th.dim);
+  }
+  if (ui_button({x + 190, y, 26, 24}, "-", false)) ctl("seq.swing", true, std::max(0.0, static_cast<double>(sq.swing) - 0.05));
+  if (ui_button({x + 220, y, 26, 24}, "+", false)) ctl("seq.swing", true, std::min(0.75, static_cast<double>(sq.swing) + 0.05));
+  dl_.text(r.x, y + 5, T("sampler.seq_pattern"), 12, th.dim);
+  y += 32;
+  {  // patterns 1..8: lit = playing, outlined = waiting for the next bar
+    const float bw = (r.w - 7 * 4) / 8;
+    for (int i = 0; i < kSeqPatterns; ++i) {
+      const Rect b{r.x + static_cast<float>(i) * (bw + 4), y, bw, 24};
+      const bool queued = sq.queued == i;
+      if (ui_button(b, std::to_string(i + 1), sq.current == i)) ctl("seq.pattern." + std::to_string(i + 1) + (ov_.shift || sq.running ? ".queue" : ".select"), false, 0);
+      if (queued) dl_.rrect_outline(b.x, b.y, b.w, b.h, 4, th.accent, 2);
+    }
+  }
+  y += 32;
+  // the grid: loaded slots (and slots that already hold steps) as rows
+  std::vector<int> rows;
+  for (int k = 0; k < kSamplerSlots; ++k) {
+    bool used = samplers_[k].loaded;
+    for (int st = 0; st < kSeqSteps && !used; ++st) used = (sq.pattern[sq.current].cell[st][k] & 0x80) != 0;
+    if (used) rows.push_back(k);
+  }
+  if (rows.empty()) {
+    dl_.text(r.x, y + 4, T("sampler.seq_empty"), 11, th.dim);
+    return;
+  }
+  const float label_w = 26, gap = 2;
+  const float cw = (r.w - label_w - gap * (kSeqSteps - 1)) / kSeqSteps;
+  const float ch = std::clamp((r.bottom() - y - gap * static_cast<float>(rows.size())) / static_cast<float>(rows.size()), 10.0f, 20.0f);
+  for (std::size_t ri = 0; ri < rows.size(); ++ri) {
+    const int k = rows[ri];
+    const float ry = y + static_cast<float>(ri) * (ch + gap);
+    if (ry + ch > r.bottom() + 1) break;
+    dl_.text(r.x, ry + 2, std::to_string(k + 1), 10, th.dim);
+    for (int st = 0; st < kSeqSteps; ++st) {
+      const Rect c{r.x + label_w + static_cast<float>(st) * (cw + gap), ry, cw, ch};
+      const std::uint8_t cell = sq.pattern[sq.current].cell[st][k];
+      const bool on = (cell & 0x80) != 0;
+      const bool here = sq.step == st;
+      Color fill = mix(th.panel, th.bg, st % 4 == 0 ? 0.2f : 0.5f);
+      if (on) fill = mix(th.panel2, th.accent, 0.35f + 0.6f * static_cast<float>(cell & 0x7F) / static_cast<float>(kSeqVelMax));
+      if (here) fill = mix(fill, rgba(255, 255, 255), on ? 0.35f : 0.15f);
+      dl_.rrect(c.x, c.y, c.w, c.h, 2, fill);
+      if (ov_.pressed && c.contains(ov_.x, ov_.y)) ctl("seq.step." + std::to_string(st + 1) + ".slot" + std::to_string(k + 1), false, 0);
     }
   }
 }
@@ -1020,6 +1285,8 @@ void App::draw_tags(const Rect& m) {
     }
     confirm_remove_ = true;
   }
+  y += 40;
+  if (m.bottom() - y > 70) draw_tag_links({x, y, m.w - 40, m.bottom() - y - 12});
 }
 
 void App::draw_relink(const Rect& m) {
@@ -1049,6 +1316,35 @@ void App::draw_relink(const Rect& m) {
     return;
   }
   if (ui_button({x + 138, y, 110, 28}, T("learn.cancel"), false)) open_panel(Panel::Tags);
+  // This one track moved: the file's new place (a file, or the folder it is in now); then offer the old folder's other tracks.
+  y += 44;
+  dl_.text(x, y + 5, T("relink.file"), 12, th.dim, Align::Left, lw - 6);
+  ui_field({fx, y, fw, 26}, f_relink_file_, "/Volumes/.../song.mp3");
+  y += 34;
+  const std::string target = trim(f_relink_file_.text);
+  if (ui_button({x, y, 220, 28}, T("relink.this_track"), !target.empty(), th.good) && !target.empty()) {
+    std::error_code ec;
+    std::string file = target;
+    if (std::filesystem::is_directory(std::filesystem::path(target), ec))
+      file = (std::filesystem::path(target) / std::filesystem::path(tag_path_).filename()).string();
+    if (!std::filesystem::is_regular_file(std::filesystem::path(file), ec)) {
+      status_note_ = T("relink.nofile");
+      return;
+    }
+    const RelocateReport sibs = lib_->relink_siblings(edit_track_, file);  // before the path changes
+    const RelocateResult res = lib_->relink_track(edit_track_, file);
+    rows_dirty_ = true;
+    status_note_ = res.applied ? T("relink.moved_one") : T("relink.not_moved");
+    if (res.applied && !sibs.found.empty()) {
+      open_panel(Panel::Locate);
+      loc_report_ = sibs;
+      loc_siblings_ = true;
+      loc_scanned_ = true;
+      loc_note_.clear();
+      return;
+    }
+    close_panel();
+  }
 }
 
 }  // namespace deckhand

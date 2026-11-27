@@ -21,7 +21,7 @@ bool finite_in(double v, double lo, double hi) { return std::isfinite(v) && v >=
 void fingerprint(std::uint32_t (&fp)[12]) {
   fp[0] = sizeof(DeckView);
   fp[1] = sizeof(MixerView);
-  fp[2] = sizeof(SamplerView);
+  fp[2] = static_cast<std::uint32_t>(sizeof(SamplerView) * 10000 + sizeof(StepSeqView));
   fp[3] = sizeof(RecInfo);
   fp[4] = sizeof(DeviceInfo);
   fp[5] = sizeof(HubInfo);
@@ -191,6 +191,7 @@ bool create_track_block(const std::string& name, int slot, std::uint64_t generat
   p.track_id = t.track_id;
   p.bpm = t.bpm;
   p.cue_point = t.cue_point;
+  p.key_index = t.key_index;
   for (int i = 0; i < kHotCues; ++i) {
     p.hot_cue[i] = t.hot_cue[i];
     p.hot_loop_end[i] = t.hot_loop_end[i];
@@ -240,6 +241,7 @@ std::unique_ptr<LoadedTrack> map_track_block(const std::string& name, int slot, 
   t->grid = std::move(pb.grid);
   t->memory_cues = std::move(pb.memory_cues);
   t->cue_point = std::max(0.0, pb.h.cue_point);
+  t->key_index = pb.h.key_index >= 0 && pb.h.key_index <= 23 ? pb.h.key_index : -1;
   for (int i = 0; i < kHotCues; ++i) {
     t->hot_cue[i] = pb.h.hot_cue[i] >= 0 ? pb.h.hot_cue[i] : -1;
     t->hot_loop_end[i] = pb.h.hot_loop_end[i] >= 0 ? pb.h.hot_loop_end[i] : -1;
@@ -270,13 +272,15 @@ Scope scope_of(Op op) {
     case Op::MicOn: case Op::MicLevel: case Op::MicEqLow: case Op::MicEqHigh: case Op::MicTalkover:
     case Op::MicTalkoverDepth: case Op::MicMonitor: case Op::MicGate: case Op::MetronomeLevel:
     case Op::PreviewPlay: case Op::PreviewStop: case Op::PreviewSeek: case Op::PreviewLevel: case Op::PreviewMaster:
+    case Op::SeqRun: case Op::SeqBpm: case Op::SeqSwing: case Op::SeqSelect: case Op::SeqRecord: case Op::SeqClear:
       return Scope::Global;
     case Op::FxSelect: case Op::FxEnable: case Op::FxWet: case Op::FxTime: case Op::FxParam:
       return Scope::Fx;
     case Op::SamplerTrigger: case Op::SamplerSync: case Op::SamplerLoop: case Op::SamplerGain:
+    case Op::SamplerSlice: case Op::SamplerSliceTrigger: case Op::SamplerScratch: case Op::SeqStep:
       return Scope::Slot;
     case Op::Load: case Op::SamplerLoad: case Op::ReplaceMeta: case Op::PreviewLoad: case Op::SchedInsert: case Op::SchedCancel: case Op::SchedCancelAll:
-    case Op::FxChainSwap: case Op::FxUnitSet: case Op::FxChainSet: case Op::Count:
+    case Op::FxChainSwap: case Op::FxUnitSet: case Op::FxChainSet: case Op::StemAttach: case Op::SeqPatternSwap: case Op::Count:
       return Scope::Reject;
     default:
       return Scope::Deck;
@@ -312,6 +316,35 @@ bool validate_command(const WireCommand& w, Command& out) {
     case Op::SamplerStop:
       if (w.i < -1 || w.i >= kSamplerSlots) return false;
       break;
+    case Op::SamplerSlice:
+      if (w.i != 0 && w.i != 8 && w.i != 16) return false;
+      break;
+    case Op::SamplerSliceTrigger:
+      if (w.i < 0 || w.i >= 16) return false;
+      if (!finite_in(w.f, -0.001, 1.001)) return false;
+      break;
+    case Op::SamplerScratch:
+      if (w.i < 0 || w.i > 2) return false;
+      if (!finite_in(w.d, -3600, 3600)) return false;
+      break;
+    case Op::SeqRun: case Op::SeqRecord:
+      if (w.i < -1 || w.i > 1) return false;
+      break;
+    case Op::SeqBpm:
+      if (!finite_in(w.f, -0.001, 400.001)) return false;
+      break;
+    case Op::SeqSwing:
+      if (!finite_in(w.f, -0.001, 0.751)) return false;
+      break;
+    case Op::SeqStep:
+      if (w.i < 0 || w.i >= kSeqPatterns * kSeqSteps || !finite_in(w.f, -1.001, 1.001)) return false;
+      break;
+    case Op::SeqSelect:
+      if (w.i < 0 || w.i >= kSeqPatterns) return false;
+      break;
+    case Op::SeqClear:
+      if (w.i < -1 || w.i >= kSeqPatterns || !finite_in(w.d, -1.001, 15.001)) return false;
+      break;
     case Op::RecStart:
       if (w.i < 0 || w.i > 1) return false;  // bit 0: leave the microphone out
       break;
@@ -332,6 +365,23 @@ bool validate_command(const WireCommand& w, Command& out) {
       break;
     case Op::Metronome:
       if (w.i < -1 || w.i > 1) return false;
+      break;
+    case Op::StemParam:
+      if (w.i < 0 || (w.i >> 8) >= kStemCount || (w.i & 0xFF) >= static_cast<int>(StemField::Count) || (w.i >> 16) != 0) return false;
+      if (!finite_in(w.f, -1.001, 1.501)) return false;
+      break;
+    case Op::StemEnable: case Op::KeyFollow: case Op::CueOnly:
+      if (w.i < -1 || w.i > 1) return false;
+      break;
+    case Op::TrackKey:
+      if (w.i < -1 || w.i > 23) return false;
+      break;
+    case Op::KeySyncConfig:
+      if (w.i < 0 || w.i > 0x101 || (w.i & 0xFE) != 0) return false;
+      if (!finite_in(w.f, -0.001, 12.001)) return false;
+      break;
+    case Op::StemPreset:
+      if (w.i < 0 || w.i >= static_cast<int>(StemPresetId::Count)) return false;
       break;
     case Op::MetronomeLevel:
       if (!finite_in(w.f, -0.001, 1.001)) return false;

@@ -26,12 +26,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <list>
 #include <mutex>
 #include <thread>
 
+#include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
+#include "deckhand/audio/ui_liveness.hpp"
 #include "deckhand/log/log.hpp"
 #include "deckhand/midi/controller.hpp"
 
@@ -66,10 +69,25 @@ bool is_absolute_path(const std::string& p) {
   return false;
 }
 
+// A MIDI port with one pretend input and no hardware behind it (--fake-midi, for tests of the hub over the control socket).
+class FakeMidi final : public MidiIO {
+ public:
+  explicit FakeMidi(std::string name) : name_(std::move(name)) {}
+  std::vector<std::string> devices() override { return {name_}; }
+  void send(const std::string&, const std::uint8_t*, std::size_t) override {}
+
+ private:
+  std::string name_;
+};
+
 struct Options {
   std::string data_dir, resource_dir;
   bool null_audio = false, no_midi = false, probe = false;
+  std::string fake_midi;  // test seam: the hub runs over a fake MIDI port that lists this one input device and drops output
   int log_level = 2;
+  // Leave by itself when no UI attached within this many seconds of starting and nothing is loaded, playing or recorded
+  // (0 = never). A UI passes it when it starts the helper, so a helper that came up after the UI gave up does not linger.
+  int exit_unattached_s = 0;
 };
 
 std::string lower(std::string s) {
@@ -124,6 +142,7 @@ class Host final : public ControlSink {
   void publish_input();
   void publish_hub();
   void hub_tick();
+  void leave_if_abandoned(std::uint64_t now);
   bool open_device(OutputConfig cfg, std::string& error);
   void audio_recheck();
   void shutdown(int fade_ms);
@@ -148,6 +167,9 @@ class Host final : public ControlSink {
 
   DeckMeta meta_[kMaxDecks];  // service thread only
   std::atomic<bool> ui_alive_{false}, stream_on_{false};
+  UiLiveness liveness_;  // service thread only
+  std::uint64_t start_ns_ = 0;
+  std::atomic<bool> attached_once_{false};  // some UI attached since this engine started (crash survival: then it never leaves by itself)
   std::atomic<bool> quit_{false}, service_stop_{false}, server_stop_{false}, recheck_{false}, reset_request_{false};
   std::atomic<int> quit_fade_ms_{120};
   std::atomic<std::uint32_t> reset_acks_{0};
@@ -179,11 +201,20 @@ bool Host::init(std::string& error) {
   sh_->hdr.session_id.store(now_ns() ^ (static_cast<std::uint64_t>(current_pid()) << 40) ^ 0x9E3779B97F4A7C15ull);
   sh_->hdr.engine_pid.store(current_pid());
   sh_->hdr.engine_start_ns.store(now_ns());
+  start_ns_ = now_ns();
   sh_->hdr.engine_state.store(kStarting);
   publish_device();
   if (!listener_.listen(names_.socket, error)) return false;
 
-  if (!opt_.no_midi) {
+  if (!opt_.no_midi && !opt_.fake_midi.empty()) {
+    std::vector<std::string> folders;
+    if (!opt_.resource_dir.empty()) folders.push_back(opt_.resource_dir + "/controllers");
+    folders.push_back(opt_.data_dir + "/controllers");
+    hub_ = std::make_unique<ControllerHub>(*this, load_mappings(folders));
+    midi_ = std::make_unique<FakeMidi>(opt_.fake_midi);
+    hub_->set_io(midi_.get());
+    hub_->devices_changed();
+  } else if (!opt_.no_midi) {
     std::vector<std::string> folders;
     if (!opt_.resource_dir.empty()) folders.push_back(opt_.resource_dir + "/controllers");
     folders.push_back(opt_.data_dir + "/controllers");
@@ -210,6 +241,7 @@ bool Host::init(std::string& error) {
   sh_->hdr.engine_state.store(kRunning);
   service_ = std::thread([this] { service_main(); });
   server_ = std::thread([this] { server_main(); });
+  plugin_host_set_dir(opt_.data_dir + "/plugins");  // scan cache, blocklist and probe results, shared with the app
   DH_LOG(Info, "engine process %u up (data %s)%s", current_pid(), opt_.data_dir.c_str(), opt_.null_audio ? ", null audio" : "");
   return true;
 }
@@ -377,6 +409,7 @@ void Host::publish_views() {
   sh_->preview.write(engine_.preview());
   publish_input();
   for (int i = 0; i < kSamplerSlots; ++i) sh_->sampler[i].write(engine_.sampler(i));
+  sh_->stepseq.write(engine_.step_seq());
   RecInfo r;
   r.st = engine_.recorder_status();
   {
@@ -452,7 +485,7 @@ void Host::hub_tick() {
 }
 
 void Host::service_main() {
-  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0;
+  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0, last_idle = 0;
   constexpr std::uint64_t ms = 1000000ull;
   while (!service_stop_) {
     const std::uint64_t t = now_ns();
@@ -477,11 +510,50 @@ void Host::service_main() {
     }
     sh_->hdr.engine_heartbeat_ns.store(t, std::memory_order_relaxed);
     const std::uint32_t ui = sh_->hdr.ui_pid.load(std::memory_order_relaxed);
-    const bool alive = ui != 0 && t - sh_->hdr.ui_heartbeat_ns.load(std::memory_order_relaxed) < 3000 * ms;
-    if (alive != ui_alive_.exchange(alive))
-      DH_LOG(Info, alive ? "UI attached (pid %u)" : "UI heartbeat lost (pid %u): audio and controllers keep running", ui);
+    {  // a stalled UI is not a lost one (see ui_liveness.hpp); the log is rate limited
+      const UiLivenessReport rep = liveness_.update(ui, sh_->hdr.ui_heartbeat_ns.load(std::memory_order_relaxed), t,
+                                                    [](std::uint32_t pid) { return process_alive(pid); });
+      ui_alive_.store(liveness_.alive());
+      if (rep.kind == UiLivenessReport::Attached) DH_LOG(Info, "UI attached (pid %u)", rep.pid);
+      else if (rep.kind == UiLivenessReport::Lost) DH_LOG(Info, "UI heartbeat lost (pid %u): audio and controllers keep running", rep.pid);
+      else if (rep.kind == UiLivenessReport::Summary)
+        DH_LOG(Info, "UI heartbeat (pid %u): lost %d and regained %d more times in the last minute (the UI is busy; audio is unaffected)", rep.pid, rep.lost, rep.attached);
+    }
+    if (t - last_idle >= 250 * ms) {
+      last_idle = t;
+      leave_if_abandoned(t);
+    }
     if (n == 0) std::this_thread::sleep_for(std::chrono::microseconds(500));
   }
+}
+
+// A helper nobody ever attached to, with nothing to look after, leaves when it is told to (the UI that started it gave
+// up waiting and writes <data dir>/deckhand-engine.abandon holding this process's id) or after --exit-unattached seconds.
+// One that a UI attached to once is never touched: audio and controllers must survive a UI that crashed or restarts.
+void Host::leave_if_abandoned(std::uint64_t now) {
+  if (attached_once_.load() || quit_.load()) return;
+  const std::filesystem::path file = std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon";
+  bool told = false;
+  {
+    std::ifstream f(file, std::ios::binary);  // closed before the file is removed below
+    char text[32] = {};
+    f.read(text, sizeof text - 1);
+    const std::streamsize got = f.gcount();
+    told = got > 0 && static_cast<std::uint32_t>(std::strtoul(text, nullptr, 10)) == current_pid();
+  }
+  const bool timed_out = opt_.exit_unattached_s > 0 && now - start_ns_ >= static_cast<std::uint64_t>(opt_.exit_unattached_s) * 1000000000ull;
+  if (!told && !timed_out) return;
+  for (int i = 0; i < kMaxDecks; ++i) {
+    const DeckView v = engine_.deck(i);
+    if (v.loaded || v.playing) return;
+  }
+  const RecorderStatus rs = engine_.recorder_status();
+  if (rs.open || rs.recording || stream_on_.load()) return;
+  DH_LOG(Info, "no UI attached (%s) and nothing to look after: leaving", told ? "told to leave" : "timed out");
+  std::error_code ec;
+  if (told) std::filesystem::remove(file, ec);
+  quit_fade_ms_ = 0;
+  quit_ = true;
 }
 
 // ---- audio device -----------------------------------------------------------------------------------------------------
@@ -597,6 +669,7 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       reset_request_ = true;
       for (int i = 0; i < 250 && reset_acks_.load() == acks; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
       sh_->hdr.ui_pid.store(pid);
+      attached_once_ = true;
       sh_->hdr.ui_heartbeat_ns.store(t);
       out.u8(1), out.str(""), out.u32(epoch);
       DH_LOG(Info, "UI pid %u attached (epoch %u)", pid, epoch);
@@ -708,6 +781,39 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       put_chain_info(out, res.info);
       return;
     }
+    case kReqPluginOp: {  // plug-in side channel: parameter list, state blob; the UI is untrusted input
+      PluginOp op;
+      const std::uint8_t kind = rd.u8();
+      op.target = rd.u8();
+      op.id = rd.i32();
+      op.data = rd.blob(kPluginBlobMax);
+      PluginOpResult res;
+      bool ok = rd.ok() && kind < static_cast<std::uint8_t>(PluginOpKind::Count);
+      if (ok) {
+        op.kind = static_cast<PluginOpKind>(kind);
+        ok = engine_.plugin_op(op, res);
+      } else {
+        res.error = "bad request";
+      }
+      out.u8(ok ? 1 : 0);
+      out.str(res.error);
+      out.blob(res.data);
+      return;
+    }
+    case kReqStemsAttach: {  // stems of a loaded track, read from the stem cache by this process; the UI is untrusted input
+      const int deck = rd.u8();
+      const std::int64_t track_id = rd.i64();
+      const std::string path = rd.str();
+      std::string error;
+      bool ok = rd.ok() && deck < kMaxDecks && !path.empty() && path.size() <= 1024 && path.find('\0') == std::string::npos;
+      const std::filesystem::path p = std::filesystem::u8path(path);
+      ok = ok && p.extension() == ".dhstems";  // only stem cache files, whatever the UI asks for
+      if (ok) ok = engine_.stems_attach(deck, track_id, path, error);
+      else if (error.empty()) error = "bad request";
+      out.u8(ok ? 1 : 0);
+      out.str(error);
+      return;
+    }
     case kReqSetTrackMeta: {  // grid and memory cues of a loaded track; the UI is untrusted input
       const int deck = rd.u8();
       const std::int64_t track_id = rd.i64();
@@ -759,6 +865,12 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       }
       engine_.sampler_load(slot, std::move(s));
       out.u8(1);
+      return;
+    }
+    case kReqSeqPattern: {
+      const int pattern = rd.i32();
+      const std::string text = rd.str();
+      out.u8(rd.ok() && engine_.seq_pattern_set(pattern, text) ? 1 : 0);
       return;
     }
     case kReqSchedule: {
@@ -831,6 +943,45 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       }
       publish_hub();
       return;
+    case kReqHubDevice: {
+      const std::uint8_t verb = rd.u8();
+      {  // publish_hub() below takes the same lock: hold it only for the hub call
+      std::lock_guard<std::mutex> lock(hub_mutex_);
+      if (verb == 0) {
+        const std::string name = rd.str();
+        const std::string text = rd.str();
+        const bool ok = hub_ && rd.ok() && !name.empty();
+        if (ok) hub_->set_device_options(name, DeviceOptions::from_text(text));
+        out.u8(ok ? 1 : 0);
+        out.str(ok ? hub_->device_options(name).to_text() : std::string());
+      } else if (verb == 4) {
+        const std::string name = rd.str();
+        const int layer = rd.i32();
+        const bool ok = hub_ && rd.ok() && !name.empty() && hub_->switch_decks(name, layer);
+        out.u8(ok ? 1 : 0);
+        out.i32(hub_ ? hub_->deck_layer(name) : 0);
+      } else if (verb == 1) {
+        const std::string name = rd.str();
+        out.f64(hub_ && rd.ok() ? hub_->last_jog_ticks(name) : 0.0);
+      } else if (verb == 2) {
+        std::vector<std::string> folders;
+        if (!opt_.resource_dir.empty()) folders.push_back(opt_.resource_dir + "/controllers");
+        folders.push_back(opt_.data_dir + "/controllers");
+        if (hub_) hub_->reload_mappings(load_mappings(folders));
+        out.u8(hub_ ? 1 : 0);
+      } else if (verb == 3) {
+        std::vector<std::string> names;
+        const std::uint16_t n = rd.u16();
+        for (std::uint16_t i = 0; i < n && i < 64 && rd.ok(); ++i) names.push_back(rd.str());
+        if (hub_ && rd.ok()) hub_->prefer_mappings(names);
+        out.u8(hub_ && rd.ok() ? 1 : 0);
+      } else {
+        out.u8(0);
+      }
+      }
+      publish_hub();
+      return;
+    }
     case kReqHubLearnCommit: {
       bool ok = false;
       if (hub_) {
@@ -865,12 +1016,14 @@ bool parse_args(int argc, char** argv, Options& o) {
     else if (a == "--log-level") o.log_level = std::atoi(value().c_str());
     else if (a == "--null-audio") o.null_audio = true;
     else if (a == "--no-midi") o.no_midi = true;
+    else if (a == "--fake-midi") o.fake_midi = value();
+    else if (a == "--exit-unattached") o.exit_unattached_s = std::max(0, std::atoi(value().c_str()));
     else if (a == "--probe") o.probe = true;
     else if (a == "--version") {
       std::printf("deckhand-engine protocol %u\n", kProtocolVersion);
       std::exit(0);
     } else {
-      std::fprintf(stderr, "usage: deckhand-engine --data-dir DIR [--resources DIR] [--log-level N] [--null-audio] [--no-midi] [--probe]\n");
+      std::fprintf(stderr, "usage: deckhand-engine --data-dir DIR [--resources DIR] [--log-level N] [--null-audio] [--no-midi] [--exit-unattached SECONDS] [--probe]\n");
       return false;
     }
   }

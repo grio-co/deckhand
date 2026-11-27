@@ -30,6 +30,17 @@ full control API.
 - Effects: chains of up to eight effects in any order per deck, master, microphone and sampler.
 - Library tools: cues that follow a grid change, selective removal of analysis, duplicate finder
   with merge, trash and edit history.
+- Automix: a play queue with "play next", per-track mix points and beat-matched transitions.
+- Structure: phrase sections on the waveform and cue suggestions.
+- Stems: offline four-stem separation with a built-in engine and a cache (you install a model
+  yourself; none ships). Not yet playable on the decks.
+- Sampler with a step sequencer, loop slicing and sample scratch; linked mix points between tracks.
+- Effect chain editor with Audio Unit plug-ins (macOS; each plug-in is test-loaded in a separate
+  process first). Two browser panes, layout presets, finding moved files.
+- Optional sync of analysis data and of audio files per playlist, encrypted with the sync passphrase.
+- Key sync, 16 hot cues, track suggestions and a headphones-only preparation mode.
+- Controller settings per device: click the controller's name in the status row.
+- Lighting: beat- and phrase-driven DMX over Art-Net, sACN or serial (off by default; untested on fixtures).
 - Keyboard: customisable shortcuts with two-handed defaults ([docs/SHORTCUTS.md](docs/SHORTCUTS.md)).
 - Decks: MP3, AAC, FLAC, WAV, AIFF; scrolling three-band waveforms with beat grid; cue, hot cues,
   loops, beat jump, tempo, beat sync, scratch and nudge; key lock and key shift; quantise; slip;

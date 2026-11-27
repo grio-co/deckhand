@@ -108,6 +108,22 @@ Target map_binding(std::string_view n) {
     const std::string k = rest(1);
     for (const char* tog : {"play", "sync", "key_lock", "quantize", "slip", "reverse"})
       if (k == tog) return control(dn + "." + k, d);
+    if (k.rfind("stem.", 0) == 0 || k.rfind("stems.", 0) == 0) {  // stems: deck[1].stem.vocals.mute / .active, deck[1].stems.available
+      if (k == "stems.available") return info("stems_available", d);
+      if (k.rfind("stems.", 0) == 0) return control(dn + "." + k, d);
+      const auto dot = k.rfind('.');
+      const std::string verb = dot == std::string::npos ? "" : k.substr(dot + 1);
+      const std::string base = dot == std::string::npos ? k : k.substr(0, dot);
+      if (verb == "active") {  // lit while the stem is audible: the button toggles mute, the lamp is the inverse
+        Target t = control(dn + "." + base + ".mute", d);
+        t.invert = true;
+        return t;
+      }
+      if (verb == "level") return control(dn + "." + k, d, 0, 1.5, 1.0);
+      Target t = control(dn + "." + k, d);
+      t.momentary = verb == "isolate";
+      return t;
+    }
     if (k == "cue") {
       Target t = control(dn + ".cue", d);
       t.momentary = true;
@@ -135,6 +151,11 @@ Target map_binding(std::string_view n) {
       t.special = Special::SetValue;
       return t;
     }
+    if (k == "chain") return action("chain", d);
+    if (k == "pads.bank") return action("pad_bank", d);
+    if (k == "pads.bank.label") return info("pad_bank", d);
+    if (k == "key_sync" || k == "key_match") return control(dn + "." + k, d);
+    if (k == "key_sync.status") return info("key_sync_status", d);
     if (s[1].name == "fx" && s[1].idx >= 0 && s.size() == 3) {
       const int slot = s[1].idx;
       const std::string fx = dn + ".fx" + std::to_string(slot + 1) + ".";
@@ -176,7 +197,8 @@ Target map_binding(std::string_view n) {
     if (s[1].name == "cue" && s.size() == 3) {  // memory cues and saved loops of the deck
       static const struct { const char* name; const char* action; } kCue[] = {
           {"memory_set", "cue_memory_set"},   {"memory_delete", "cue_memory_delete"}, {"memory_prev", "cue_memory_prev"},
-          {"memory_next", "cue_memory_next"}, {"loop_save", "cue_loop_save"},         {"loop_recall", "cue_loop_recall"}};
+          {"memory_next", "cue_memory_next"}, {"loop_save", "cue_loop_save"},         {"loop_recall", "cue_loop_recall"},
+          {"suggest", "cue_suggest"}};
       for (const auto& c : kCue)
         if (s[2].name == c.name) return action(c.action, d);
       return {};
@@ -224,9 +246,10 @@ Target map_binding(std::string_view n) {
   }
 
   if (g == "app" && s.size() == 3 && s[1].name == "window" && s[2].idx < 0) return info("window:" + s[2].name);  // true while that module window is shown
+  if (g == "app" && s.size() == 3 && s[1].name == "controller" && s[2].name == "open") return action("controller_open");  // the controller's name: click opens its panel
   if (g == "app" && s.size() == 2) {
     const std::string& k = s[1].name;
-    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn"})
+    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain"})
       if (k == a) return action(a);
     for (const char* i : {"any_grid_edit", "controller", "audio", "status", "has_import", "multi_language", "multi_skin", "has_four", "rec_time", "tracks_loading", "multi_window"})
       if (k == i) return info(i);
@@ -245,6 +268,13 @@ Target map_binding(std::string_view n) {
     if (k == "playlist.delete") return action("playlist_delete");
     if (k == "edit") return action("edit_track");
     if (k == "columns") return action("columns");
+    if (k == "trash") return action("trash");
+    if (k == "layouts") return action("layouts");
+    if (k == "locate") return action("locate");
+    if (k == "split") return action("split");
+    if (k == "focus_pane") return action("focus_pane");
+    if (k == "layout_next") return action("layout_next");
+    if (k == "layout_prev") return action("layout_prev");
     if (k == "compatible") return action("compatible");
     if (k == "playlist.add_smart") return action("playlist_add_smart");
     return {};

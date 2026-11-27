@@ -77,11 +77,27 @@ Besides the engine's control table the keymap can call these application actions
 
 | Shortcut | What it does | Control |
 |---|---|---|
+| `Mod+E` | Add the selected tracks to the end of the play queue | `ui.queue_add` |
+| `Mod+Shift+E` | Play the selected tracks next | `ui.queue_play_next` |
+| `Mod+Shift+C` | Open or close the connected controller's panel (mapping, jog and LED settings) | `ui.controller` |
+| `Mod+Shift+D` | Switch a controller with switchable deck sides to its other pair of decks | `ui.controller.switch_decks` |
+| `Mod+Shift+L` | Link the playhead of deck 1 to the playhead of deck 2 (a mix point between the two tracks) | `ui.link.1.2` |
+| `Mod+Shift+B` | Link the playhead of deck 2 to the playhead of deck 1 | `ui.link.2.1` |
+| `F9` | What goes well after the track on air | `ui.suggestions` |
+| `Mod+Shift+Y` | Play the top suggestion next | `ui.queue_suggestion` |
+| `F10` | Preparation mode: two headphone players on decks 3 and 4 | `ui.prep` |
 | `Mod+,` | Open or close the settings | `ui.settings` |
 | `F1` | Open or close the keyboard shortcuts | `ui.shortcuts` |
 | `F2` | Open or close the sampler | `ui.sampler` |
 | `F3` | Open or close MIDI learn | `ui.learn` |
 | `F4` | Open or close the browser columns | `ui.columns` |
+| `Mod+Shift+H` | Trash and edit history | `ui.trash` |
+| `Mod+Alt+Shift+C` | Effect chain editor | `ui.chain` |
+| `Mod+Shift+O` | Browser layouts (saved column sets) | `ui.layouts` |
+| `Mod+Shift+.` | Next browser layout | `ui.layout_next` |
+| `Mod+Shift+,` | Previous browser layout | `ui.layout_prev` |
+| `Mod+Shift+U` | Find moved or renamed files | `ui.locate` |
+| `Mod+Shift+M` | Split the browser: side by side, stacked, off | `ui.split` |
 | `F6` | Switch between the two- and four-deck layouts | `ui.layout` |
 | `F7` | Switch to the next skin | `ui.skin_next` |
 | `F8` | Write the shortcut cheat sheet (HTML) into the data folder | `ui.cheat_sheet` |
@@ -120,6 +136,7 @@ Besides the engine's control table the keymap can call these application actions
 | `Mod+Shift+P` | Open the add-to-playlist menu for the selected tracks | `ui.add_to` |
 | `Mod+I` | Edit the selected track's tags | `ui.edit_track` |
 | `Mod+Z` | Undo the last tag edit (title, artist, rating ...) | `ui.undo_edit` |
+| `Mod+Shift+I` | Keyboard focus to the other track table | `ui.focus_pane` |
 | `F5` | Show only tracks that mix with the loaded one | `ui.compatible` |
 
 ### Deck 1
@@ -150,6 +167,7 @@ Besides the engine's control table the keymap can call these application actions
 | `Shift+S` | Headphone cue for this channel | `deck1.pfl` |
 | `Shift+D` | Keep the pitch when the tempo changes | `deck1.key_lock` |
 | `Shift+F` | Reset the tempo fader to zero | `deck1.tempo 0` |
+| `Mod+G` | Suggest cues for deck 1 from the phrase analysis (free hot slots only) | `deck1.suggest_cues` |
 | `Shift+G` | Delete the memory cue nearest the playhead | `deck1.memory_cue_delete` |
 | `Z` | Set the loop start | `deck1.loop_in` |
 | `X` | Set the loop end and start looping | `deck1.loop_out` |
@@ -165,6 +183,20 @@ Besides the engine's control table the keymap can call these application actions
 | `Shift+X` | Pitch bend up (nudge forward) | `ui.nudge.1 0.01 (repeat)` |
 | `-` | Zoom the scrolling waveform out | `deck1.wave_zoom_out` |
 | `=` | Zoom the scrolling waveform in | `deck1.wave_zoom_in` |
+| `Mod+Alt+1` | Deck 1: mute / unmute the vocals stem | `deck1.stem.vocals.mute` |
+| `Mod+Alt+2` | Deck 1: mute / unmute the drums stem | `deck1.stem.drums.mute` |
+| `Mod+Alt+3` | Deck 1: mute / unmute the bass stem | `deck1.stem.bass.mute` |
+| `Mod+Alt+4` | Deck 1: mute / unmute the other stem | `deck1.stem.other.mute` |
+| `Mod+Alt+Q` | Deck 1: solo the vocals while held | `deck1.stem.vocals.isolate (hold)` |
+| `Mod+Alt+W` | Deck 1: solo the drums while held | `deck1.stem.drums.isolate (hold)` |
+| `Mod+Alt+E` | Deck 1: vocals only | `deck1.stems.acapella` |
+| `Mod+Alt+R` | Deck 1: everything except the vocals | `deck1.stems.instrumental` |
+| `Mod+Alt+5` | Deck 1: all stems back on | `deck1.stems.reset` |
+| `Mod+Alt+A` | Deck 1: key sync on / off (follows the other deck's key as tempos change) | `deck1.key_sync` |
+| `Mod+Alt+S` | Deck 1: match the other deck's key once | `deck1.key_match` |
+| `Mod+Alt+F` | Deck 1: key shift back to 0, key sync off | `deck1.key_reset` |
+| `Mod+Alt+Z` | Deck 1: key down one semitone | `ui.key_shift.1 -1` |
+| `Mod+Alt+X` | Deck 1: key up one semitone | `ui.key_shift.1 1` |
 
 ### Deck 2
 
@@ -194,6 +226,7 @@ Besides the engine's control table the keymap can call these application actions
 | `Shift+L` | Headphone cue for this channel | `deck2.pfl` |
 | `Shift+K` | Keep the pitch when the tempo changes | `deck2.key_lock` |
 | `Shift+J` | Reset the tempo fader to zero | `deck2.tempo 0` |
+| `Mod+J` | Suggest cues for deck 2 from the phrase analysis (free hot slots only) | `deck2.suggest_cues` |
 | `Shift+H` | Delete the memory cue nearest the playhead | `deck2.memory_cue_delete` |
 | `/` | Set the loop start | `deck2.loop_in` |
 | `.` | Set the loop end and start looping | `deck2.loop_out` |
@@ -209,6 +242,20 @@ Besides the engine's control table the keymap can call these application actions
 | `Shift+.` | Pitch bend up (nudge forward) | `ui.nudge.2 0.01 (repeat)` |
 | `[` | Zoom the scrolling waveform out | `deck2.wave_zoom_out` |
 | `]` | Zoom the scrolling waveform in | `deck2.wave_zoom_in` |
+| `Mod+Alt+7` | Deck 2: mute / unmute the vocals stem | `deck2.stem.vocals.mute` |
+| `Mod+Alt+8` | Deck 2: mute / unmute the drums stem | `deck2.stem.drums.mute` |
+| `Mod+Alt+9` | Deck 2: mute / unmute the bass stem | `deck2.stem.bass.mute` |
+| `Mod+Alt+0` | Deck 2: mute / unmute the other stem | `deck2.stem.other.mute` |
+| `Mod+Alt+U` | Deck 2: solo the vocals while held | `deck2.stem.vocals.isolate (hold)` |
+| `Mod+Alt+I` | Deck 2: solo the drums while held | `deck2.stem.drums.isolate (hold)` |
+| `Mod+Alt+O` | Deck 2: vocals only | `deck2.stems.acapella` |
+| `Mod+Alt+P` | Deck 2: everything except the vocals | `deck2.stems.instrumental` |
+| `Mod+Alt+6` | Deck 2: all stems back on | `deck2.stems.reset` |
+| `Mod+Alt+;` | Deck 2: key sync on / off (follows the other deck's key as tempos change) | `deck2.key_sync` |
+| `Mod+Alt+L` | Deck 2: match the other deck's key once | `deck2.key_match` |
+| `Mod+Alt+J` | Deck 2: key shift back to 0, key sync off | `deck2.key_reset` |
+| `Mod+Alt+,` | Deck 2: key down one semitone | `ui.key_shift.2 -1` |
+| `Mod+Alt+.` | Deck 2: key up one semitone | `ui.key_shift.2 1` |
 
 ### Mixer
 
@@ -217,6 +264,25 @@ Besides the engine's control table the keymap can call these application actions
 | `Mod+Left` | Crossfader fully left | `mixer.crossfader 0` |
 | `Mod+Right` | Crossfader fully right | `mixer.crossfader 1` |
 | `Mod+Shift+Down` | Crossfader to the centre | `mixer.crossfader 0.5` |
+
+### Other
+
+| Shortcut | What it does | Control |
+|---|---|---|
+| `Mod+Shift+A` | Start or stop automix | `automix.run` |
+| `Mod+Shift+K` | Pause or resume automix | `automix.pause` |
+| `Mod+Shift+N` | Automix: start the next transition now, on the next bar | `automix.skip` |
+| `Mod+Shift+R` | Start or stop the step sequencer | `seq.run` |
+| `Mod+Shift+T` | Sequencer: record sampler hits into the pattern while it runs | `seq.record` |
+| `Mod+Shift+X` | Sequencer: empty the pattern being played | `seq.clear` |
+| `Mod+Alt+Shift+1` | Sequencer: play pattern 1 from the next bar | `seq.pattern.1.queue` |
+| `Mod+Alt+Shift+2` | Sequencer: play pattern 2 from the next bar | `seq.pattern.2.queue` |
+| `Mod+Alt+Shift+3` | Sequencer: play pattern 3 from the next bar | `seq.pattern.3.queue` |
+| `Mod+Alt+Shift+4` | Sequencer: play pattern 4 from the next bar | `seq.pattern.4.queue` |
+| `Mod+Alt+Shift+5` | Sequencer: play pattern 5 from the next bar | `seq.pattern.5.queue` |
+| `Mod+Alt+Shift+6` | Sequencer: play pattern 6 from the next bar | `seq.pattern.6.queue` |
+| `Mod+Alt+Shift+7` | Sequencer: play pattern 7 from the next bar | `seq.pattern.7.queue` |
+| `Mod+Alt+Shift+8` | Sequencer: play pattern 8 from the next bar | `seq.pattern.8.queue` |
 
 ### Pre-listen
 

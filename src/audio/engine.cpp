@@ -6,19 +6,25 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <unordered_set>
 
 #include <chrono>
 #include <thread>
 
+#include "deckhand/core/key_math.hpp"
 #include "deckhand/core/spsc.hpp"
 #include "deckhand/log/log.hpp"
 #include "dsp.hpp"
 #include "fx.hpp"
+#include "fx_plugin.hpp"
+#include "deckhand/audio/plugin_host.hpp"
 #include "miniaudio.h"
 #include "mic.hpp"
 #include "recorder.hpp"
+#include "stemset.hpp"
 #include "stretch.hpp"
 
 #if defined(__APPLE__)
@@ -227,6 +233,12 @@ struct Deck {
   // key lock, quantise, slip, reverse, auto-gain, colour effect
   bool keylock = false, quantize = false, slip = false, slip_on = false, reverse = false;
   float key_shift = 0;
+  // key sync
+  int key_index = -1;         // analysed key of the loaded track
+  bool ks_follow = false, ks_fine = false, ks_forced_kl = false;
+  bool cue_only = false;  // Op::CueOnly: nothing of this deck reaches the master
+  int ks_mode = 0, ks_cand = -1, ks_target = -1, ks_result = 0;
+  float ks_limit = 2.0f;
   double slip_pos = 0;
   int hold_slot = -1;         // hot cue held while playing (slip excursion)
   // metronome: a click on each grid beat while the deck plays forward
@@ -244,6 +256,19 @@ struct Deck {
   bool st_live = false;
   bool kl_hot = false;        // key lock engaged (hysteresis)
   Stretcher st;
+
+  // stems: the four-stem audio of the loaded track and the per-stem mixer state
+  StemSet* stems = nullptr;   // owned by the audio thread; retired through Impl::stem_garbage
+  bool stems_on = true;       // play the stems (blend target)
+  bool stems_drop = false;    // detach once the blend is back at the original mix
+  bool st_mute[kStems] = {}, st_solo[kStems] = {}, st_iso[kStems] = {};
+  float st_level[kStems] = {1, 1, 1, 1};
+  float st_g[kStems] = {};    // gain actually applied (ramped)
+  float st_sep[kStems] = {};  // 0..1: share of the stem that runs through its own stretcher and effect chain
+  float st_wmix = 0;          // 0 = original mix .. 1 = stems
+  float st_meter[kStems] = {};
+  bool stk_live[kStems] = {};
+  Stretcher stk[kStems];      // one per stem for the stems that have an effect chain running
 
   Deck() {
     for (int i = 0; i < kHotCues; ++i) hot[i] = hot_end[i] = -1;
@@ -294,6 +319,20 @@ struct Engine::Impl {
   std::mutex send_mutex;
   SpscRing<EngineEvent, 2048> events;
   SpscRing<LoadedTrack*, 64> garbage;
+  SpscRing<StemSet*, 32> stem_garbage;
+  std::atomic<int> stem_state[kMaxDecks] = {};  // 0 none, 1 loading, 3 failed (2 = attached is read from the deck)
+  float sbuf[kStems][kChunk * 2];               // stems that run through their own chain, this chunk
+  bool sbuf_on[kStems] = {};
+  struct StemJob {
+    int deck = 0;
+    std::int64_t track_id = 0;
+    std::string path;
+  };
+  std::mutex stem_mx;
+  std::condition_variable stem_cv;
+  std::deque<StemJob> stem_jobs;
+  std::thread stem_thread;
+  bool stem_quit = false;
 
   Deck decks[kMaxDecks];
   float crossfader = 0.5f, head_mix = 0.5f, head_level = 0.8f, master_level = 0.8f;
@@ -306,6 +345,9 @@ struct Engine::Impl {
     double pos = 0;
     bool playing = false, master = false, drop = false;
     float level = 0.7f, amp = 0;
+    LoadedTrack* old = nullptr;  // the preview just replaced, fading out under the new one
+    double old_pos = 0;
+    float old_amp = 0;
   } pv;
   float prev_bus[kChunk * 2];  // the preview of this chunk, level applied
   Snapshot<PreviewView> preview_view;
@@ -346,8 +388,32 @@ struct Engine::Impl {
     double tail_pos = 0;
     int tail_left = 0;
     float tail_gain = 0;
+    // slicing and scratch (protocol 8)
+    int slices = 0;                  // 0, 8, 16
+    std::uint8_t slice = 0xFF;       // last slice triggered
+    double seg_to = 0;               // end frame of the slice being played (0 = the whole sample)
+    bool scratch = false;
+    double scr_pending = 0;          // sample frames to travel during the next block
+    float scr_gain = 0;
   };
   SamplerSlot sampler_slots[kSamplerSlots];
+  // step sequencer (audio thread)
+  struct StepSeq {
+    SeqPatternData pat[kSeqPatterns];
+    int cur = 0, queued = -1;
+    bool run = false, rec = false, need_sync = false, prev_locked = false, locked = false;
+    double bpm_set = 0, phase = 0;   // phase: sequencer position in steps at the end of the last block
+    float swing = 0;
+    std::int64_t last_idx = -1;
+    int step = -1;
+    std::uint32_t rev = 1;
+    bool dirty = true;
+  } seq;
+  struct SeqEvent { int frame; int slot; float vel; };
+  SeqEvent seq_ev[160];
+  int seq_nev = 0;
+  SpscRing<SeqPatternData*, 64> seq_garbage;
+  Snapshot<StepSeqView> seq_view;
   float sampler_level = 0.8f;
   SpscRing<LoadedSample*, 64> sample_garbage;
   Snapshot<SamplerView> sampler_views[kSamplerSlots];
@@ -418,10 +484,12 @@ struct Engine::Impl {
   }
 
   void prepare_audio() {
-    for (Deck& d : decks) d.st.prepare(sr);
+    for (Deck& d : decks) {
+      d.st.prepare(sr);
+      for (Stretcher& k : d.stk) k.prepare(sr);
+    }
     for (FxBus& b : fxb) b.prepare(sr);
     for (int t = 0; t < kFxTargetCount; ++t) {
-      chains[t].immediate = t >= kFxTargetStemBase;
       std::vector<FxUnit*> units;
       std::vector<FxChainState*> states;
       chains[t].collect(units, states);
@@ -542,6 +610,53 @@ struct Engine::Impl {
     }
     return best;
   }
+  // ---- key sync (audio thread) ----
+  // Semitones a deck sounds above its analysed key: the shift while key-locked, else what its tempo does to the pitch.
+  double deck_pitch(const Deck& d, int di) const {
+    return d.keylock ? static_cast<double>(d.key_shift) : keymath::tempo_to_semitones(effective_tempo(d, di));
+  }
+  int key_ref_deck(int di) const {
+    const int o = sync_master(di);
+    if (o >= 0) return o;
+    int best = -1;
+    for (int k = 0; k < kMaxDecks; ++k)
+      if (k != di && decks[k].trk && (best < 0 || (decks[k].playing && !decks[best].playing))) best = k;
+    return best;
+  }
+  void key_sync_eval(Deck& d, int di, bool one_shot) {
+    using namespace keymath;
+    SyncParams p;
+    p.own_key = d.trk ? d.key_index : -1;
+    p.mode = d.ks_mode ? SyncMode::Compatible : SyncMode::Match;
+    p.fine = d.ks_fine;
+    p.limit = d.ks_limit;
+    p.prefer = one_shot ? -1 : d.ks_cand;
+    const int o = d.trk ? key_ref_deck(di) : -1;
+    if (o >= 0) {
+      const Deck& od = decks[o];
+      if (!one_shot && od.ks_follow && di < o) {  // two decks following each other: the lower one leads, the other follows it
+        d.ks_result = static_cast<int>(SyncResult::Leader);
+        return;
+      }
+      p.ref_key = od.key_index;
+      p.ref_pitch = deck_pitch(od, o);
+    }
+    p.own_pitch = 0;  // key sync always runs key-locked, so the own tempo does not move the pitch
+    const SyncSolution s = solve_sync(p);
+    d.ks_result = static_cast<int>(s.result);
+    if (s.result != SyncResult::Ok) return;
+    if (!one_shot && d.keylock && d.ks_cand >= 0 && hold_current(d.key_shift, s, d.ks_fine)) {
+      d.ks_target = s.target_key;
+      return;
+    }
+    if (!d.keylock) {
+      d.keylock = true;
+      d.ks_forced_kl = true;
+    }
+    d.key_shift = static_cast<float>(s.shift);
+    d.ks_cand = s.candidate;
+    d.ks_target = s.target_key;
+  }
   double effective_tempo(const Deck& d, int di) const {
     const double mine = bpm_at(d);
     if (d.sync && mine > 0) {
@@ -581,6 +696,100 @@ struct Engine::Impl {
     d.preview_slot = -1;
   }
 
+  // ---- stems (audio thread) ----
+  void stems_reset(Deck& d, int di) {
+    if (d.stems) stem_garbage.push(d.stems);
+    d.stems = nullptr;
+    d.stems_on = true;
+    d.stems_drop = false;
+    d.st_wmix = 0;
+    for (int s = 0; s < kStems; ++s) {
+      d.st_mute[s] = d.st_solo[s] = d.st_iso[s] = false;
+      d.st_level[s] = 1;
+      d.st_g[s] = 1;
+      d.st_sep[s] = 0;
+      d.st_meter[s] = 0;
+      d.stk_live[s] = false;
+    }
+    stem_state[di].store(0, std::memory_order_relaxed);
+  }
+  static void stem_targets(const Deck& d, float* tg) {
+    bool any = false;
+    for (int s = 0; s < kStems; ++s) any = any || d.st_solo[s] || d.st_iso[s];
+    for (int s = 0; s < kStems; ++s) tg[s] = (any ? (d.st_solo[s] || d.st_iso[s]) : !d.st_mute[s]) ? d.st_level[s] : 0.0f;
+  }
+  static bool stem_flag(bool cur, float f) { return f < 0 ? !cur : f > 0.5f; }
+  void apply_stem(const Command& c) {
+    if (c.deck >= kMaxDecks) {
+      if (c.op == Op::StemAttach && c.stems) stem_garbage.push(c.stems);
+      return;
+    }
+    Deck& d = decks[c.deck];
+    switch (c.op) {
+      case Op::StemParam: {
+        const int s = (c.i >> 8) & 0xFF, field = c.i & 0xFF;
+        if (s >= kStems) return;
+        switch (static_cast<StemField>(field)) {
+          case StemField::Mute: d.st_mute[s] = stem_flag(d.st_mute[s], c.f); break;
+          case StemField::Solo: d.st_solo[s] = stem_flag(d.st_solo[s], c.f); break;
+          case StemField::Isolate: d.st_iso[s] = stem_flag(d.st_iso[s], c.f); break;
+          case StemField::Level: d.st_level[s] = std::clamp(c.f, 0.0f, kStemMaxLevel); break;
+          default: break;
+        }
+        return;
+      }
+      case Op::StemEnable:
+        if (!d.stems) return;
+        d.stems_on = c.i < 0 ? !d.stems_on : c.i != 0;
+        d.stems_drop = false;
+        return;
+      case Op::StemPreset: {
+        for (int s = 0; s < kStems; ++s) d.st_solo[s] = d.st_iso[s] = d.st_mute[s] = false;
+        switch (static_cast<StemPresetId>(c.i)) {
+          case StemPresetId::Reset: for (float& l : d.st_level) l = 1; break;
+          case StemPresetId::Acapella: d.st_solo[0] = true; break;
+          case StemPresetId::Instrumental: d.st_mute[0] = true; break;
+          case StemPresetId::DrumsOnly: d.st_solo[1] = true; break;
+          case StemPresetId::NoDrums: d.st_mute[1] = true; break;
+          default: break;
+        }
+        return;
+      }
+      case Op::StemDetach:
+        if (d.stems) {
+          d.stems_on = false;
+          d.stems_drop = true;
+        }
+        stem_state[c.deck].store(0, std::memory_order_relaxed);
+        return;
+      case Op::StemAttach: {
+        StemSet* ns = c.stems;
+        if (!ns) return;
+        const bool ok = d.trk && (ns->track_id == 0 || d.trk->track_id == ns->track_id) &&
+                        static_cast<std::uint32_t>(ns->rate) == d.trk->audio->sample_rate &&
+                        std::llabs(ns->frames - static_cast<std::int64_t>(d.trk->audio->frames)) <= 2048;
+        if (!ok) {
+          stem_garbage.push(ns);
+          return;
+        }
+        if (d.stems) stem_garbage.push(d.stems);
+        d.stems = ns;
+        d.stems_on = true;
+        d.stems_drop = false;
+        d.st_wmix = 0;
+        float tg[kStems];
+        stem_targets(d, tg);
+        for (int s = 0; s < kStems; ++s) {
+          d.st_g[s] = tg[s];
+          d.st_sep[s] = 0;
+          d.stk_live[s] = false;
+        }
+        return;
+      }
+      default: return;
+    }
+  }
+
   void apply_core(const Command& c) {
     if (c.op == Op::Crossfader) { crossfader = std::clamp(c.f, 0.0f, 1.0f); return; }
     if (c.op == Op::HeadMix) { head_mix = std::clamp(c.f, 0.0f, 1.0f); return; }
@@ -597,7 +806,11 @@ struct Engine::Impl {
     switch (c.op) {
       case Op::Load: {
         if (d.trk) garbage.push(d.trk);  // freed later, off the audio thread
+        stems_reset(d, di);
         d.trk = c.track;
+        d.key_index = c.track ? c.track->key_index : -1;
+        d.ks_cand = d.ks_target = -1;
+        d.ks_result = 0;
         d.playing = d.preview = d.touching = d.loop_active = false;
         d.loop_in = d.loop_out = -1;
         d.speed = 0;
@@ -639,7 +852,11 @@ struct Engine::Impl {
     switch (c.op) {
       case Op::Eject:
         garbage.push(d.trk);
+        stems_reset(d, di);
         d.trk = nullptr;
+        d.key_index = -1;
+        d.ks_cand = d.ks_target = -1;
+        d.ks_result = 0;
         d.playing = d.preview = d.loop_active = false;
         break;
       case Op::PlayToggle:
@@ -823,8 +1040,50 @@ struct Engine::Impl {
     const int di = c.deck;
     Deck* dp = di < kMaxDecks ? &decks[di] : nullptr;
     switch (c.op) {
-      case Op::KeyLock: if (dp) dp->keylock = flag(dp->keylock, c.i); return true;
-      case Op::KeyShift: if (dp) dp->key_shift = std::clamp(c.f, -12.0f, 12.0f); return true;
+      case Op::KeyLock:
+        if (dp) {
+          dp->keylock = flag(dp->keylock, c.i);
+          dp->ks_forced_kl = false;
+          if (!dp->keylock) dp->ks_follow = false;  // a shift only sounds with key lock
+        }
+        return true;
+      case Op::KeyShift:
+        if (dp) {
+          dp->key_shift = std::clamp(c.f, -12.0f, 12.0f);
+          dp->ks_follow = false;  // a hand on the shift ends following
+        }
+        return true;
+      case Op::TrackKey: if (dp) dp->key_index = keymath::valid(c.i) ? c.i : -1; return true;
+      case Op::KeyMatch: if (dp) key_sync_eval(*dp, di, true); return true;
+      case Op::KeyFollow:
+        if (dp) {
+          dp->ks_follow = flag(dp->ks_follow, c.i);
+          dp->ks_cand = -1;
+          if (dp->ks_follow) key_sync_eval(*dp, di, true);
+        }
+        return true;
+      case Op::KeyReset:
+        if (dp) {
+          dp->ks_follow = false;
+          dp->key_shift = 0;
+          if (dp->ks_forced_kl) dp->keylock = false;
+          dp->ks_forced_kl = false;
+          dp->ks_cand = dp->ks_target = -1;
+          dp->ks_result = 0;
+        }
+        return true;
+      case Op::CueOnly:
+        if (dp) dp->cue_only = flag(dp->cue_only, c.i);
+        return true;
+      case Op::KeySyncConfig:
+        if (dp) {
+          dp->ks_mode = (c.i & 0xFF) ? 1 : 0;
+          dp->ks_fine = ((c.i >> 8) & 1) != 0;
+          dp->ks_limit = std::clamp(c.f, 0.0f, 12.0f);
+          dp->ks_cand = -1;
+          if (dp->ks_follow) key_sync_eval(*dp, di, true);
+        }
+        return true;
       case Op::Quantize: if (dp) dp->quantize = flag(dp->quantize, c.i); return true;
       case Op::Slip:
         if (dp) {
@@ -900,18 +1159,108 @@ struct Engine::Impl {
         }
         return true;
       case Op::SamplerTrigger:
-        if (c.deck < kSamplerSlots && sampler_slots[c.deck].s && sampler_slots[c.deck].s->audio) {
+        if (c.deck < kSamplerSlots) {
+          const float vel = c.f > 0 ? std::min(c.f, 1.0f) : 1.0f;
+          seq_record_hit(c.deck, vel);
+          if (sampler_slots[c.deck].s && sampler_slots[c.deck].s->audio) sampler_fire(sampler_slots[c.deck], vel, 0, 0);
+        }
+        return true;
+      case Op::SamplerSlice:
+        if (c.deck < kSamplerSlots) {
+          sampler_slots[c.deck].slices = (c.i == 8 || c.i == 16) ? c.i : 0;
+          sampler_slots[c.deck].slice = 0xFF;
+        }
+        return true;
+      case Op::SamplerSliceTrigger:
+        if (c.deck < kSamplerSlots) {
           SamplerSlot& s = sampler_slots[c.deck];
-          if (s.playing) {
-            s.tail_pos = s.pos;
-            s.tail_left = 96;
-            s.tail_gain = s.env;
+          if (s.s && s.s->audio && s.slices > 0 && c.i >= 0 && c.i < s.slices) {
+            const double total = static_cast<double>(s.s->audio->frames);
+            s.slice = static_cast<std::uint8_t>(c.i);
+            sampler_fire(s, c.f > 0 ? std::min(c.f, 1.0f) : 1.0f, std::floor(total * c.i / s.slices),
+                         std::floor(total * (c.i + 1) / s.slices));
           }
-          s.pos = 0;
-          s.env = 0;
-          s.vel = c.f > 0 ? std::min(c.f, 1.0f) : 1.0f;
-          s.tgt = s.vel;
-          s.playing = true;
+        }
+        return true;
+      case Op::SamplerScratch:
+        if (c.deck < kSamplerSlots) {
+          SamplerSlot& s = sampler_slots[c.deck];
+          if (!s.s || !s.s->audio) return true;
+          if (c.i == 1) {
+            if (!s.playing) {
+              s.env = 0;
+              s.scr_gain = 0;
+            }
+            if (!s.scratch) s.scr_gain = 0;
+            s.scratch = true;
+            s.playing = true;
+            s.vel = 1.0f;
+            s.tgt = 1.0f;
+            s.tail_left = 0;
+            s.scr_pending = 0;
+          } else if (c.i == 0) {
+            if (s.scratch) {
+              s.scratch = false;
+              s.scr_pending = 0;
+              if (s.seg_to > 0 && s.pos >= s.seg_to) s.tgt = 0;
+            }
+          } else if (c.i == 2 && s.scratch) {
+            s.scr_pending += c.d * static_cast<double>(s.s->audio->sample_rate);
+          }
+        }
+        return true;
+      case Op::SeqRun: {
+        const bool on = c.i < 0 ? !seq.run : c.i != 0;
+        if (on && !seq.run) {
+          seq.need_sync = true;
+          seq.phase = 0;
+          seq.last_idx = -1;
+        }
+        if (!on) seq.step = -1;
+        seq.run = on;
+        seq.dirty = true;
+        return true;
+      }
+      case Op::SeqBpm: seq.bpm_set = c.f > 0 ? std::clamp<double>(c.f, 20.0, 400.0) : 0.0; seq.dirty = true; return true;
+      case Op::SeqSwing: seq.swing = std::clamp(c.f, 0.0f, 0.75f); seq.dirty = true; return true;
+      case Op::SeqStep: {
+        const int pat = c.i / kSeqSteps, st = c.i % kSeqSteps;
+        if (c.i < 0 || pat >= kSeqPatterns || c.deck >= kSamplerSlots) return true;
+        std::uint8_t& cell = seq.pat[pat].cell[st][c.deck];
+        int vel = cell & 0x7F;
+        if (c.f >= 0) vel = std::clamp(static_cast<int>(std::lround(c.f * kSeqVelMax)), 1, kSeqVelMax);
+        if (vel == 0) vel = kSeqVelMax;
+        cell = static_cast<std::uint8_t>((c.d > 0.5 ? 0x80 : 0) | vel);
+        ++seq.rev;
+        seq.dirty = true;
+        return true;
+      }
+      case Op::SeqSelect:
+        if (c.i >= 0 && c.i < kSeqPatterns) {
+          if (c.d > 0.5 && seq.run) seq.queued = c.i;
+          else seq.cur = c.i, seq.queued = -1;
+          seq.dirty = true;
+        }
+        return true;
+      case Op::SeqRecord: seq.rec = c.i < 0 ? !seq.rec : c.i != 0; seq.dirty = true; return true;
+      case Op::SeqClear:
+        for (int p = 0; p < kSeqPatterns; ++p) {
+          if (c.i >= 0 && c.i != p) continue;
+          for (int st = 0; st < kSeqSteps; ++st)
+            for (int k = 0; k < kSamplerSlots; ++k)
+              if (c.d < 0 || static_cast<int>(c.d) == k) seq.pat[p].cell[st][k] = 0;
+        }
+        ++seq.rev;
+        seq.dirty = true;
+        return true;
+      case Op::SeqPatternSwap:
+        if (c.seq) {
+          if (c.i >= 0 && c.i < kSeqPatterns) {
+            seq.pat[c.i] = *c.seq;
+            ++seq.rev;
+            seq.dirty = true;
+          }
+          seq_garbage.push(c.seq);
         }
         return true;
       case Op::SamplerStop:
@@ -956,7 +1305,14 @@ struct Engine::Impl {
       case Op::PreviewLoad: {
         LoadedTrack* nt = c.track;
         if (!nt) return true;
-        if (pv.trk) garbage.push(pv.trk);
+        if (pv.trk && pv.amp > 1e-3f) {  // audible: let it fade instead of stopping dead
+          if (pv.old) garbage.push(pv.old);
+          pv.old = pv.trk;
+          pv.old_pos = pv.pos;
+          pv.old_amp = pv.amp;
+        } else if (pv.trk) {
+          garbage.push(pv.trk);
+        }
         pv.drop = false;
         pv.trk = nt;  // a new preview starts paused: the caller decides when it is heard
         pv.pos = 0;
@@ -1024,6 +1380,7 @@ struct Engine::Impl {
         nt->track_id = d.trk->track_id;
         nt->path.swap(d.trk->path);  // no allocation; the old track is garbage now
         nt->cue_point = d.trk->cue_point;
+        nt->key_index = d.trk->key_index;
         for (int i = 0; i < kHotCues; ++i) {
           nt->hot_cue[i] = d.trk->hot_cue[i];
           nt->hot_loop_end[i] = d.trk->hot_loop_end[i];
@@ -1034,6 +1391,9 @@ struct Engine::Impl {
         ++d.meta_rev;
         return true;
       }
+      case Op::StemParam: case Op::StemEnable: case Op::StemPreset: case Op::StemDetach: case Op::StemAttach:
+        apply_stem(c);
+        return true;
       case Op::SchedInsert: sched_accept(c.i); return true;
       case Op::SchedCancel: sched_cancel(static_cast<std::uint64_t>(c.d)); return true;
       case Op::SchedCancelAll: sched_cancel_all(); return true;
@@ -1360,6 +1720,7 @@ struct Engine::Impl {
 
     d.bpm_now = bpm_at(d);
     d.tempo_mult = effective_tempo(d, di);
+    if (d.ks_follow) key_sync_eval(d, di, false);
     const double bend = std::clamp(d.bend * kBendPerRev, -0.6, 0.6);
     d.bend *= std::exp(-block_dt / kBendDecay);
     if (std::fabs(d.bend) < 1e-5) d.bend = 0;
@@ -1382,14 +1743,20 @@ struct Engine::Impl {
       d.st_live = false;
       d.xf_left = 0;
       std::memset(buf, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
+      if (d.stems) stems_idle(d, di, n);
       return;
     }
 
     // A jump of the play position (command, loop, slip return): crossfade from where we would have been.
+    const auto flush_all = [&] {
+      if (d.st_live) d.st.flush();
+      for (int k = 0; k < kStems; ++k)
+        if (d.stk_live[k]) d.stk[k].flush();
+    };
     if (d.pos != d.pos_prev && steady && d.amp > 0.01f) {
       d.xf_pos = d.pos_prev;
       d.xf_left = 128;
-      if (d.st_live) d.st.flush();
+      flush_all();
     }
     if (d.slip_on) d.slip_pos = std::min(d.slip_pos + d.tempo_mult * ratio * n, static_cast<double>(total));
 
@@ -1401,6 +1768,42 @@ struct Engine::Impl {
     d.kl_hot = want;
     const float w_target = want ? 1.0f : 0.0f;
     const float w_step = 1.0f / 256.0f;
+
+    // Stems: this block's gain ramps. Everything below reads through `src` (the plain PCM, or the stem sum blended in).
+    Source src;
+    src.pcm = a.data();
+    src.frames = total;
+    float sg0[kStems] = {}, sg1[kStems] = {}, sp0[kStems] = {}, sp1[kStems] = {};
+    float sw0 = 0, sw1 = 0;
+    bool stem_blk = false, any_sep = false;
+    bool sep_k[kStems] = {};
+    const double pos_b0 = d.pos;
+    if (d.stems) {
+      stem_blk = d.st_wmix > 0 || (d.stems_on && !d.stems_drop);
+      float tg[kStems];
+      stem_targets(d, tg);
+      const float stepg = static_cast<float>(n / (kStemRampSeconds * sr));
+      for (int k = 0; k < kStems; ++k) {
+        sg0[k] = d.st_g[k];
+        sg1[k] = sg0[k] + std::clamp(tg[k] - sg0[k], -stepg, stepg);
+        d.st_g[k] = sg1[k];
+        const float want = chains[fx_target_stem(di, k)].wants_audio() ? 1.0f : 0.0f;
+        sp0[k] = d.st_sep[k];
+        sp1[k] = sp0[k] + std::clamp(want - sp0[k], -static_cast<float>(n) / 256.0f, static_cast<float>(n) / 256.0f);
+        d.st_sep[k] = sp1[k];
+        sep_k[k] = (sp0[k] > 0 || sp1[k] > 0) && stem_blk;
+        any_sep = any_sep || sep_k[k];
+      }
+      const float wt = (d.stems_on && !d.stems_drop) ? 1.0f : 0.0f;
+      sw0 = d.st_wmix;
+      sw1 = sw0 + std::clamp(wt - sw0, -static_cast<float>(n / (0.020 * sr)), static_cast<float>(n / (0.020 * sr)));
+      d.st_wmix = sw1;
+      src.st = d.stems;
+      for (int k = 0; k < kStems; ++k) sbuf_on[k] = sep_k[k];
+    } else {
+      for (int k = 0; k < kStems; ++k) sbuf_on[k] = false;
+    }
+    const float lsb = d.stems ? d.stems->lsb : 0.0f;
 
     const double slew = 1.0 - std::exp(-1.0 / (0.003 * sr));
     const float amp_slew = static_cast<float>(1.0 - std::exp(-1.0 / (0.004 * sr)));
@@ -1417,29 +1820,60 @@ struct Engine::Impl {
         d.st_live = false;
       }
       metro_step(d, i);
-      float l = 0, r = 0;
-      if (d.kl_w < 1.0f) read_frame(a.data(), total, d.pos, l, r);
-      if (d.xf_left > 0) {
-        if (d.kl_w < 1.0f) {
+      if (stem_blk) {
+        const float t = static_cast<float>(i + 1) / static_cast<float>(n);
+        src.w = sw0 + (sw1 - sw0) * t;
+        for (int k = 0; k < kStems; ++k) src.g[k] = lsb * (sg0[k] + (sg1[k] - sg0[k]) * t) * (1.0f - (sp0[k] + (sp1[k] - sp0[k]) * t));
+      }
+      const auto fetch = [&](const Source& sc, Stretcher& stt, float& l, float& r) {
+        l = r = 0;
+        if (d.kl_w < 1.0f) sc.hermite(d.pos, l, r);
+        if (d.xf_left > 0 && d.kl_w < 1.0f) {
           float ol, orr;
-          read_frame(a.data(), total, d.xf_pos, ol, orr);
+          sc.hermite(d.xf_pos, ol, orr);
           const float t = static_cast<float>(d.xf_left) / 128.0f;
           l = l * (1.0f - t) + ol * t;
           r = r * (1.0f - t) + orr * t;
         }
+        if (d.kl_w > 0.0f) {
+          float sl, sr_;
+          stt.next(sc, ratio, d.pos, std::fabs(d.speed) * ratio, pitch, sl, sr_);
+          if (d.kl_w < 1.0f) {
+            l = l * (1.0f - d.kl_w) + sl * d.kl_w;
+            r = r * (1.0f - d.kl_w) + sr_ * d.kl_w;
+          } else {
+            l = sl;
+            r = sr_;
+          }
+        }
+      };
+      float l, r;
+      fetch(src, d.st, l, r);
+      if (any_sep) {
+        const float t = static_cast<float>(i + 1) / static_cast<float>(n);
+        for (int k = 0; k < kStems; ++k) {
+          if (!sep_k[k]) continue;
+          if (d.kl_w > 0 && !d.stk_live[k]) {
+            d.stk[k].reset();
+            d.stk_live[k] = true;
+          } else if (d.kl_w == 0) {
+            d.stk_live[k] = false;
+          }
+          Source ks;
+          ks.pcm = src.pcm;
+          ks.frames = total;
+          ks.st = d.stems;
+          ks.w = 1.0f;
+          ks.g[k] = lsb * (sg0[k] + (sg1[k] - sg0[k]) * t) * (sp0[k] + (sp1[k] - sp0[k]) * t);
+          float kl_, kr_;
+          fetch(ks, d.stk[k], kl_, kr_);
+          sbuf[k][i * 2] = kl_ * d.amp * src.w;
+          sbuf[k][i * 2 + 1] = kr_ * d.amp * src.w;
+        }
+      }
+      if (d.xf_left > 0) {
         d.xf_pos += d.speed * ratio;
         --d.xf_left;
-      }
-      if (d.kl_w > 0.0f) {
-        float sl, sr_;
-        d.st.next(a.data(), total, ratio, d.pos, std::fabs(d.speed) * ratio, pitch, sl, sr_);
-        if (d.kl_w < 1.0f) {
-          l = l * (1.0f - d.kl_w) + sl * d.kl_w;
-          r = r * (1.0f - d.kl_w) + sr_ * d.kl_w;
-        } else {
-          l = sl;
-          r = sr_;
-        }
       }
       buf[i * 2] = l * d.amp;
       buf[i * 2 + 1] = r * d.amp;
@@ -1448,7 +1882,7 @@ struct Engine::Impl {
         const double len = d.loop_out - d.loop_in;
         d.xf_pos = d.pos;
         d.xf_left = 128;
-        if (d.st_live) d.st.flush();
+        flush_all();
         d.pos = len > 1 ? d.loop_in + std::fmod(d.pos - d.loop_out, len) : d.loop_in;
         if (d.touching) d.scratch_target -= len;
       } else if (d.loop_active && d.speed < 0 && d.pos < d.loop_in) {
@@ -1473,6 +1907,63 @@ struct Engine::Impl {
       }
     }
     d.pos_prev = d.pos;
+    if (d.stems) {
+      if (stem_blk && sw1 > 0) stems_meter(d, pos_b0, n);
+      else stems_idle(d, di, n);
+      if (d.stems_drop && d.st_wmix <= 0) {
+        stem_garbage.push(d.stems);
+        d.stems = nullptr;
+        d.stems_drop = false;
+        d.stems_on = true;
+        for (int k = 0; k < kStems; ++k) d.stk_live[k] = false;
+      }
+    }
+  }
+
+  // Meters: peak of the stem gains applied to a few frames sampled across the block's source range.
+  void stems_meter(Deck& d, double p0, int n) {
+    const StemSet& ss = *d.stems;
+    const double span = d.pos - p0;
+    float pk[kStems] = {};
+    for (int j = 0; j < 16; ++j) {
+      const std::int64_t k = static_cast<std::int64_t>(p0 + span * (j / 15.0));
+      if (k < 0 || k >= ss.frames) continue;
+      for (int s = 0; s < kStems; ++s) {
+        float a, b;
+        if (!ss.s16.empty()) {
+          a = ss.s16[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2];
+          b = ss.s16[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1];
+        } else {
+          a = static_cast<float>(ss.s32[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2]);
+          b = static_cast<float>(ss.s32[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1]);
+        }
+        pk[s] = std::max(pk[s], std::max(std::fabs(a), std::fabs(b)) * ss.lsb * d.st_g[s]);
+      }
+    }
+    const float decay = static_cast<float>(std::exp(-static_cast<double>(n) / (0.3 * sr)));
+    for (int s = 0; s < kStems; ++s) d.st_meter[s] = std::max(pk[s], d.st_meter[s] * decay);
+  }
+  // Nothing is playing (or the stems are blended out): ramps jump to their targets, meters fall.
+  void stems_idle(Deck& d, int di, int n) {
+    (void)di;
+    float tg[kStems];
+    stem_targets(d, tg);
+    const bool silent = d.amp < 1e-4f;
+    const float decay = static_cast<float>(std::exp(-static_cast<double>(n) / (0.3 * sr)));
+    for (int s = 0; s < kStems; ++s) {
+      if (silent) d.st_g[s] = tg[s];
+      d.st_meter[s] *= decay;
+      sbuf_on[s] = false;
+    }
+    if (silent) {
+      d.st_wmix = (d.stems_on && !d.stems_drop) ? 1.0f : 0.0f;
+      if (d.stems_drop && d.st_wmix <= 0) {
+        stem_garbage.push(d.stems);
+        d.stems = nullptr;
+        d.stems_drop = false;
+        d.stems_on = true;
+      }
+    }
   }
 
   // Trim, three-band EQ and the filter knob, in place. Also tracks the pre-fader level.
@@ -1531,27 +2022,145 @@ struct Engine::Impl {
     return cx;
   }
 
+  // Starts a slot from `from` (frames; `to` > 0 ends it there: a slice, always one-shot).
+  void sampler_fire(SamplerSlot& s, float vel, double from, double to) {
+    if (s.playing && !s.scratch) {
+      s.tail_pos = s.pos;
+      s.tail_left = 96;
+      s.tail_gain = s.env;
+    }
+    s.scratch = false;
+    s.scr_pending = 0;
+    s.pos = from;
+    s.seg_to = to;
+    s.env = 0;
+    s.vel = vel;
+    s.tgt = s.vel;
+    s.playing = true;
+  }
+
+  // ---- step sequencer (audio thread) ----
+  static std::int64_t seq_index(double p, double swing) {
+    const double pair = std::floor(p / 2.0);
+    const double q = p - 2.0 * pair;
+    return static_cast<std::int64_t>(pair) * 2 + (q >= 1.0 + swing ? 1 : 0);
+  }
+  // A pad hit while recording lands on the nearest step of the current pattern.
+  void seq_record_hit(int slot, float vel) {
+    if (!seq.rec || !seq.run) return;
+    const std::int64_t n = static_cast<std::int64_t>(std::floor(seq.phase + 0.5));
+    const int step = static_cast<int>(((n % kSeqSteps) + kSeqSteps) % kSeqSteps);
+    const int v = std::clamp(static_cast<int>(std::lround(vel * kSeqVelMax)), 1, kSeqVelMax);
+    seq.pat[seq.cur].cell[step][slot] = static_cast<std::uint8_t>(0x80 | v);
+    ++seq.rev;
+    seq.dirty = true;
+  }
+  // Works out which steps start inside this block and at which frame; `lead` is the deck the sampler follows.
+  void seq_prepare(int n, const Deck* lead) {
+    seq_nev = 0;
+    StepSeq& q = seq;
+    if (!q.run) {
+      q.prev_locked = false;
+      q.locked = false;
+      return;
+    }
+    const GridSection* gs = lead && lead->playing && !lead->touching ? section_at(*lead) : nullptr;
+    const bool locked = gs && gs->bpm > 0;
+    double bpm = q.bpm_set > 0 ? q.bpm_set : (master_bpm_manual > 0 ? master_bpm_manual : 120.0);
+    double p0, p1;
+    if (locked) {
+      const double beat = (lead->pos - gs->first_beat_frame) / beat_frames(*lead);
+      p1 = (beat + (gs->bar_beat - 1)) * 4.0;
+      const double est = n * (master_bpm > 0 ? master_bpm : gs->bpm) / (60.0 * sr) * 4.0;
+      const double delta = p1 - q.phase;
+      p0 = (q.prev_locked && !q.need_sync && delta >= 0 && delta < 1.5) ? q.phase : p1 - est;
+      bpm = master_bpm > 0 ? master_bpm : gs->bpm;
+    } else {
+      p0 = q.phase;
+      p1 = p0 + n * bpm / (60.0 * sr) * 4.0;
+    }
+    if (locked != q.locked) q.dirty = true;
+    if (locked != q.prev_locked) q.need_sync = true;
+    q.locked = locked;
+    seq_bpm_now = bpm;
+    const double dp = (p1 - p0) / n;
+    if (q.need_sync) {
+      q.last_idx = locked ? seq_index(p0, q.swing) : -1;
+      if (!locked && p0 != 0) q.last_idx = seq_index(p0, q.swing);
+      q.need_sync = false;
+    }
+    if (dp > 0 && seq_index(p0 + (n - 1) * dp, q.swing) != q.last_idx) {
+      for (int i = 0; i < n; ++i) {
+        const std::int64_t idx = seq_index(p0 + i * dp, q.swing);
+        if (idx == q.last_idx) continue;
+        const bool fwd = idx > q.last_idx && idx - q.last_idx <= 2;
+        q.last_idx = idx;
+        if (!fwd) continue;
+        const int step = static_cast<int>(((idx % kSeqSteps) + kSeqSteps) % kSeqSteps);
+        if (step == 0 && q.queued >= 0) {
+          q.cur = q.queued;
+          q.queued = -1;
+        }
+        q.step = step;
+        q.dirty = true;
+        for (int k = 0; k < kSamplerSlots; ++k) {
+          const std::uint8_t cell = q.pat[q.cur].cell[step][k];
+          if ((cell & 0x80) == 0 || seq_nev >= 160) continue;
+          seq_ev[seq_nev++] = {i, k, static_cast<float>(cell & 0x7F) / kSeqVelMax};
+        }
+      }
+    }
+    q.phase = p1;
+    q.prev_locked = locked;
+  }
+  double seq_bpm_now = 120;
+
   void render_sampler(float* master, int n) {
     const float lg = level_gain(sampler_level);
     for (int k = 0; k < kSamplerSlots; ++k) {
       SamplerSlot& s = sampler_slots[k];
-      if (!s.playing || !s.s || !s.s->audio) continue;
+      if (!s.s || !s.s->audio) continue;
+      int e = 0;
+      while (e < seq_nev && seq_ev[e].slot != k) ++e;
+      if (!s.playing && e >= seq_nev) continue;
       const TrackAudio& a = *s.s->audio;
       const std::int64_t total = static_cast<std::int64_t>(a.frames);
       const double rate = (s.sync && s.s->bpm > 0 && master_bpm > 0) ? std::clamp(master_bpm / s.s->bpm, 0.5, 2.0) : 1.0;
       const double step = static_cast<double>(a.sample_rate) / sr * rate;
       const float g = level_gain(s.gain) * s.s->gain * lg;
+      const double scr_step = s.scratch ? s.scr_pending / n : 0.0;
+      s.scr_pending = 0;
       for (int i = 0; i < n; ++i) {
+        while (e < seq_nev && seq_ev[e].frame <= i) {
+          sampler_fire(s, std::max(seq_ev[e].vel, 0.01f), 0, 0);
+          ++e;
+          while (e < seq_nev && seq_ev[e].slot != k) ++e;
+        }
+        if (!s.playing) continue;
         if (s.env < s.tgt) s.env = std::min(s.tgt, s.env + 1.0f / 96.0f);
         else if (s.env > s.tgt) s.env = std::max(s.tgt, s.env - 1.0f / 256.0f);
         if (s.tgt == 0 && s.env == 0) {
           s.playing = false;
-          break;
+          s.scratch = false;
+          continue;
         }
+        if (s.scratch) {  // driven by position deltas: a still platter is silent
+          const float want = std::fabs(scr_step) > 1e-9 ? 1.0f : 0.0f;
+          s.scr_gain += std::clamp(want - s.scr_gain, -1.0f / 64.0f, 1.0f / 64.0f);
+          s.pos = std::clamp(s.pos + scr_step, 0.0, static_cast<double>(std::max<std::int64_t>(total - 1, 0)));
+          float l, r;
+          read_frame(a.data(), total, s.pos, l, r);
+          master[i * 2] += l * s.env * s.scr_gain * g;
+          master[i * 2 + 1] += r * s.env * s.scr_gain * g;
+          continue;
+        }
+        const double end = s.seg_to > 0 ? s.seg_to : static_cast<double>(total);
+        float fade = 1.0f;
+        if (s.seg_to > 0) fade = static_cast<float>(std::clamp((end - s.pos) / (64.0 * std::max(step, 1e-6)), 0.0, 1.0));
         float l, r;
         read_frame(a.data(), total, s.pos, l, r);
-        master[i * 2] += l * s.env * g;
-        master[i * 2 + 1] += r * s.env * g;
+        master[i * 2] += l * s.env * g * fade;
+        master[i * 2 + 1] += r * s.env * g * fade;
         if (s.tail_left > 0) {
           float tl, tr;
           read_frame(a.data(), total, s.tail_pos, tl, tr);
@@ -1562,9 +2171,16 @@ struct Engine::Impl {
           --s.tail_left;
         }
         s.pos += step;
-        if (s.pos >= static_cast<double>(total)) {
-          if (s.loop) s.pos = std::fmod(s.pos, static_cast<double>(std::max<std::int64_t>(total, 1)));
-          else s.tgt = 0;
+        if (s.pos >= end) {
+          if (s.seg_to > 0) {
+            s.playing = false;
+            s.env = 0;
+            s.tgt = 0;
+          } else if (s.loop) {
+            s.pos = std::fmod(s.pos, static_cast<double>(std::max<std::int64_t>(total, 1)));
+          } else {
+            s.tgt = 0;
+          }
         }
       }
     }
@@ -1588,15 +2204,26 @@ struct Engine::Impl {
         std::memset(buf, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));  // let effect tails ring out
         const FxCtx cx = make_ctx(d, fxb[di], n);
         chains[di].run(buf, n, cx, fx_garbage);
-        for (int i = 0; i < n * 2; ++i) master[i] += buf[i] * d.fader * d.fader;
+        if (!d.cue_only)
+          for (int i = 0; i < n * 2; ++i) master[i] += buf[i] * d.fader * d.fader;
         continue;
       }
       render_deck(d, di, buf, n);
       const FxCtx cx = make_ctx(d, fxb[di], n);
+      if (d.stems) {
+        for (int k = 0; k < kStems; ++k) {
+          if (!sbuf_on[k]) continue;
+          chains[fx_target_stem(di, k)].run(sbuf[k], n, cx, fx_garbage);
+          for (int i = 0; i < n * 2; ++i) buf[i] += sbuf[k][i];
+          float pk = 0;
+          for (int i = 0; i < n * 2; ++i) pk = std::max(pk, std::fabs(sbuf[k][i]));
+          d.st_meter[k] = std::max(d.st_meter[k], pk);
+        }
+      }
       process_channel(d, di, buf, n, cx);
       chains[di].run(buf, n, cx, fx_garbage);
       const float xf = (di % 2 == 0) ? std::min(1.0f, 2.0f * (1.0f - crossfader)) : std::min(1.0f, 2.0f * crossfader);
-      const float gm1 = d.fader * d.fader * xf, gm0 = d.g_master_prev;
+      const float gm1 = d.cue_only ? 0.0f : d.fader * d.fader * xf, gm0 = d.cue_only ? 0.0f : d.g_master_prev;  // cue-only: silent from the first sample
       const float gc1 = d.pfl ? 1.0f : 0.0f, gc0 = d.g_cue_prev;
       d.g_master_prev = gm1;
       d.g_cue_prev = gc1;
@@ -1613,6 +2240,26 @@ struct Engine::Impl {
     // pre-listen: headphones only (the master only when asked), linear interpolation like a deck, short fades at start / stop
     {
       std::memset(prev_bus, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
+      bool heard = false;
+      if (pv.old) {  // about 80 ms from full level to silence
+        const TrackAudio& a = *pv.old->audio;
+        const double ratio = static_cast<double>(a.sample_rate) / sr;
+        const std::int64_t total = static_cast<std::int64_t>(a.frames);
+        const float decay = static_cast<float>(std::exp(-1.0 / (0.012 * sr)));
+        for (int i = 0; i < n; ++i) {
+          float l = 0, r = 0;
+          if (pv.old_pos < static_cast<double>(total)) read_frame(a.data(), total, pv.old_pos, l, r);
+          prev_bus[i * 2] = l * pv.old_amp * pv.level;
+          prev_bus[i * 2 + 1] = r * pv.old_amp * pv.level;
+          pv.old_amp *= decay;
+          pv.old_pos += ratio;
+        }
+        heard = true;
+        if (pv.old_amp <= 1e-3f) {
+          garbage.push(pv.old);
+          pv.old = nullptr;
+        }
+      }
       if (pv.trk && (pv.playing || pv.amp > 1e-4f)) {
         const TrackAudio& a = *pv.trk->audio;
         const double ratio = static_cast<double>(a.sample_rate) / sr;
@@ -1622,8 +2269,8 @@ struct Engine::Impl {
           pv.amp += ((pv.playing ? 1.0f : 0.0f) - pv.amp) * slew;
           float l = 0, r = 0;
           if (pv.pos < static_cast<double>(total)) read_frame(a.data(), total, pv.pos, l, r);
-          prev_bus[i * 2] = l * pv.amp * pv.level;
-          prev_bus[i * 2 + 1] = r * pv.amp * pv.level;
+          prev_bus[i * 2] += l * pv.amp * pv.level;
+          prev_bus[i * 2 + 1] += r * pv.amp * pv.level;
           if (pv.playing) {
             pv.pos += ratio;
             if (pv.pos >= static_cast<double>(total)) {
@@ -1632,8 +2279,7 @@ struct Engine::Impl {
             }
           }
         }
-        if (pv.master)
-          for (int i = 0; i < n * 2; ++i) master[i] += prev_bus[i];
+        heard = true;
         if (pv.drop && pv.amp <= 1e-3f) {
           garbage.push(pv.trk);
           pv.trk = nullptr;
@@ -1647,6 +2293,8 @@ struct Engine::Impl {
         pv.pos = 0;
         pv.drop = false;
       }
+      if (heard && pv.master)
+        for (int i = 0; i < n * 2; ++i) master[i] += prev_bus[i];
     }
 
     // master tempo: the manual value, else the first playing deck
@@ -1655,6 +2303,7 @@ struct Engine::Impl {
     for (const Deck& d : decks)
       if (d.trk && d.playing && d.bpm_now > 0) { lead = &d; break; }
     if (master_bpm <= 0 && lead) master_bpm = lead->bpm_now * lead->tempo_mult;
+    seq_prepare(n, lead);
     FxCtx mcx;  // master tempo context: master bus, sampler and microphone chains
     {
       mcx.sr = sr;
@@ -1774,6 +2423,15 @@ struct Engine::Impl {
       v.slip_position = d.slip_on ? d.slip_pos : -1;
       v.reverse = d.reverse;
       v.key_shift = d.key_shift;
+      v.key_index = d.trk ? d.key_index : -1;
+      v.key_sync_target = d.ks_target;
+      v.key_sync_result = static_cast<std::uint32_t>(d.ks_result);
+      v.key_sync_follow = d.ks_follow ? 1 : 0;
+      v.key_sync_mode = d.ks_mode;
+      v.key_sync_fine = d.ks_fine ? 1 : 0;
+      v.key_sync_limit = d.ks_limit;
+      v.key_pitch = static_cast<float>(deck_pitch(d, di));
+      v.cue_only = d.cue_only ? 1 : 0;
       v.auto_gain_db = d.autogain_db;
       v.color_fx = d.color;
       chains[di].view_slots(v.fx);
@@ -1796,6 +2454,27 @@ struct Engine::Impl {
         v.meta_rev = d.meta_rev;
       }
       v.metronome = d.metro ? 1 : 0;
+      if (d.stems) {
+        v.stems_state = 2;
+        v.stems_on = d.stems_on && !d.stems_drop ? 1 : 0;
+        v.stems_track_id = d.stems->track_id ? d.stems->track_id : v.track_id;
+        v.stems_mix = d.st_wmix;
+        for (int s = 0; s < kStems; ++s) {
+          if (d.st_mute[s]) v.stem_mute |= 1u << s;
+          if (d.st_solo[s]) v.stem_solo |= 1u << s;
+          if (d.st_iso[s]) v.stem_isolate |= 1u << s;
+          if (d.st_sep[s] > 0 || chains[fx_target_stem(di, s)].wants_audio()) v.stem_fx |= 1u << s;
+          v.stem_meter[s] = std::min(1.0f, d.st_meter[s]);
+        }
+      } else {
+        v.stems_state = static_cast<std::uint32_t>(stem_state[di].load(std::memory_order_relaxed));
+        for (int s = 0; s < kStems; ++s) {
+          if (d.st_mute[s]) v.stem_mute |= 1u << s;
+          if (d.st_solo[s]) v.stem_solo |= 1u << s;
+          if (d.st_iso[s]) v.stem_isolate |= 1u << s;
+        }
+      }
+      for (int s = 0; s < kStems; ++s) v.stem_level[s] = d.st_level[s];
       deck_views[di].write(v);
     }
     PreviewView pw;
@@ -1848,10 +2527,28 @@ struct Engine::Impl {
       sv.loop = s.loop;
       sv.sync = s.sync;
       sv.position = s.pos;
+      sv.scratching = s.scratch;
+      sv.slices = static_cast<std::uint8_t>(s.slices);
+      sv.slice = s.slice;
       sv.length = s.s && s.s->audio ? static_cast<double>(s.s->audio->frames) : 0;
       sampler_views[k].write(sv);
     }
     mixer_view.write(m);
+    if (seq.dirty) {
+      seq.dirty = false;
+      StepSeqView v;
+      v.rev = seq.rev;
+      v.running = seq.run;
+      v.recording = seq.rec;
+      v.current = static_cast<std::uint8_t>(seq.cur);
+      v.queued = seq.queued >= 0 ? static_cast<std::uint8_t>(seq.queued) : 0xFF;
+      v.step = seq.run && seq.step >= 0 ? static_cast<std::uint8_t>(seq.step) : 0xFF;
+      v.locked = seq.locked;
+      v.bpm = static_cast<float>(seq.run ? seq_bpm_now : (seq.bpm_set > 0 ? seq.bpm_set : (master_bpm_manual > 0 ? master_bpm_manual : 120.0)));
+      v.swing = seq.swing;
+      for (int p = 0; p < kSeqPatterns; ++p) v.pattern[p] = seq.pat[p];
+      seq_view.write(v);
+    }
   }
 
 
@@ -1903,6 +2600,36 @@ struct Engine::Impl {
     out.ptr = u;
     return u;
   }
+  // A plug-in unit: vetted (blocklist, out-of-process probe) and opened here, off the audio thread. With `strict` a failure
+  // returns nullptr and `err` says why (an interactive Insert / Replace); otherwise the unit is kept unloaded, passing audio
+  // through, and `err` is only a note (a preset that names a plug-in that is gone).
+  FxUnit* new_plugin_unit(const std::string& plugin_id, int target, int id, int legacy, std::vector<FxUnit*>& created, ModelUnit& out,
+                          bool strict, std::string& err) {
+    plugins::PluginInfo info;
+    std::string why;
+    const bool vetted = plugin_host_vet(plugin_id, info, why);
+    if (!vetted && strict) {
+      err = why;
+      return nullptr;
+    }
+    FxUnit* u = new_unit(EffectKind::Plugin, target, id, legacy, created, out);
+    if (vetted) {
+      if (!fx_plugin_attach(*u, info, sr, why)) {
+        if (strict) {
+          created.pop_back();
+          delete u;
+          err = why;
+          return nullptr;
+        }
+      }
+    } else {
+      u->plug = new PluginSlot;
+      u->plug->info.id = plugin_id;
+      u->plug->error = why;
+    }
+    if (!why.empty() && !vetted) err += (err.empty() ? "" : "; ") + why;
+    return u;
+  }
   static int model_new_id(ChainModel& m) {
     for (int tries = 0; tries < 65536; ++tries) {
       const int id = m.next_id;
@@ -1932,7 +2659,16 @@ struct Engine::Impl {
     const int t = e.target;
     if (e.verb == FxChainVerb::Get || e.verb == FxChainVerb::Save) {
       r.info = chain_info(t);
-      if (e.verb == FxChainVerb::Save) r.text = fx_chain_to_json(r.info);
+      if (e.verb == FxChainVerb::Save) {
+        FxPresetExtra extra;
+        {
+          std::lock_guard<std::mutex> lk(chain_mx);
+          const ChainModel& m = models[t];
+          for (int i = 0; i < m.count && i < kFxChainMax; ++i)
+            if (m.unit[i].ptr && m.unit[i].ptr->kind == EffectKind::Plugin && m.unit[i].ptr->plug) extra.plugin_id[i] = m.unit[i].ptr->plug->info.id;
+        }
+        r.text = fx_chain_to_json(r.info, &extra);
+      }
       r.ok = true;
       return true;
     }
@@ -1962,7 +2698,14 @@ struct Engine::Impl {
         if (!id) return fail("no free unit id");
         const int pos = e.pos < 0 || e.pos > m.count ? m.count : e.pos;
         ModelUnit mu;
-        FxUnit* u = new_unit(e.kind, t, id, legacy, created, mu);
+        FxUnit* u;
+        if (e.kind == EffectKind::Plugin) {
+          std::string perr;
+          u = new_plugin_unit(e.text, t, id, legacy, created, mu, true, perr);
+          if (!u) return fail(perr);
+        } else {
+          u = new_unit(e.kind, t, id, legacy, created, mu);
+        }
         if (e.value > 0.5) {
           fx_unit_set(*u, FxField::On, 1);
           fx_unit_info(*u, mu.info);
@@ -2005,7 +2748,14 @@ struct Engine::Impl {
         const bool was_on = m.unit[i].info.on != 0;
         const int tag = m.unit[i].info.legacy_slot;
         ModelUnit mu;
-        FxUnit* u = new_unit(e.kind, t, e.id, legacy >= 0 ? legacy : tag, created, mu);
+        FxUnit* u;
+        if (e.kind == EffectKind::Plugin) {
+          std::string perr;
+          u = new_plugin_unit(e.text, t, e.id, legacy >= 0 ? legacy : tag, created, mu, true, perr);
+          if (!u) return fail(perr);
+        } else {
+          u = new_unit(e.kind, t, e.id, legacy >= 0 ? legacy : tag, created, mu);
+        }
         if (was_on && legacy < 0) {
           fx_unit_set(*u, FxField::On, 1);
           fx_unit_info(*u, mu.info);
@@ -2021,14 +2771,22 @@ struct Engine::Impl {
         break;
       case FxChainVerb::Load: {
         FxChainInfo spec;
+        FxPresetExtra extra;
         std::string perr;
-        if (!fx_chain_from_json(e.text, spec, perr)) return fail("bad preset: " + perr);
+        if (!fx_chain_from_json(e.text, spec, perr, &extra)) return fail("bad preset: " + perr);
         m.count = 0;
         for (int i = 0; i < spec.count; ++i) {
           const FxUnitInfo& su = spec.unit[i];
           const int id = model_new_id(m);
           ModelUnit mu;
-          FxUnit* u = new_unit(su.kind, t, id, -1, created, mu);
+          FxUnit* u;
+          if (su.kind == EffectKind::Plugin) {
+            std::string note;
+            u = new_plugin_unit(extra.plugin_id[i], t, id, -1, created, mu, false, note);
+            if (!note.empty()) r.error += (r.error.empty() ? "" : "; ") + note;
+          } else {
+            u = new_unit(su.kind, t, id, -1, created, mu);
+          }
           fx_unit_set(*u, FxField::On, su.on ? 1 : 0);
           fx_unit_set(*u, FxField::Wet, su.wet);
           fx_unit_set(*u, FxField::Param, su.param);
@@ -2052,6 +2810,15 @@ struct Engine::Impl {
       case FxChainVerb::Set: {
         const int i = model_find(m, e.id);
         if (i < 0) return fail("no such effect in the chain");
+        if (e.field >= kFxFieldPluginParam) {  // a plug-in parameter: lock free on the plug-in, no command needed
+          FxUnit* pu = live.unit[i].ptr;
+          if (!pu || pu->kind != EffectKind::Plugin) return fail("not a plug-in");
+          if (!fx_plugin_set_param(*pu, e.field - kFxFieldPluginParam, e.value)) return fail("no such plug-in parameter");
+          r.id = e.id;
+          r.info = model_info(live);
+          r.ok = true;
+          return true;
+        }
         if (e.field < 0 || e.field >= static_cast<int>(FxField::Count)) return fail("unknown effect parameter");
         if (!std::isfinite(e.value)) return fail("not a number");
         Command c;
@@ -2117,12 +2884,29 @@ struct Engine::Impl {
     return true;
   }
 
+  bool plugin_op(const PluginOp& op, PluginOpResult& r) {
+    r = PluginOpResult{};
+    if (!fx_target_valid(op.target)) return r.error = "no such effect chain", false;
+    if (static_cast<int>(op.kind) >= static_cast<int>(PluginOpKind::Count)) return r.error = "unknown plug-in operation", false;
+    std::lock_guard<std::mutex> lk(chain_mx);
+    const ChainModel& m = models[op.target];
+    const int i = model_find(m, op.id);
+    FxUnit* u = i >= 0 ? m.unit[i].ptr : nullptr;
+    if (!u || u->kind != EffectKind::Plugin) return r.error = "that unit is not a plug-in", false;
+    switch (op.kind) {
+      case PluginOpKind::Info: r.data = fx_plugin_info_json(*u); r.ok = true; return true;
+      case PluginOpKind::GetState: r.ok = fx_plugin_get_state(*u, r.data, r.error); return r.ok;
+      case PluginOpKind::SetState: r.ok = fx_plugin_set_state(*u, op.data, r.error); return r.ok;
+      default: return r.error = "unknown plug-in operation", false;
+    }
+  }
+
   // Op::FxSelect on a fixed slot: insert, replace or remove the unit tagged with that slot.
   void legacy_select(const Command& c) {
     if (!legacy_target(c.deck) || c.i < 0 || c.i >= kFxSlots) return;
     int k = static_cast<int>(c.d);
     EffectKind kind = k > 0 && k < static_cast<int>(EffectKind::Count) ? static_cast<EffectKind>(k) : EffectKind::None;
-    if (kind != EffectKind::None && effect_info(kind)->colour) kind = EffectKind::None;  // colour effects belong to Op::ColorFx
+    if (kind != EffectKind::None && (effect_info(kind)->colour || kind == EffectKind::Plugin)) kind = EffectKind::None;  // colour effects belong to Op::ColorFx
     FxChainEdit e;
     e.target = c.deck;
     FxChainResult r;
@@ -2345,6 +3129,12 @@ Engine::Engine() : impl_(std::make_unique<Impl>()) {
 Engine::~Engine() {
   stop();
   close_input();
+  {
+    std::lock_guard<std::mutex> lk(impl_->stem_mx);
+    impl_->stem_quit = true;
+  }
+  impl_->stem_cv.notify_all();
+  if (impl_->stem_thread.joinable()) impl_->stem_thread.join();
   Command c;
   impl_->rec.abort();
   std::unordered_set<FxUnit*> fx_units;
@@ -2352,6 +3142,7 @@ Engine::~Engine() {
   while (impl_->commands.pop(c)) {
     delete c.track;
     delete c.sample;
+    delete c.stems;
     if (c.op == Op::FxChainSwap && c.chain) {
       fx_states.insert(c.chain);
       for (int i = 0; i < c.chain->count; ++i) fx_units.insert(c.chain->unit[i]);
@@ -2375,7 +3166,12 @@ Engine::~Engine() {
   for (FxChainState* st : fx_states) delete st;
   for (auto& sl : impl_->sampler_slots) delete sl.s;
   { LoadedSample* ls = nullptr; while (impl_->sample_garbage.pop(ls)) delete ls; }
-  for (Deck& d : impl_->decks) delete d.trk;
+  for (Deck& d : impl_->decks) {
+    delete d.trk;
+    delete d.stems;
+  }
+  delete impl_->pv.trk;
+  delete impl_->pv.old;
   collect_garbage();
 }
 
@@ -2521,7 +3317,73 @@ void Engine::send(const Command& c) {
     DH_LOG(Warn, "engine command queue full; dropped a command");
     delete c.track;
     delete c.sample;
+    delete c.stems;
+    delete c.seq;
   }
+}
+
+bool Engine::stems_attach_set(int deck, std::unique_ptr<StemSet> set) {
+  if (deck < 0 || deck >= kMaxDecks || !set) return false;
+  Command c;
+  c.op = Op::StemAttach;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.stems = set.release();
+  send(c);
+  return true;
+}
+
+bool Engine::stems_attach(int deck, std::int64_t track_id, const std::string& path, std::string& error) {
+  Impl& s = *impl_;
+  if (deck < 0 || deck >= kMaxDecks || path.empty() || path.size() > 1024) {
+    error = "bad request";
+    return false;
+  }
+  s.stem_state[deck].store(1, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lk(s.stem_mx);
+    s.stem_jobs.push_back(Impl::StemJob{deck, track_id, path});
+    if (!s.stem_thread.joinable()) {
+      s.stem_thread = std::thread([this] {
+        Impl& im = *impl_;
+        for (;;) {
+          Impl::StemJob job;
+          {
+            std::unique_lock<std::mutex> lk(im.stem_mx);
+            im.stem_cv.wait(lk, [&] { return im.stem_quit || !im.stem_jobs.empty(); });
+            if (im.stem_quit) return;
+            job = std::move(im.stem_jobs.front());
+            im.stem_jobs.pop_front();
+          }
+          auto set = std::make_unique<StemSet>();
+          std::string err;
+          if (!stemset_load_file(job.path, *set, err)) {
+            DH_LOG(Warn, "stems: %s (%s)", err.c_str(), job.path.c_str());
+            int expect = 1;
+            im.stem_state[job.deck].compare_exchange_strong(expect, 3);
+            continue;
+          }
+          set->track_id = job.track_id;
+          // The track may still be on its way (load and attach race): wait until the deck shows it, at most a few seconds.
+          for (int k = 0; k < 300 && job.track_id != 0; ++k) {
+            {
+              std::lock_guard<std::mutex> lk(im.stem_mx);
+              if (im.stem_quit) return;
+            }
+            const DeckView dv = im.deck_views[job.deck].read();
+            if (dv.loaded && dv.track_id == job.track_id) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          }
+          Command c;
+          c.op = Op::StemAttach;
+          c.deck = static_cast<std::uint8_t>(job.deck);
+          c.stems = set.release();
+          send(c);
+        }
+      });
+    }
+  }
+  s.stem_cv.notify_one();
+  return true;
 }
 
 void Engine::load(int deck, std::unique_ptr<LoadedTrack> track) {
@@ -2569,7 +3431,7 @@ std::uint64_t Engine::clock_at_wall(std::chrono::steady_clock::time_point t) con
 
 std::uint64_t Engine::schedule(const Command& c, const Schedule& when) {
   Impl& s = *impl_;
-  if (c.op == Op::Load || c.op == Op::SamplerLoad || c.op == Op::FxSelect || c.op >= Op::SchedInsert || c.track || c.sample) return 0;  // FxSelect is structural: it builds an effect and cannot run on the audio thread
+  if (c.op == Op::Load || c.op == Op::SamplerLoad || c.op == Op::FxSelect || (c.op >= Op::SchedInsert && !(c.op >= Op::SamplerSlice && c.op != Op::SeqPatternSwap)) || c.op == Op::SeqPatternSwap || c.seq || c.track || c.sample) return 0;  // FxSelect is structural: it builds an effect and cannot run on the audio thread
   if (when.kind > ScheduleKind::DeckBeat) return 0;
   if (when.kind != ScheduleKind::ClockFrame && when.deck >= kMaxDecks) return 0;
   if (when.kind == ScheduleKind::DeckBeat && when.relative && !(when.beat > 0)) return 0;
@@ -2630,6 +3492,20 @@ void Engine::sampler_load(int slot, std::unique_ptr<LoadedSample> sample) {
   send(c);
 }
 
+StepSeqView Engine::step_seq() const { return impl_->seq_view.read(); }
+
+bool Engine::seq_pattern_set(int pattern, const std::string& text) {
+  if (pattern < 0 || pattern >= kSeqPatterns) return false;
+  auto d = std::make_unique<SeqPatternData>();
+  if (!seq_pattern_from_text(text, *d)) return false;
+  Command c;
+  c.op = Op::SeqPatternSwap;
+  c.i = pattern;
+  c.seq = d.release();
+  send(c);
+  return true;
+}
+
 bool Engine::record_open(const std::string& path, bool pre_clip, std::string& error, bool include_mic) {
   if (!impl_->rec.open(path, impl_->sr, error)) return false;
   Command c;
@@ -2679,6 +3555,7 @@ MixerView Engine::mixer() const { return impl_->mixer_view.read(); }
 bool Engine::poll(EngineEvent& out) { return impl_->events.pop(out); }
 
 bool Engine::fx_chain_edit(const FxChainEdit& edit, FxChainResult& result) { return impl_->chain_edit(edit, result); }
+bool Engine::plugin_op(const PluginOp& op, PluginOpResult& result) { return impl_->plugin_op(op, result); }
 
 FxChainInfo Engine::fx_chain(int target) const {
   if (!fx_target_valid(target)) return FxChainInfo{};
@@ -2691,6 +3568,10 @@ void Engine::collect_garbage() {
   while (impl_->garbage.pop(t)) delete t;
   LoadedSample* ls = nullptr;
   while (impl_->sample_garbage.pop(ls)) delete ls;
+  StemSet* sset = nullptr;
+  while (impl_->stem_garbage.pop(sset)) delete sset;
+  SeqPatternData* spd = nullptr;
+  while (impl_->seq_garbage.pop(spd)) delete spd;
   FxGarbage g;
   while (impl_->fx_garbage.pop(g)) {
     delete g.unit;
@@ -2798,6 +3679,222 @@ FxChainEdit edit_of(FxChainVerb v, int target) {
   return e;
 }
 }  // namespace
+
+void IEngine::stems_detach(int deck) {
+  Command c;
+  c.op = Op::StemDetach;
+  c.deck = static_cast<std::uint8_t>(deck);
+  send(c);
+}
+void IEngine::stem_set(int deck, int stem, StemField field, double value) {
+  Command c;
+  c.op = Op::StemParam;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = (stem << 8) | static_cast<int>(field);
+  c.f = static_cast<float>(value);
+  send(c);
+}
+void IEngine::stem_preset(int deck, StemPresetId p) {
+  Command c;
+  c.op = Op::StemPreset;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = static_cast<int>(p);
+  send(c);
+}
+void IEngine::set_track_key(int deck, int key_index) {
+  Command c;
+  c.op = Op::TrackKey;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = key_index;
+  send(c);
+}
+void IEngine::key_match(int deck) {
+  Command c;
+  c.op = Op::KeyMatch;
+  c.deck = static_cast<std::uint8_t>(deck);
+  send(c);
+}
+void IEngine::key_follow(int deck, int on) {
+  Command c;
+  c.op = Op::KeyFollow;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = on;
+  send(c);
+}
+// ---- sampler: slices, scratch, step sequencer (protocol 8) ------------------------------------------------------
+std::string seq_pattern_to_text(const SeqPatternData& p) {
+  static const char* hex = "0123456789abcdef";
+  std::string t = "dhseq1";
+  for (int st = 0; st < kSeqSteps; ++st) {
+    t += ';';
+    unsigned mask = 0;
+    for (int k = 0; k < kSamplerSlots; ++k)
+      if (p.cell[st][k] & 0x80) mask |= 1u << k;
+    if (!mask) {
+      t += '-';
+      continue;
+    }
+    for (int sh = 12; sh >= 0; sh -= 4) t += hex[(mask >> sh) & 15u];
+    t += ':';
+    for (int k = 0; k < kSamplerSlots; ++k) {
+      if (!(mask & (1u << k))) continue;
+      const int v = std::clamp(p.cell[st][k] & 0x7F, 1, kSeqVelMax);
+      t += hex[v >> 4];
+      t += hex[v & 15];
+    }
+  }
+  return t;
+}
+
+bool seq_pattern_from_text(const std::string& text, SeqPatternData& out) {
+  const auto hv = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  SeqPatternData d;
+  std::size_t at = 0;
+  const auto next = [&]() -> std::string {
+    const std::size_t e = text.find(';', at);
+    std::string tok = text.substr(at, e == std::string::npos ? std::string::npos : e - at);
+    at = e == std::string::npos ? text.size() + 1 : e + 1;
+    return tok;
+  };
+  if (text.size() > 2000 || next() != "dhseq1") return false;
+  for (int st = 0; st < kSeqSteps; ++st) {
+    if (at > text.size()) return false;
+    const std::string tok = next();
+    if (tok == "-") continue;
+    if (tok.size() < 6 || tok[4] != ':') return false;
+    unsigned mask = 0;
+    for (int j = 0; j < 4; ++j) {
+      const int h = hv(tok[static_cast<std::size_t>(j)]);
+      if (h < 0) return false;
+      mask = mask << 4 | static_cast<unsigned>(h);
+    }
+    std::size_t pos = 5;
+    for (int k = 0; k < kSamplerSlots; ++k) {
+      if (!(mask & (1u << k))) continue;
+      if (pos + 2 > tok.size()) return false;
+      const int hi = hv(tok[pos]), lo = hv(tok[pos + 1]);
+      if (hi < 0 || lo < 0) return false;
+      const int v = hi * 16 + lo;
+      if (v < 1 || v > kSeqVelMax) return false;
+      d.cell[st][k] = static_cast<std::uint8_t>(0x80 | v);
+      pos += 2;
+    }
+    if (pos != tok.size()) return false;
+  }
+  if (at <= text.size()) return false;  // more than 16 steps
+  out = d;
+  return true;
+}
+
+std::string IEngine::seq_pattern_text(int pattern) const {
+  if (pattern < 0 || pattern >= kSeqPatterns) return {};
+  return seq_pattern_to_text(step_seq().pattern[pattern]);
+}
+void IEngine::seq_run(int on) {
+  Command c;
+  c.op = Op::SeqRun;
+  c.i = on;
+  send(c);
+}
+void IEngine::seq_bpm(double bpm) {
+  Command c;
+  c.op = Op::SeqBpm;
+  c.f = static_cast<float>(bpm);
+  send(c);
+}
+void IEngine::seq_swing(double swing) {
+  Command c;
+  c.op = Op::SeqSwing;
+  c.f = static_cast<float>(swing);
+  send(c);
+}
+void IEngine::seq_step(int pattern, int step, int slot, bool on, float velocity) {
+  if (pattern < 0 || pattern >= kSeqPatterns || step < 0 || step >= kSeqSteps || slot < 0 || slot >= kSamplerSlots) return;
+  Command c;
+  c.op = Op::SeqStep;
+  c.deck = static_cast<std::uint8_t>(slot);
+  c.i = pattern * kSeqSteps + step;
+  c.d = on ? 1.0 : 0.0;
+  c.f = velocity;
+  send(c);
+}
+void IEngine::seq_select(int pattern, bool at_next_bar) {
+  Command c;
+  c.op = Op::SeqSelect;
+  c.i = pattern;
+  c.d = at_next_bar ? 1.0 : 0.0;
+  send(c);
+}
+void IEngine::seq_record(int on) {
+  Command c;
+  c.op = Op::SeqRecord;
+  c.i = on;
+  send(c);
+}
+void IEngine::seq_clear(int pattern, int slot) {
+  Command c;
+  c.op = Op::SeqClear;
+  c.i = pattern;
+  c.d = slot;
+  send(c);
+}
+void IEngine::sampler_slice(int slot, int slices) {
+  Command c;
+  c.op = Op::SamplerSlice;
+  c.deck = static_cast<std::uint8_t>(std::clamp(slot, 0, 255));
+  c.i = slices;
+  send(c);
+}
+void IEngine::sampler_slice_trigger(int slot, int slice, float velocity) {
+  Command c;
+  c.op = Op::SamplerSliceTrigger;
+  c.deck = static_cast<std::uint8_t>(std::clamp(slot, 0, 255));
+  c.i = slice;
+  c.f = velocity;
+  send(c);
+}
+void IEngine::sampler_scratch(int slot, int mode, double seconds) {
+  Command c;
+  c.op = Op::SamplerScratch;
+  c.deck = static_cast<std::uint8_t>(std::clamp(slot, 0, 255));
+  c.i = mode;
+  c.d = seconds;
+  send(c);
+}
+
+void IEngine::cue_only(int deck, int on) {
+  Command c;
+  c.op = Op::CueOnly;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = on;
+  send(c);
+}
+void IEngine::key_reset(int deck) {
+  Command c;
+  c.op = Op::KeyReset;
+  c.deck = static_cast<std::uint8_t>(deck);
+  send(c);
+}
+void IEngine::key_sync_config(int deck, int mode, bool fine, double limit_semitones) {
+  Command c;
+  c.op = Op::KeySyncConfig;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = (mode ? 1 : 0) | (fine ? 0x100 : 0);
+  c.f = static_cast<float>(limit_semitones);
+  send(c);
+}
+void IEngine::stems_enable(int deck, int on) {
+  Command c;
+  c.op = Op::StemEnable;
+  c.deck = static_cast<std::uint8_t>(deck);
+  c.i = on;
+  send(c);
+}
 
 int IEngine::fx_insert(int target, EffectKind kind, int pos, bool on) {
   FxChainEdit e = edit_of(FxChainVerb::Insert, target);

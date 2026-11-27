@@ -29,9 +29,10 @@ absolute control, see below). Annotated examples that use every directive:
 numbers, not real devices).
 
 ## Actions
-Transport and mixer: `play cue sync tempo_range seek_start jog_touch jog tempo loop_in loop_out
+Transport and mixer: `deck_switch play cue sync tempo_range seek_start jog_touch jog tempo loop_in loop_out
 loop_toggle reloop cue_call beatloop beatjump hotcue hotcue_clear trim eq_high eq_mid eq_low filter
 fader crossfader head_mix head_level master_level pfl browse browse_press load pad_mode ignore`.
+Key sync and stems: `key_sync key_match key_reset stem_mute stem_solo stem_isolate stem_preset stem_enable` (see below).
 
 | Action | Input | What it does |
 |---|---|---|
@@ -48,6 +49,9 @@ fader crossfader head_mix head_level master_level pfl browse browse_press load p
 | `sampler` | button | trigger slot `slot=N` (+ `offset=`); with a modifier named `shift` held: stop it |
 | `sampler_stop` | button | stop slot `slot=N`, or every slot when no slot is given |
 | `sampler_level` | abs | sampler bus level |
+| `slice` | button | play slice `slot=J` (1..16) of the sampler slot `value=K` (default 1), once; with a modifier named `shift` held: cut that slot into 8 slices (again: off) |
+| `seq_run` `seq_record` | button | step sequencer run / stop, record sampler hits into the pattern (toggle; `value=1\|0` sets) |
+| `seq_pattern` | button | switch to pattern `slot=N` (1..8) at once; with a modifier named `shift` held: from the next bar |
 | `master_bpm` | button / abs / rel | `value=X` sets (0 = follow the decks); abs sweeps `lo=`..`hi=` (default 60..180); rel: `scale=` BPM per tick |
 | `fx_assign` | button | `unit=N target=deck1\|deck2\|deck3\|deck4\|master`: unit N now addresses that channel (press only) |
 | `master_cue` | button | headphones monitor the master, see Master cue; `value=1\|0` sets, `hold=1` momentary |
@@ -55,6 +59,17 @@ fader crossfader head_mix head_level master_level pfl browse browse_press load p
 | `mic_level` `mic_eq_low` `mic_eq_high` | abs | microphone level and its two EQ bands (0..1; 0.5 = flat) |
 | `modifier` | button | holds the modifier `name=<name>` (global, or only for `deck=N`) |
 | `keyboard` `keyshift` `padfx` | pad button | see pad modes |
+| `key_sync` | button | key sync follow on/off (the deck's key is kept matching the other deck as tempos change; sets the key shift and engages key lock); toggle, `value=1\|0` sets, `hold=1` = on while held |
+| `key_match` | button | key sync once: shift the key now to fit the other deck |
+| `key_reset` | button | key shift back to 0 and key sync off |
+| `stem_mute` `stem_solo` | pad / button | `stem=vocals\|drums\|bass\|other` (default: pad number mod 4): toggle; `value=1\|0` sets; `hold=1` momentary |
+| `stem_isolate` | pad / button | same, momentary (on while held) unless `value=` is given |
+| `stem_preset` | pad / button | `preset=reset\|acapella\|instrumental\|drums\|no_drums` |
+| `stem_enable` | button | play the stems / the original mix (toggle, `value=1\|0` sets) |
+
+Key sync (`key_sync`, `key_match`) uses the deck's tempo-synced partner (else the other loaded deck) as the reference. The
+match mode, the limit (default +-2 semitones) and fine (cents) landing are engine settings (`deckN.key_sync` controls and
+`IEngine::key_sync_config`), not mapping arguments. Stem actions press the stems on first when they are attached but off.
 
 Effect slots: `slot=1..3`, and `unit=deck` (default, the rule's `deck=`), `unit=master` (the master bus),
 or an effect unit that follows an assignment (see Effect units): `unit=assigned` (= unit 1) or `unit=N`. Effect names: `none echo ping_pong spiral reverb flanger phaser low_cut_echo filter_sweep roll
@@ -62,13 +77,13 @@ transform pitch crusher vinyl_brake backspin`.
 
 ## Arguments
 `deck=N`, `slot=N`, `beats=X`, `dir=-1|1`, `scale=X`, `surface=top|side` (jog), `invert=1`,
-`mode=hotcue|padfx1|beatjump|sampler|keyboard|padfx2|beatloop|keyshift`, `semitones=X` / `value=X`,
+`mode=hotcue|padfx1|beatjump|sampler|keyboard|padfx2|beatloop|keyshift|stems` (`mode=!name` = every mode but that one), `alt=<mode>` (pad_mode rules: the mode a second press selects), `stem=`, `preset=`, `alt_on=XX alt_blink=0|1` (pad_mode LEDs), `semitones=X` / `value=X`,
 `lo=X hi=X`, `effect=<name>`, `unit=deck|master|assigned|1..4`, `target=deck1..deck4|master` (fx_assign), `hold=1`, `offset=N` (sampler slot offset),
 `pad=N` (pad number, for `padfx` defaults), `name=<modifier>`, `when=<modifier>` or
 `when=!<modifier>`, `pickup=0|1`, `deadzone=X` (0..0.45).
 
 Output states: `playing cue sync pfl loop loop_in hotcue loaded pad_mode level key_lock quantize slip
-reverse fx_on sampler_playing loop_beats key_shift modifier fx_assign master_cue color_fx mic_on mic_talkover`, with `blink=1`, `on=XX off=XX`, and for
+reverse fx_on sampler_playing loop_beats key_shift modifier fx_assign master_cue color_fx mic_on mic_talkover key_sync stem`, with `blink=1`, `on=XX off=XX`, and for
 `level` meters `min=XX max=XX`.
 - `fx_on slot=N [unit=master] [effect=<name>]`: lit while that slot is on (and runs that effect).
 - `sampler_playing slot=N [offset=N]`: lit while the sampler slot plays (needs the sampler views, see
@@ -107,13 +122,34 @@ released after a mode change still sends its release to the rule that got the pr
 
 | Mode | Action on the pad | Per-pad arguments (defaults) |
 |---|---|---|
-| `hotcue` | `hotcue` / `hotcue_clear` | `slot=` |
+| `hotcue` | `hotcue` / `hotcue_clear` | `slot=` (1..16; a deck has 16 hot cue slots, a mapping uses as many pads as it has) |
 | `beatloop` | `beatloop` | `beats=` (0.25, 0.5, 1, 2, 4, 8, 16, 32 by pad) |
 | `beatjump` | `beatjump` | `beats=` signed (-1, +1, -2, +2, -4, +4, -8, +8 by pad) |
 | `sampler` | `sampler` | `slot=` + `offset=` (a different bank per deck); shift held = stop |
 | `keyboard` | `keyboard` | `semitones=` (pad number - 1): sets the key shift, then plays the hot cue pressed last; release lets go of it |
 | `keyshift` | `keyshift` | `semitones=` (pad number - 5): sets the key shift |
 | `padfx1` `padfx2` | `padfx` | `effect=` (by pad: echo ping_pong roll transform flanger phaser vinyl_brake backspin), `beats=` (the effect's default), `slot=` (effect slot, default 1), `unit=`, `pad=` |
+
+### Pad-mode pairs and the stems mode
+A `pad_mode` button can carry a second mode: `in button 90 22 pad_mode deck=1 mode=sampler alt=stems`. The first press
+selects `sampler`; pressed again while it is active it selects `stems`; again, back to `sampler`. Pressing it from any
+other mode starts at the main mode. The LED rule takes the same `alt=`: `out 90 22 pad_mode deck=1 mode=sampler alt=stems`
+is lit in the main mode and **blinks** in the alternate (or shows level `alt_on=XX` steadily). A controller that has a
+separate SHIFT message for the mode button needs no extension: a second `pad_mode ... mode=stems when=shift` rule.
+`mode=!stems` on a rule means "in every pad mode except stems", so a rule that always worked (no `mode=`) can step aside
+for the alternate mode that reuses its notes. Mappings without `alt=` / `mode=!` are unchanged.
+
+`stems` mode (pad N is `slot=N`; the stem defaults to the pad number modulo 4):
+
+| Pads | Action |
+|---|---|
+| 1-4 | `stem_mute` vocals, drums, bass, other (toggle) |
+| 5-8 | `stem_isolate` the same four (while held) |
+| SHIFT + 1..5 | `stem_preset` reset, acapella, instrumental, drums only, no drums |
+
+LED `stem stem=<name>` (`mode=stems`): lit while the stem is audible (stems attached and playing, not muted, and solo / isolate
+respected); dark when the track has no stems. The shipped DDJ-FLX4 mapping puts stems on the SAMPLER button's second press
+and the sampler's own pad notes (docs/TESTING-FLX4.md section 7); no note or CC number was added.
 
 `padfx` is momentary: on press it selects the effect and its beats on the slot and enables it; on release
 it disables it, so release effects (vinyl brake, backspin) act while held. Pad LEDs are normal `out` rules
@@ -262,3 +298,66 @@ feeds the master effect state, sampler level, master BPM and sampler slot states
   with simulated reports only.
 - The mic actions send engine commands only in a build whose `engine.hpp` defines `DECKHAND_ENGINE_HAS_MIC`;
   without it they parse and do nothing.
+
+## Per-controller settings and the Controller panel
+Click the controller's name in the status row (or press `Cmd+Shift+C` / `Ctrl+Shift+C`, control `ui.controller`) to open
+the panel of that device: connection, the mapping file in use and the decks it controls, pad modes (a button that has an
+alternate mode, such as sampler / stems, is listed), the audio interface it asks for with a shortcut that makes it the
+output device, "Learn a control...", "Reload mapping" (re-reads the `.dhmap` files and re-matches connected devices) and, when
+several mappings fit one device, a chooser. Settings are stored per controller (library settings
+`controller.<name>.jog_scale`, `.ticks_per_rev`, `.pickup`, `.leds`, `.mapping`; `GET /v1/controllers`) and handed to the
+hub, live, also when it runs in the engine process:
+
+* jog sensitivity: every jog turn is multiplied (0.25 to 4);
+* jog ticks per turn: replaces the mapping's `ticks_per_rev`; "Measure a full turn" shows the ticks of the last
+  touch-and-turn so one exact revolution calibrates it;
+* soft takeover for knobs and faders: as the mapping says, on, or off;
+* LED feedback: off keeps the controller's LEDs dark.
+
+* deck assignment (two-deck mappings only; a mapping that itself addresses deck 3 or 4 is never shifted): the left and
+  right halves (`deck=1`, `deck=2` in the file) drive decks 1/2, decks 3/4, or 1/2 with a switch. With the switch, a
+  mapping rule `in button <status> <note> deck_switch` (toggle; `value=0|1` sets the layer; `hold=1` = layer 3/4 while held)
+  moves the controller. Switching releases everything that is held (cue, pads, platter touch, modifiers: each gets its
+  release on the old deck, and its own later release is ignored), re-arms soft takeover on every absolute control and makes
+  every LED resend for the new decks. Pad modes belong to the deck, not to the side. `ControllerHub::switch_decks()` does
+  the same from code; `deck_layer()` reports it. `deck_switch` only acts while the device's option is "1/2, switchable";
+* jog touch: vinyl mode (default: touching the platter scratches / holds, the side bends) or bend-only (touch is ignored,
+  every turn bends; the calibration counter still works); and "finish the scratch": releasing a platter that is still
+  spinning keeps it touched until it has been still for one tick (at most 1.5 s), then lets go;
+* mixer controls (shaped in the hub, before soft takeover, so the mapping's own `invert=`, `deadzone=` and `pickup=` still
+  apply): crossfader curve (engine: as is; cut: the last 10 % of travel at each end is already full; smooth: soft ends),
+  EQ kill (the lowest 4 % of travel is a full kill, the centre stays at 0.5), filter snap (a flat 3 % zone at the centre),
+  and invert for channel faders, the crossfader and tempo faders.
+
+Needs the engine, so not offered: the gain law of the channel fader and the crossfader (constant power, linear, reverse /
+hamster), the EQ kill depth and band frequencies, the trim range, a trim or filter curve. The hub only shapes positions.
+
+Where the options travel. `DeviceOptions::to_text()` / `from_text()` is a `key=value` text (`jog_scale=1.5 deck_pair=2
+jog_vinyl=0 ...`, only non-default keys; keys it does not know and values it cannot read are ignored, so builds of any age
+can exchange it). The panel stores the newer options as the library setting `controller.<name>.options` in that text form;
+the older keys stay separate. Across the engine-helper IPC (`hub_set_options`, today carrying `jog_scale`, `ticks_per_rev`,
+`pickup`, `leds`) the integrator must carry the rest: simplest is one more string field holding
+`DeviceOptions::to_text()`, applied on the engine side with `DeviceOptions::from_text()` (it covers all of: `deck_pair`,
+`jog_vinyl`, `jog_finish_scratch`, `crossfader_curve`, `eq_kill`, `filter_snap`, `invert_fader`, `invert_crossfader`,
+`invert_tempo`). A switch request for the panel (`switch_decks(name, layer)`) would need a request of its own; the mapped
+`deck_switch` button needs nothing, it runs inside the hub.
+
+A mapping file cannot be revealed in the file manager from the core (no platform hook): its path is shown.
+
+## Key sync, stems pad mode (application side)
+`deckN.key_sync` (follow), `deckN.key_match` (once), `deckN.key_reset`, `deckN.key_sync_mode` (0 match, 1 any compatible key)
+and the shortcuts `Cmd+Alt+A/S/F` (deck 1) and `Cmd+Alt+;/L/J` (deck 2; add Shift for decks 3 and 4) drive the engine's key
+sync; the track's key reaches the engine when the track loads (`LoadedTrack::key_index`). The default skin shows a KEY SYNC
+and a MATCH button with a status line under each deck. The stems pad mode is the `stems` pad mode of a mapping (see above):
+the FLX4 mapping puts it behind a second press of the sampler mode button.
+
+## Controller options over the engine process, and "switch decks now"
+
+With the engine in its own process the app sends a controller's options as the one text of `DeviceOptions::to_text()` (the hub request
+`kReqHubDevice`, verb 0: mapping name, text; the answer is the text the hub is using after sanitising), so every option added to
+`DeviceOptions` reaches the helper without a protocol change; keys an older build does not know are ignored. Verb 4 switches the deck
+side of a controller whose deck assignment is "switchable" (layer 0 / 1, -1 toggles) and answers the layer it is on now. In the app: the
+button "Switch decks now" in the Controller panel (shown for a connected controller with a switchable assignment) and the control
+`ui.controller.switch_decks` (value 0 / 1 = the pair, none = switch; default shortcut Mod+Shift+D), which also work from the REST control
+API (`POST /v1/commands`) and scripts. The helper's `--fake-midi NAME` option (tests) runs the hub over a pretend port that lists one input
+device called NAME.

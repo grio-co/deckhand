@@ -44,6 +44,7 @@ bind shift+a deck1.cue_set desc="Set the main cue point at the playhead"
 bind shift+s deck1.pfl
 bind shift+d deck1.key_lock
 bind shift+f deck1.tempo 0 desc="Reset the tempo fader to zero"
+bind mod+g deck1.suggest_cues desc="Suggest cues for deck 1 from the phrase analysis (free hot slots only)"
 bind shift+g deck1.memory_cue_delete desc="Delete the memory cue nearest the playhead"
 bind z deck1.loop_in
 bind x deck1.loop_out
@@ -86,6 +87,7 @@ bind shift+semicolon deck2.cue_set desc="Set the main cue point at the playhead"
 bind shift+l deck2.pfl
 bind shift+k deck2.key_lock
 bind shift+j deck2.tempo 0 desc="Reset the tempo fader to zero"
+bind mod+j deck2.suggest_cues desc="Suggest cues for deck 2 from the phrase analysis (free hot slots only)"
 bind shift+h deck2.memory_cue_delete desc="Delete the memory cue nearest the playhead"
 bind slash deck2.loop_in
 bind period deck2.loop_out
@@ -101,6 +103,26 @@ bind shift+comma ui.nudge.2 -0.01 mode=repeat desc="Pitch bend down (nudge back)
 bind shift+period ui.nudge.2 0.01 mode=repeat desc="Pitch bend up (nudge forward)"
 bind lbracket deck2.wave_zoom_out
 bind rbracket deck2.wave_zoom_in
+
+# ---- stems (decks 1 and 2; the track needs separated stems): Mod+Alt+digit mutes a stem, hold the isolate key to solo it
+bind mod+alt+1 deck1.stem.vocals.mute desc="Deck 1: mute / unmute the vocals stem"
+bind mod+alt+2 deck1.stem.drums.mute desc="Deck 1: mute / unmute the drums stem"
+bind mod+alt+3 deck1.stem.bass.mute desc="Deck 1: mute / unmute the bass stem"
+bind mod+alt+4 deck1.stem.other.mute desc="Deck 1: mute / unmute the other stem"
+bind mod+alt+q deck1.stem.vocals.isolate mode=hold desc="Deck 1: solo the vocals while held"
+bind mod+alt+w deck1.stem.drums.isolate mode=hold desc="Deck 1: solo the drums while held"
+bind mod+alt+e deck1.stems.acapella desc="Deck 1: vocals only"
+bind mod+alt+r deck1.stems.instrumental desc="Deck 1: everything except the vocals"
+bind mod+alt+5 deck1.stems.reset desc="Deck 1: all stems back on"
+bind mod+alt+7 deck2.stem.vocals.mute desc="Deck 2: mute / unmute the vocals stem"
+bind mod+alt+8 deck2.stem.drums.mute desc="Deck 2: mute / unmute the drums stem"
+bind mod+alt+9 deck2.stem.bass.mute desc="Deck 2: mute / unmute the bass stem"
+bind mod+alt+0 deck2.stem.other.mute desc="Deck 2: mute / unmute the other stem"
+bind mod+alt+u deck2.stem.vocals.isolate mode=hold desc="Deck 2: solo the vocals while held"
+bind mod+alt+i deck2.stem.drums.isolate mode=hold desc="Deck 2: solo the drums while held"
+bind mod+alt+o deck2.stems.acapella desc="Deck 2: vocals only"
+bind mod+alt+p deck2.stems.instrumental desc="Deck 2: everything except the vocals"
+bind mod+alt+6 deck2.stems.reset desc="Deck 2: all stems back on"
 
 # ---- deck 3
 bind alt+1 deck3.hotcue.1 mode=hold desc="Hot cue 1: set it, or jump to it while held"
@@ -128,6 +150,7 @@ bind alt+shift+a deck3.cue_set desc="Set the main cue point at the playhead"
 bind alt+shift+s deck3.pfl
 bind alt+shift+d deck3.key_lock
 bind alt+shift+f deck3.tempo 0 desc="Reset the tempo fader to zero"
+bind mod+shift+g deck3.suggest_cues desc="Suggest cues for deck 3 from the phrase analysis (free hot slots only)"
 bind alt+shift+g deck3.memory_cue_delete desc="Delete the memory cue nearest the playhead"
 bind alt+z deck3.loop_in
 bind alt+x deck3.loop_out
@@ -170,6 +193,7 @@ bind alt+shift+semicolon deck4.cue_set desc="Set the main cue point at the playh
 bind alt+shift+l deck4.pfl
 bind alt+shift+k deck4.key_lock
 bind alt+shift+j deck4.tempo 0 desc="Reset the tempo fader to zero"
+bind mod+shift+j deck4.suggest_cues desc="Suggest cues for deck 4 from the phrase analysis (free hot slots only)"
 bind alt+shift+h deck4.memory_cue_delete desc="Delete the memory cue nearest the playhead"
 bind alt+slash deck4.loop_in
 bind alt+period deck4.loop_out
@@ -224,6 +248,32 @@ bind mod+shift+p ui.add_to
 bind mod+i ui.edit_track
 bind mod+z ui.undo_edit context=browser
 
+# ---- play queue and automix
+bind mod+e ui.queue_add desc="Add the selected tracks to the end of the play queue"
+bind mod+shift+e ui.queue_play_next desc="Play the selected tracks next"
+bind mod+shift+a automix.run desc="Start or stop automix"
+bind mod+shift+c ui.controller desc="Open or close the connected controller's panel (mapping, jog and LED settings)"
+bind mod+shift+k automix.pause desc="Pause or resume automix"
+bind mod+shift+n automix.skip desc="Automix: start the next transition now, on the next bar"
+# ---- step sequencer (the sampler's pattern player), controller deck side, linked mix points
+bind mod+shift+r seq.run desc="Start or stop the step sequencer"
+bind mod+shift+t seq.record desc="Sequencer: record sampler hits into the pattern while it runs"
+bind mod+shift+x seq.clear desc="Sequencer: empty the pattern being played"
+bind mod+alt+shift+1 seq.pattern.1.queue desc="Sequencer: play pattern 1 from the next bar"
+bind mod+alt+shift+2 seq.pattern.2.queue desc="Sequencer: play pattern 2 from the next bar"
+bind mod+alt+shift+3 seq.pattern.3.queue desc="Sequencer: play pattern 3 from the next bar"
+bind mod+alt+shift+4 seq.pattern.4.queue desc="Sequencer: play pattern 4 from the next bar"
+bind mod+alt+shift+5 seq.pattern.5.queue desc="Sequencer: play pattern 5 from the next bar"
+bind mod+alt+shift+6 seq.pattern.6.queue desc="Sequencer: play pattern 6 from the next bar"
+bind mod+alt+shift+7 seq.pattern.7.queue desc="Sequencer: play pattern 7 from the next bar"
+bind mod+alt+shift+8 seq.pattern.8.queue desc="Sequencer: play pattern 8 from the next bar"
+bind mod+shift+d ui.controller.switch_decks desc="Switch a controller with switchable deck sides to its other pair of decks"
+bind mod+shift+l ui.link.1.2 desc="Link the playhead of deck 1 to the playhead of deck 2 (a mix point between the two tracks)"
+bind mod+shift+b ui.link.2.1 desc="Link the playhead of deck 2 to the playhead of deck 1"
+# ---- suggestions and preparation
+bind f9 ui.suggestions desc="What goes well after the track on air"
+bind mod+shift+y ui.queue_suggestion desc="Play the top suggestion next"
+bind f10 ui.prep desc="Preparation mode: two headphone players on decks 3 and 4"
 # ---- mixer
 bind mod+left mixer.crossfader 0 desc="Crossfader fully left"
 bind mod+right mixer.crossfader 1 desc="Crossfader fully right"
@@ -235,9 +285,39 @@ bind f1 ui.shortcuts
 bind f2 ui.sampler
 bind f3 ui.learn
 bind f4 ui.columns
+bind mod+shift+h ui.trash desc="Trash and edit history"
+bind mod+alt+shift+c ui.chain desc="Effect chain editor"
+bind mod+shift+o ui.layouts desc="Browser layouts (saved column sets)"
+bind mod+shift+period ui.layout_next desc="Next browser layout"
+bind mod+shift+comma ui.layout_prev desc="Previous browser layout"
+bind mod+shift+u ui.locate desc="Find moved or renamed files"
+bind mod+shift+m ui.split desc="Split the browser: side by side, stacked, off"
+bind mod+shift+i ui.focus_pane desc="Keyboard focus to the other track table"
 bind f5 ui.compatible
 bind f6 ui.layout
 bind f7 ui.skin_next
 bind f8 ui.cheat_sheet
 bind mod+b ui.window.browser
 bind escape ui.close_panel
+
+# ---- key sync (mod+alt, home row: deck 1 left hand, deck 2 right hand; add shift for decks 3 and 4)
+bind mod+alt+a deck1.key_sync desc="Deck 1: key sync on / off (follows the other deck's key as tempos change)"
+bind mod+alt+s deck1.key_match desc="Deck 1: match the other deck's key once"
+bind mod+alt+f deck1.key_reset desc="Deck 1: key shift back to 0, key sync off"
+bind mod+alt+z ui.key_shift.1 -1 desc="Deck 1: key down one semitone"
+bind mod+alt+x ui.key_shift.1 1 desc="Deck 1: key up one semitone"
+bind mod+alt+semicolon deck2.key_sync desc="Deck 2: key sync on / off (follows the other deck's key as tempos change)"
+bind mod+alt+l deck2.key_match desc="Deck 2: match the other deck's key once"
+bind mod+alt+j deck2.key_reset desc="Deck 2: key shift back to 0, key sync off"
+bind mod+alt+comma ui.key_shift.2 -1 desc="Deck 2: key down one semitone"
+bind mod+alt+period ui.key_shift.2 1 desc="Deck 2: key up one semitone"
+bind mod+alt+shift+a deck3.key_sync desc="Deck 3: key sync on / off (follows the other deck's key as tempos change)"
+bind mod+alt+shift+s deck3.key_match desc="Deck 3: match the other deck's key once"
+bind mod+alt+shift+f deck3.key_reset desc="Deck 3: key shift back to 0, key sync off"
+bind mod+alt+shift+z ui.key_shift.3 -1 desc="Deck 3: key down one semitone"
+bind mod+alt+shift+x ui.key_shift.3 1 desc="Deck 3: key up one semitone"
+bind mod+alt+shift+semicolon deck4.key_sync desc="Deck 4: key sync on / off (follows the other deck's key as tempos change)"
+bind mod+alt+shift+l deck4.key_match desc="Deck 4: match the other deck's key once"
+bind mod+alt+shift+j deck4.key_reset desc="Deck 4: key shift back to 0, key sync off"
+bind mod+alt+shift+comma ui.key_shift.4 -1 desc="Deck 4: key down one semitone"
+bind mod+alt+shift+period ui.key_shift.4 1 desc="Deck 4: key up one semitone"

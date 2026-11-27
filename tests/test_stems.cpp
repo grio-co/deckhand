@@ -865,9 +865,11 @@ TEST(converter_writes_layout_exactly) {
     {"name":"c.t","offset":128,"length":24,"shape":[2,3]},{"name":"d.idx","offset":192,"length":8,"shape":[2]}]})J"; }
   std::string err;
   CHECK(convert_checkpoint(tiny, d / "l.json", d / "w.bin", nullptr, &err));
-  std::ifstream f(d / "w.bin", std::ios::binary);
   std::vector<float> v(64);
-  f.read(reinterpret_cast<char*>(v.data()), 256);
+  {  // closed before fs::remove_all below: Windows cannot delete a file that is still open (the throw was the 0xc0000409 abort)
+    std::ifstream f(d / "w.bin", std::ios::binary);
+    f.read(reinterpret_cast<char*>(v.data()), 256);
+  }
   CHECK(fs::file_size(d / "w.bin") == 256);
   CHECK(v[0] == 0.f && v[5] == 5.f);                         // a.weight
   CHECK(v[16] == 0.5f && v[17] == -1.f && v[19] == 0.25f);   // b.bias (float16 widened)
@@ -907,14 +909,16 @@ TEST(catalogue_files_are_valid) {
   std::vector<std::string> problems;
   auto v = list_catalogue(fs::path(DH_STEMS_TEST_DIR) / ".." / ".." / "resources" / "stem-models", &problems);
   for (auto& p : problems) std::fprintf(stderr, "catalogue problem: %s\n", p.c_str());
-  CHECK(problems.empty() && v.size() == 3);
+  CHECK(problems.empty() && v.size() == 4);
   for (auto& e : v) {
-    CHECK(!e.licence_summary.empty() && !e.licence_link.empty() && !e.files.empty());
+    CHECK(!e.licence_summary.empty() && !e.licence_link.empty() && (!e.files.empty() || e.kind == "recipe"));
     for (auto& f : e.files) CHECK(url_host_allowed(f.url) && f.sha256.size() == 64 && f.size > 1000000);
   }
   CHECK(v[0].id == "demucs-htdemucs" && v[1].id == "demucs-htdemucs-ft" && v[1].files.size() == 4);
   CHECK(v[0].restriction == "research-only" && v[2].restriction == "permissive-declared");
   CHECK(v[0].licence_summary.find("not covered by the MIT licence") != std::string::npos);
+  CHECK(v[3].id == "recipe-roformer-demucs" && v[3].kind == "recipe" && v[3].files.empty() && v[3].requires_ids.size() == 2 && v[3].install_supported);
+  CHECK(v[2].install_supported && v[1].install_supported);
 }
 
 TEST(catalogue_rejects_bad_entries) {
@@ -1024,7 +1028,7 @@ TEST(demucs_install_flow_offline) {
 // ---- stub / availability --------------------------------------------------------------------------------------
 TEST(availability_reporting) {
   std::printf("backend: %s\n", backend_name());
-  CHECK(stems_available() == (std::string(backend_name()) == "onnxruntime"));
+  CHECK(stems_available() == (std::string(backend_name()) == "builtin"));
 }
 
 // ---- real models (skipped when none installed) -------------------------------------------------------------------
