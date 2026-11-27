@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
 - Effect chain editor: a panel (CHAIN button on each deck, Cmd/Ctrl+Alt+Shift+C) to add, remove,
   reorder, switch and mix the effects of a deck, the master, the microphone, the sampler or a stem
   bus, with named presets. Never seen on screen.
