@@ -893,6 +893,34 @@ struct ApiBridge::Impl {
     return info;
   }
 
+  // Runs a plug-in window operation on a unit and answers the window's state (EditorQuery's JSON). False + error when the
+  // unit is no (loaded) plug-in, has no window, or this platform has none.
+  bool plugin_window_json(int target, int id, PluginOpKind kind, Json& out, std::string& error) {
+    PluginOp op;
+    op.kind = kind;
+    op.target = target;
+    op.id = id;
+    PluginOpResult res;
+    if (!host.api_engine().plugin_op(op, res)) {
+      error = res.error.empty() ? "the plug-in window operation failed" : res.error;
+      return false;
+    }
+    if (kind != PluginOpKind::EditorQuery) {
+      op.kind = PluginOpKind::EditorQuery;
+      res = PluginOpResult{};
+      if (!host.api_engine().plugin_op(op, res)) {
+        error = res.error;
+        return false;
+      }
+    }
+    out = Json::parse(res.data);
+    if (!out.is_object()) {
+      error = "the engine gave no window state";
+      return false;
+    }
+    return true;
+  }
+
   static bool effect_from_json(const Json& v, EffectKind& out) {
     if (v.is_string()) {
       out = effect_from_slug(v.as_string());
@@ -3160,6 +3188,31 @@ struct ApiBridge::Impl {
       const Json info = plugin_unit_json(t, static_cast<int>(id), true);
       if (!info.is_object() || !info.contains("params")) return Response::error(409, "that unit is not a loaded plug-in");
       return Response::ok(info);
+    });
+    // The plug-in's own window (macOS; elsewhere the engine answers "not available on this platform yet").
+    s.add_route("GET", "/v1/fx/chains/{target}/units/{id}/plugin/window", "read", [this](const Request& r) {
+      int t = 0;
+      Response bad;
+      std::int64_t id = 0;
+      if (!chain_target(r, t, bad)) return bad;
+      if (!int_param(r, "id", id) || !unit_exists(t, static_cast<int>(id))) return Response::error(404, "no such unit in this chain");
+      Json out;
+      std::string err;
+      if (!plugin_window_json(t, static_cast<int>(id), PluginOpKind::EditorQuery, out, err)) return Response::error(409, err);
+      return Response::ok(std::move(out));
+    });
+    s.add_route("POST", "/v1/fx/chains/{target}/units/{id}/plugin/window", "control:fx:{target}", [this](const Request& r) {
+      int t = 0;
+      Response bad;
+      std::int64_t id = 0;
+      if (!chain_target(r, t, bad)) return bad;
+      if (!int_param(r, "id", id) || !unit_exists(t, static_cast<int>(id))) return Response::error(404, "no such unit in this chain");
+      if (!r.body["open"].is_bool()) return Response::error(400, "open must be true (show the window) or false (close it)");
+      Json out;
+      std::string err;
+      if (!plugin_window_json(t, static_cast<int>(id), r.body["open"].as_bool() ? PluginOpKind::EditorOpen : PluginOpKind::EditorClose, out, err))
+        return Response::error(409, err);
+      return Response::ok(std::move(out));
     });
     s.add_route("GET", "/v1/fx/plugins", "read", [](const Request&) { return Response::ok(plugins_json()); });
     s.add_route("POST", "/v1/fx/plugins/rescan", "control:fx", [](const Request&) {

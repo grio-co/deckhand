@@ -3090,6 +3090,12 @@ struct Engine::Impl {
       case PluginOpKind::Info: r.data = fx_plugin_info_json(*u); r.ok = true; return true;
       case PluginOpKind::GetState: r.ok = fx_plugin_get_state(*u, r.data, r.error); return r.ok;
       case PluginOpKind::SetState: r.ok = fx_plugin_set_state(*u, op.data, r.error); return r.ok;
+      case PluginOpKind::EditorOpen: r.ok = fx_plugin_editor_open(*u, op.target, op.id, r.error); return r.ok;
+      case PluginOpKind::EditorClose:
+        r.ok = fx_plugin_editor_close(*u);
+        if (!r.ok) r.error = "the plug-in window did not close in time";
+        return r.ok;
+      case PluginOpKind::EditorQuery: r.data = fx_plugin_editor_json(*u); r.ok = true; return true;
       default: return r.error = "unknown plug-in operation", false;
     }
   }

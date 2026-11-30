@@ -43,8 +43,12 @@ class RemoteEngine final : public IEngine {
   };
   using StatusFn = std::function<void(Status, const std::string& message)>;
   struct UiRequest {
-    enum Kind { Browse, BrowsePress, LoadSelected } kind = Browse;
-    int value = 0;  // Browse: steps, LoadSelected: deck
+    // PluginEditorClosed: a plug-in window is gone (value = unit id, target = chain target; also when the engine closed it:
+    //   unit removed, chain cleared). PluginEditorsReset: the engine process was replaced, so no plug-in window is open any more.
+    enum Kind { Browse, BrowsePress, LoadSelected, PluginEditorClosed, PluginEditorsReset } kind = Browse;
+    int value = 0;  // Browse: steps, LoadSelected: deck, PluginEditorClosed: unit id
+    int target = 0;  // PluginEditorClosed: the chain target (0 .. fx_target_count)
+    bool by_user = false;  // PluginEditorClosed: the user closed it (false: the engine did)
   };
   using UiRequestFn = std::function<void(const UiRequest&)>;
 

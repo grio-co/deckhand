@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Plug-in windows on macOS for VST3 and Audio Unit plug-ins: Open window / Close window per unit in
+  the chain editor, `GET/POST /v1/fx/chains/{target}/units/{id}/plugin/window` (217 operations).
+  The window is shown by the engine helper as a floating panel; edits made in it are saved with
+  the chain. A plug-in whose window crashes the helper has its window disabled afterwards (audio
+  and parameters keep working; re-enable in Settings). Engine protocol 13. Tested off-screen with
+  test modules and three of Apple's units only; no window has been seen on screen.
+- Video on Linux (FFmpeg decoder and stills, container-tested) and Windows (Media Foundation
+  decoder, WIC stills; compiled in CI only). Video mixer about 8x faster: 2-6 ms per 1080p frame.
+- Windows shell: file dialog, video output window, shortcuts through the keymap (Mod = Ctrl;
+  AltGr and dead keys never trigger shortcuts), single-instance guard that hands files to the
+  running copy. Never run; manual test list in docs/SHELL-WINDOWS.md.
+- Linux shell: file dialog (portal, zenity or kdialog), video output window (checked under a
+  virtual display), pinch zoom, shortcuts for non-ASCII layouts. Untested on a real desktop.
 - Video decks, first slice (off by default): a clip or still per deck follows that deck's audio
   position, rate and direction, with a per-link offset and loop-or-hold; clips can be linked to
   tracks (`video-links.json`); a mixer blends up to four decks by video crossfader and faders with

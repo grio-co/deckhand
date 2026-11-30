@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -25,7 +26,9 @@
 
 #include "deckhand/app/capi.h"
 #include "deckhand/audio/engine.hpp"
+#include "dialogs.hpp"
 #include "renderer.hpp"
+#include "video_output.hpp"
 #include "window_icon.hpp"
 #include "text.hpp"
 
@@ -120,8 +123,9 @@ std::uint32_t modifiers(SDL_Keymod m) {
   return mods;
 }
 
-// The character a key types without modifiers (SDL keycodes of printable keys are their Unicode code points), else 0.
-uint32_t key_char(SDL_Keycode k) { return k >= 0x20 && k < 0x7F ? static_cast<uint32_t>(k) : 0; }
+// The character a key types without modifiers (SDL keycodes of printable keys are their Unicode code points, so layouts
+// with accented letters report them too), else 0 for keys that type nothing (arrows, F-keys, modifiers).
+uint32_t key_char(SDL_Keycode k) { return k >= 0x20 && k != 0x7F && k < SDLK_SCANCODE_MASK ? static_cast<uint32_t>(k) : 0; }
 
 int map_key(SDL_Keycode k) {
   switch (k) {
@@ -182,6 +186,86 @@ class AudioWatch {
   bool stop_ = false;
   std::atomic<bool> changed_{false};
   std::thread thread_;
+};
+
+// The window an event was meant for, or 0 for events that belong to no window (quit, audio devices ...).
+SDL_WindowID event_window(const SDL_Event& e) {
+  if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) return e.window.windowID;
+  switch (e.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: return e.key.windowID;
+    case SDL_EVENT_TEXT_INPUT: return e.text.windowID;
+    case SDL_EVENT_MOUSE_MOTION: return e.motion.windowID;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: return e.button.windowID;
+    case SDL_EVENT_MOUSE_WHEEL: return e.wheel.windowID;
+    case SDL_EVENT_DROP_FILE: return e.drop.windowID;
+    default: return 0;
+  }
+}
+
+// Optional self-test of the video output window, for headless runs (never on a real desktop by accident: it needs
+// DECKHAND_TEST_VIDEO). The value is a PNG path that receives a capture of the window. Driven from the frame loop:
+// open, present a 16:9 test picture, full screen on, Escape leaves it, close; prints one VIDEO-TEST line.
+struct VideoSelfTest {
+  bool active = false;
+  std::string png;
+  int step_frame = 0;
+  bool open_ok = false, present_ok = false, full_on = false, esc_ok = false, closed_ok = false;
+  bool dialog_returned = false;
+  int exit_code = 0;
+  bool finished = false;
+
+  void init() {
+    const char* v = std::getenv("DECKHAND_TEST_VIDEO");
+    if (!v || !*v) return;
+    active = true;
+    png = v;
+  }
+  void tick(const dh_platform& p, SDL_WindowID /*main_id*/) {
+    ++step_frame;
+    using namespace deckhand::shell;
+    if (step_frame == 5) {
+      open_ok = p.video_output_open(nullptr, 0) == 1 && p.video_output_is_open(nullptr) == 1;
+      const int w = 480, h = 360;  // 4:3 into a 16:9 window: pillar-boxed, black bars 120 px each side; left half red, right blue
+      std::vector<std::uint8_t> bgra(static_cast<std::size_t>(w) * h * 4);
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+          std::uint8_t* px = &bgra[(static_cast<std::size_t>(y) * w + x) * 4];
+          const bool left = x < w / 2;
+          px[0] = left ? 0 : 255;  // B
+          px[1] = static_cast<std::uint8_t>(y * 255 / h);  // G
+          px[2] = left ? 255 : 0;  // R
+          px[3] = 255;
+        }
+      if (!png.empty()) video_set_capture(png);
+      p.video_output_present(nullptr, bgra.data(), w, h, w * 4);
+      present_ok = true;
+    } else if (step_frame == 15) {
+      p.video_output_set_fullscreen(nullptr, 1);
+      full_on = p.video_output_is_fullscreen(nullptr) == 1;
+    } else if (step_frame == 25) {
+      SDL_Event k{};
+      k.type = SDL_EVENT_KEY_DOWN;
+      k.key.windowID = video_window_id();
+      k.key.key = SDLK_ESCAPE;
+      k.key.scancode = SDL_SCANCODE_ESCAPE;
+      k.key.down = true;
+      SDL_PushEvent(&k);
+    } else if (step_frame == 35) {
+      esc_ok = full_on && p.video_output_is_fullscreen(nullptr) == 0;
+      p.video_output_close(nullptr);
+      closed_ok = p.video_output_is_open(nullptr) == 0;
+      if (p.choose_file) {  // no portal and no zenity in a container: must come back false, not hang
+        char buf[512];
+        dialog_returned = !p.choose_file(nullptr, "Choose", buf, sizeof buf);
+      }
+      std::fprintf(stderr, "VIDEO-TEST open=%d present=%d fullscreen_on=%d escape_leaves=%d closed=%d dialog_cancelled=%d\n", open_ok,
+                   present_ok, full_on, esc_ok, closed_ok, dialog_returned);
+      exit_code = (open_ok && present_ok && closed_ok) ? 0 : 1;
+      finished = true;
+    }
+  }
 };
 
 struct Display {
@@ -271,8 +355,23 @@ int main(int argc, char** argv) {
   const fs::path exe_dir = executable_dir();
   const std::string data = data_dir(exe_dir);
   const std::string resources = resource_dir(exe_dir);
-  dh_platform platform{nullptr, &deckhand::shell::rasterise_text};
+  dh_platform platform{};
+  platform.rasterise_text = &deckhand::shell::rasterise_text;
   platform.request_quit = &request_quit;
+  platform.choose_file = &deckhand::shell::choose_file;
+  platform.choose_folder = &deckhand::shell::choose_folder;
+  platform.video_display_count = &deckhand::shell::video_display_count;
+  platform.video_output_open = &deckhand::shell::video_output_open;
+  platform.video_output_close = &deckhand::shell::video_output_close;
+  platform.video_output_is_open = &deckhand::shell::video_output_is_open;
+  platform.video_output_set_fullscreen = &deckhand::shell::video_output_set_fullscreen;
+  platform.video_output_is_fullscreen = &deckhand::shell::video_output_is_fullscreen;
+  platform.video_output_present = &deckhand::shell::video_output_present;
+  deckhand::shell::video_init(window, gl);
+  deckhand::shell::dialogs_init(window, [] { deckhand::shell::video_service(); });
+  const SDL_WindowID main_id = SDL_GetWindowID(window);
+  VideoSelfTest self_test;
+  self_test.init();
   dh_config config{};
   config.data_dir = data.c_str();
   config.resource_dir = resources.c_str();
@@ -323,6 +422,8 @@ int main(int argc, char** argv) {
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+      if (deckhand::shell::video_handle_event(e)) continue;
+      if (const SDL_WindowID target = event_window(e); target && target != main_id) continue;  // another window's leftovers
       switch (e.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:  // ask the core first: while a recording is running it shows a question instead
@@ -353,6 +454,11 @@ int main(int argc, char** argv) {
         case SDL_EVENT_MOUSE_WHEEL: {
           // Wheel notches are whole numbers; touchpads report fractions of one. Match the macOS 12 px per notch.
           const float unit = 12.0f * disp.scale;
+          // Many desktops report a touchpad pinch as Ctrl + a fractional scroll: send it as a pinch (smooth zoom).
+          if ((SDL_GetModState() & SDL_KMOD_CTRL) && e.wheel.y != 0.0f && e.wheel.y != std::floor(e.wheel.y)) {
+            dh_app_zoom(core, px(e.wheel.mouse_x), px(e.wheel.mouse_y), std::clamp(e.wheel.y * 0.05f, -0.5f, 0.5f));
+            break;
+          }
           dh_app_scroll(core, px(e.wheel.mouse_x), px(e.wheel.mouse_y), e.wheel.x * unit, e.wheel.y * unit);
           break;
         }
@@ -364,6 +470,18 @@ int main(int argc, char** argv) {
           if (key) dh_app_key(core, static_cast<dh_key>(key), modifiers(e.key.mod));
           break;
         }
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+        case SDL_EVENT_PINCH_BEGIN: break;
+        case SDL_EVENT_PINCH_UPDATE: {
+          // SDL reports the scale change since the last update (1 = none, above 1 spreads); the core wants the change as
+          // a signed fraction, as the macOS magnify event gives it. Zooms the waveform under the pointer.
+          float mx = 0, my = 0;
+          SDL_GetMouseState(&mx, &my);
+          dh_app_zoom(core, px(mx), px(my), std::clamp(e.pinch.scale - 1.0f, -0.5f, 1.0f));
+          break;
+        }
+        case SDL_EVENT_PINCH_END: break;
+#endif
         case SDL_EVENT_TEXT_INPUT:
           if (e.text.text && *e.text.text) dh_app_text(core, e.text.text);
           break;
@@ -375,8 +493,9 @@ int main(int argc, char** argv) {
     }
     if (g_quit_now || (quit_asked && dh_app_quit_confirmed(core))) running = false;
     if (!running) break;
+    deckhand::shell::video_service();
     if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
-      SDL_Delay(50);
+      SDL_Delay(deckhand::shell::video_is_open_now() ? 8 : 50);
       continue;
     }
 
@@ -391,6 +510,13 @@ int main(int argc, char** argv) {
     if (frame->wants_text_input) SDL_StartTextInput(window);
 
     ++frames;
+    if (self_test.active) {
+      self_test.tick(platform, main_id);
+      if (self_test.finished) {
+        exit_code = self_test.exit_code;
+        running = false;
+      }
+    }
     if (!opt.screenshot.empty() && frames >= opt.frames) {
       std::vector<std::uint8_t> rgba;
       if (!renderer.read_pixels(disp.w_px, disp.h_px, rgba) ||
@@ -404,6 +530,7 @@ int main(int argc, char** argv) {
     if (!vsync) SDL_Delay(16);
   }
 
+  deckhand::shell::video_shutdown();
   dh_app_destroy(core);
   SDL_GL_DestroyContext(gl);
   SDL_DestroyWindow(window);

@@ -46,7 +46,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
-      DPI change while running; no UI-level single-instance guard yet
+      DPI change while running; run the manual list in docs/SHELL-WINDOWS.md (dialogs, video window, shortcuts, single instance)
 - [x] Sync: passphrase encryption, tombstone clean-up (long-deleted details dropped at compaction)
 - [x] Sync: encrypted sync checked between a Mac and a Windows PC with test data (docs/SYNC.md)
 - [ ] Sync: passphrase encryption on iOS (no OpenSSL there);
@@ -54,7 +54,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Sync grid locks, smart playlists and the browser settings
 - [x] Reorder columns by dragging headers; pinch zoom on the waveform (macOS; not yet tried on a trackpad)
 - [x] Preview fades out when another replaces it; tests for the USB export glue
-- [ ] Preparation follow-ups: pinch zoom on Linux, check it on a Windows touchpad
+- [ ] Preparation follow-ups: try pinch zoom on a real Linux touchpad (Wayland may report scale cumulatively) and a Windows touchpad
 - [ ] Bluetooth MIDI pairing: try with a real device
 - [ ] Skins: port shaped and multi-window skins to the Windows and Linux shells (docs/SHELL-WINDOWS.md);
       drag tracks between windows; Window menu and shortcuts are untested; the `skull` skin exists (try it on
@@ -102,11 +102,11 @@ Performance
 - [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan (all unheard)
 - [ ] Timecode vinyl control (DVS): needs an audio interface with phono inputs to test
 - [x] MIDI learn, custom mappings (`.dhmap`), master output from the computer
-- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Linux change uncompiled; Windows on fixed keys)
+- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Windows keymap code never run)
 
 Visuals, lighting, recording
 - [~] Video decks: clips and stills follow the decks, four-layer mixer, macOS output window and panel (unseen;
-      only a generated test movie decoded; no decoder on Windows/Linux; no camera input; compositor speed at 1080p unmeasured)
+      only generated test movies decoded; Windows decoder and window never run; no camera input; rotation metadata ignored)
 - [~] Lighting: DMX output (Art-Net / sACN / serial) driven by beats and phrases (off by default; no real fixture or node tried)
 - [x] Mix recording
 - [~] Record from an analogue input (vinyl) with track splitting; export an edited track (synthetic audio and a fake
@@ -139,7 +139,7 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
       service; that database has no key data, so key stays with local analysis)
 - [~] Effect chains per deck/master/mic/sampler/stem bus with a chain editor and Audio Unit
       plug-ins on macOS, and VST3 plug-ins (unseen, unheard; only Apple's built-in units and test
-      modules loaded so far; no plug-in windows; VST3 on Windows/Linux compiled only)
+      modules loaded so far; plug-in windows on macOS never seen on screen; VST3 on Windows/Linux compiled only)
 - [~] Any controller: open `.dhmap` mappings and learn exist; ship mappings for common controllers
       from other makers (each untested until someone has the hardware)
 - [x] No paid tiers: recording, two-player preparation, filters and sync are in the one free build

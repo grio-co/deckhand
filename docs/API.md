@@ -241,6 +241,9 @@ A chain unit can be a hosted plug-in (macOS Audio Units; `GET /v1/fx/plugins` sa
   `name`, `loaded`, `error` and `param_count`; `GET .../units/{id}/plugin` lists the parameters (`index`, `name`, `unit`, `min`, `max`,
   `default`, `steps`, `values`, `norm` 0..1, `plain`, `text`). `PATCH .../units/{id}` accepts `"params": {"<index>": 0..1}` besides
   `on` and `wet`. Controls: `deckN.chain.insert_plugin[.pos]` (id as the request `text`), `deckN.chain.unit.pp<index>.<unit id>`.
+- `GET /v1/fx/chains/{target}/units/{id}/plugin/window` says whether a plug-in unit has its own window (`support` yes / maybe / no with `reason`) and its
+  state (`open`, `visible`, `width`, `height`, `resizable`); `POST` the same path with `{"open": true|false}` shows or closes it (macOS; elsewhere 409
+  with "plug-in windows are not available on this platform yet").
 - `GET /v1/effects` now lists, per effect, `tail`, `default_wet`, `default_param`, `default_beats` and `parameters` (field, label, default).
   Three effects joined: `tape_echo`, `beat_reverb`, `tape_stop`.
 - Named presets (chain plus plug-in states): `POST /v1/fx/chains/{target}/presets` `{"name"}` saves, `POST .../presets/load` loads

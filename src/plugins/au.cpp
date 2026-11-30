@@ -1,6 +1,7 @@
 // macOS Audio Unit backend (v2 component API through AudioToolbox; v3 units show up in the same enumeration and load
 // through AudioComponentInstanceNew). Effects only: aufx and aumf.
 #include "backend.hpp"
+#include "deckhand/plugins/editor.hpp"
 
 #if DH_PLUGINS_AU
 
@@ -13,7 +14,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 
 namespace deckhand::plugins {
 namespace {
@@ -80,6 +83,8 @@ AudioComponentDescription desc_of(const PluginInfo& i) {
 class AuInstance final : public PluginInstance {
  public:
   ~AuInstance() override {
+    detail::editor_release(this);  // the plug-in's window goes before the plug-in
+    drop_listener();
     if (unit_) {
       if (inited_) AudioUnitUninitialize(unit_);
       AudioComponentInstanceDispose(unit_);
@@ -140,6 +145,32 @@ class AuInstance final : public PluginInstance {
     abl_->mNumberBuffers = 2;
     read_params();
     return true;
+  }
+
+  EditorSupport editor_support(std::string* reason) const override { return au_editor_support(unit_, reason); }
+  std::unique_ptr<PluginEditor> create_editor(std::string* err) override { return au_make_editor(unit_, err); }
+  // Edits made in the plug-in's own window arrive as parameter events (AUParameterSet from the view); the values are read live
+  // from the unit (get_plain, save_state), so the listener only says "something changed". Coalesced to 10 Hz on the main run loop.
+  void set_edit_listener(std::function<void()> f) override {
+    drop_listener();
+    {
+      std::lock_guard<std::mutex> lk(listener_mx_);
+      listener_ = f ? std::make_shared<std::function<void()>>(std::move(f)) : nullptr;
+      if (!listener_) return;
+    }
+    if (AUEventListenerCreate(&AuInstance::event_cb, this, CFRunLoopGetMain(), kCFRunLoopDefaultMode, 0.1f, 0.1f, &evl_) != noErr) {
+      evl_ = nullptr;
+      return;
+    }
+    for (const ParamInfo& p : params_) {
+      AudioUnitEvent ev{};
+      ev.mEventType = kAudioUnitEvent_ParameterValueChange;
+      ev.mArgument.mParameter.mAudioUnit = unit_;
+      ev.mArgument.mParameter.mParameterID = p.id;
+      ev.mArgument.mParameter.mScope = kAudioUnitScope_Global;
+      ev.mArgument.mParameter.mElement = 0;
+      AUEventListenerAddEventType(evl_, this, &ev);
+    }
   }
 
   const PluginInfo& info() const override { return info_; }
@@ -362,6 +393,23 @@ class AuInstance final : public PluginInstance {
   }
 
  private:
+  static void event_cb(void* ref, void*, const AudioUnitEvent*, UInt64, AudioUnitParameterValue) {
+    auto* s = static_cast<AuInstance*>(ref);
+    std::shared_ptr<std::function<void()>> l;
+    {
+      std::lock_guard<std::mutex> lk(s->listener_mx_);
+      l = s->listener_;
+    }
+    if (l) (*l)();
+  }
+  void drop_listener() {
+    if (evl_) {
+      AUListenerDispose(evl_);
+      evl_ = nullptr;
+    }
+    std::lock_guard<std::mutex> lk(listener_mx_);
+    listener_ = nullptr;
+  }
   static OSStatus cb_beat_tempo(void* ref, Float64* beat, Float64* tempo) {
     auto* s = static_cast<AuInstance*>(ref);
     const double t = s->tr_tempo_.load(std::memory_order_relaxed);
@@ -496,6 +544,9 @@ class AuInstance final : public PluginInstance {
   std::atomic<bool> any_pending_{false};
   std::atomic<double> tr_tempo_{0}, tr_beat_{0}, cur_beat_{0};
   std::atomic<bool> tr_play_{false};
+  AUEventListenerRef evl_ = nullptr;
+  std::mutex listener_mx_;
+  std::shared_ptr<std::function<void()>> listener_;
 };
 
 }  // namespace

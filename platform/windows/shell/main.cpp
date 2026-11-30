@@ -29,17 +29,23 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "com.hpp"
 #include "deckhand/app/capi.h"
+#include "instance.hpp"
+#include "keys.hpp"
 #include "png.hpp"
 #include "renderer.hpp"
 #include "text.hpp"
+#include "video_output.hpp"
 
 namespace fs = std::filesystem;
 using deckhand::shell::Com;
 using deckhand::shell::Renderer;
+using deckhand::shell::SingleInstance;
+using deckhand::shell::VideoOutput;
 
 namespace {
 
@@ -201,6 +207,7 @@ struct ShellApp;
 ShellApp* g_shell = nullptr;
 
 bool choose_folder(void*, const char* title, char* out_path, std::uint32_t cap);
+bool choose_file(void*, const char* title, char* out_path, std::uint32_t cap);
 bool list_export_targets(void*, char* out, std::uint32_t cap);
 
 constexpr int kMinW = 1100, kMinH = 700;
@@ -220,22 +227,54 @@ struct ShellApp {
   std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
   wchar_t high_surrogate = 0;
   POINT last_click{0, 0};
+  deckhand::shell::KeyRouter keys;
+  bool in_frame = false;  // a modal dialog opened from inside dh_app_frame pumps WM_PAINT: never re-enter the core
+  bool shown = false;     // the main window has been shown (a second launch may bring it to the front)
+  int client_w = 0;
+  // Files handed over by a second launch ("A\tpath" deck A, "B\tpath" deck B, "F\tpath" no target); opened on the next frame.
+  std::vector<std::pair<char, std::string>> pending_open;
 
-  std::uint32_t modifiers() const {
-    std::uint32_t m = 0;
-    if (GetKeyState(VK_SHIFT) & 0x8000) m |= DH_MOD_SHIFT;
-    if (GetKeyState(VK_MENU) & 0x8000) m |= DH_MOD_ALT;
-    // Ctrl takes the role Command has on macOS.
-    if (GetKeyState(VK_CONTROL) & 0x8000) m |= DH_MOD_COMMAND | DH_MOD_CONTROL;
-    return m;
-  }
+  std::uint32_t modifiers() const { return deckhand::shell::current_modifiers().mods; }
   void sync_modifiers() { dh_app_modifiers(core, modifiers()); }
 
+  // A second launch (see instance.hpp): remember its files and come to the front.
+  void on_launch_payload(const std::string& payload) {
+    std::size_t at = 0;
+    while (at < payload.size()) {
+      std::size_t nl = payload.find('\n', at);
+      if (nl == std::string::npos) nl = payload.size();
+      if (nl > at + 2 && payload[at + 1] == '\t') pending_open.emplace_back(payload[at], payload.substr(at + 2, nl - at - 2));
+      at = nl + 1;
+    }
+    if (shown && hwnd) {
+      if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+      SetForegroundWindow(hwnd);
+    }
+  }
+
+  void open_pending() {
+    for (const auto& item : pending_open) {
+      const float y = 100.0f * scale;
+      if (item.first == 'A') dh_app_open_file(core, item.second.c_str(), 10.0f * scale, y);
+      else if (item.first == 'B') dh_app_open_file(core, item.second.c_str(), static_cast<float>(client_w - 10), y);
+      else dh_app_open_file(core, item.second.c_str(), -1.0f, -1.0f);
+    }
+    pending_open.clear();
+  }
+
   void frame() {
+    if (in_frame || !core) return;
+    struct Flag {
+      bool& b;
+      explicit Flag(bool& v) : b(v) { b = true; }
+      ~Flag() { b = false; }
+    } flag(in_frame);
     RECT rc{};
     GetClientRect(hwnd, &rc);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w < 1 || h < 1 || minimized) return;
+    client_w = w;
+    open_pending();
     renderer.resize(w, h);
     dh_app_set_display(core, static_cast<float>(w), static_cast<float>(h), scale, 0, 0, 0, 0);
     const auto now = std::chrono::steady_clock::now();
@@ -379,22 +418,33 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     msg == WM_MOUSEWHEEL ? amount : 0.0f);
       return 0;
     }
-    case WM_KEYDOWN: {
-      s->sync_modifiers();
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+      const bool alt = (lp & (1 << 29)) != 0;
+      if (msg == WM_SYSKEYDOWN && wp == VK_F4 && alt) break;  // Alt+F4 closes the window (WM_CLOSE asks the core)
+      // The app's keyboard shortcuts first (keymap, docs/SHORTCUTS.md); the core declines while a text field has the keyboard.
+      if (s->keys.key_down(s->core, hwnd, wp, lp)) return 0;
       const int key = map_key(wp);
       if (key) {
         dh_app_key(s->core, static_cast<dh_key>(key), s->modifiers());
         return 0;
       }
+      if (msg == WM_SYSKEYDOWN && !alt) return 0;  // F10 alone must not open the system menu
       break;
     }
     case WM_KEYUP:
-    case WM_SYSKEYUP: s->sync_modifiers(); break;
-    case WM_SYSKEYDOWN: s->sync_modifiers(); break;
-    case WM_KILLFOCUS:
-      dh_app_modifiers(s->core, 0);
+    case WM_SYSKEYUP:
+      s->keys.key_up(s->core, wp, lp);
+      if (msg == WM_SYSKEYUP && (wp == VK_MENU || wp == VK_F10)) return 0;  // a lone Alt or F10 must not activate the system menu
       break;
+    case WM_SYSCHAR:
+      if (wp != VK_SPACE) return 0;  // Alt+letter that no shortcut took: no beep (Alt+Space keeps the system menu)
+      break;
+    case WM_DEADCHAR:
+    case WM_SYSDEADCHAR: s->keys.dead_char(); return 0;
+    case WM_KILLFOCUS: s->keys.release_all(s->core); break;  // a held cue must not stay down
     case WM_CHAR: {
+      s->keys.char_seen();
       const wchar_t c = static_cast<wchar_t>(wp);
       if (c < 0x20 || c == 0x7F) return 0;  // Enter, Tab, Backspace, Ctrl+letter arrive as keys, not text
       if (IS_HIGH_SURROGATE(c)) {
@@ -450,12 +500,16 @@ bool copy_out(const std::string& s, char* out, std::uint32_t cap) {
   return true;
 }
 
-bool choose_folder(void*, const char* title, char* out_path, std::uint32_t cap) {
+// One item (a folder or a file) from the system's open dialog; the path comes back as UTF-8. False when cancelled or on error.
+bool pick_item(const char* title, bool folder, char* out_path, std::uint32_t cap) {
+  if (!out_path || cap == 0) return false;
   Com<IFileOpenDialog> dialog;
   if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, dialog.put_void()))) return false;
   DWORD options = 0;
   dialog->GetOptions(&options);
-  dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+  options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+  options |= folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
+  dialog->SetOptions(options);
   if (title && *title) dialog->SetTitle(widen(title).c_str());
   if (FAILED(dialog->Show(g_shell ? g_shell->hwnd : nullptr))) return false;  // cancelled
   Com<IShellItem> item;
@@ -465,6 +519,20 @@ bool choose_folder(void*, const char* title, char* out_path, std::uint32_t cap) 
   const bool ok = copy_out(narrow(path), out_path, cap);
   CoTaskMemFree(path);
   return ok;
+}
+
+bool choose_folder(void*, const char* title, char* out_path, std::uint32_t cap) { return pick_item(title, true, out_path, cap); }
+bool choose_file(void*, const char* title, char* out_path, std::uint32_t cap) { return pick_item(title, false, out_path, cap); }
+
+// The video output window (video_output.hpp): the callbacks may run on any thread.
+int video_display_count(void*) { return VideoOutput::instance().display_count(); }
+int video_output_open(void*, int display_index) { return VideoOutput::instance().open(display_index); }
+void video_output_close(void*) { VideoOutput::instance().close(); }
+int video_output_is_open(void*) { return VideoOutput::instance().is_open(); }
+void video_output_set_fullscreen(void*, int on) { VideoOutput::instance().set_fullscreen(on); }
+int video_output_is_fullscreen(void*) { return VideoOutput::instance().is_fullscreen(); }
+void video_output_present(void*, const std::uint8_t* bgra, int width, int height, int stride_bytes) {
+  VideoOutput::instance().present(bgra, width, height, stride_bytes);
 }
 
 // Removable drives, and fixed drives other than the one Windows runs from (external SSDs and many USB sticks report
@@ -529,6 +597,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   const std::string resources = resource_dir(exe_dir);
   const bool offscreen = !opt.screenshot.empty();
 
+  // One window per data folder: a second launch hands its files to the first and leaves (instance.hpp).
+  SingleInstance single;
+  if (!offscreen) {
+    std::string payload = SingleInstance::payload_magic();
+    auto add = [&payload](char tag, const std::string& file) {
+      if (file.empty()) return;
+      std::error_code ec;
+      const fs::path absolute = fs::absolute(path_from_utf8(file), ec);  // the first instance has another working folder
+      payload += tag;
+      payload += '\t';
+      payload += ec ? file : path_to_utf8(absolute);
+      payload += '\n';
+    };
+    add('A', opt.deck_a);
+    add('B', opt.deck_b);
+    for (const auto& f : opt.files) add('F', f);
+    if (single.acquire(data, payload) == SingleInstance::Result::Forwarded) return 0;
+  }
+
   ShellApp ui;
   g_shell = &ui;
   dh_platform platform{};
@@ -536,6 +623,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   platform.choose_folder = &choose_folder;
   platform.list_export_targets = &list_export_targets;
   platform.request_quit = &request_quit;
+  platform.choose_file = &choose_file;
+  platform.video_display_count = &video_display_count;
+  platform.video_output_open = &video_output_open;
+  platform.video_output_close = &video_output_close;
+  platform.video_output_is_open = &video_output_is_open;
+  platform.video_output_set_fullscreen = &video_output_set_fullscreen;
+  platform.video_output_is_fullscreen = &video_output_is_fullscreen;
+  platform.video_output_present = &video_output_present;
   dh_config config{};
   config.data_dir = data.c_str();
   config.resource_dir = resources.c_str();
@@ -592,6 +687,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
       show_error(L"DeckHand needs Direct3D 11 (a DirectX 10 or newer graphics adapter).\n\n" + widen(ui.renderer.error()));
       return 1;
     }
+    VideoOutput::instance().init(instance, wc.hIcon);
+    // Open for a second launch from here on; what it sends waits in ui.pending_open until the core exists.
+    single.listen(instance, [&ui](const std::string& payload) { ui.on_launch_payload(payload); });
   }
 
   platform.user = nullptr;
@@ -604,6 +702,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     return 1;
   }
   dh_app_set_display(ui.core, static_cast<float>(client_w), static_cast<float>(client_h), ui.scale, 0, 0, 0, 0);
+  VideoOutput::instance().set_core(ui.core);
 
   // --deck-a / --deck-b load a track at launch by dropping it on that half; bare files open without a target.
   if (!opt.deck_a.empty()) dh_app_open_file(ui.core, opt.deck_a.c_str(), 10.0f * ui.scale, 100.0f * ui.scale);
@@ -632,6 +731,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
   } else {
     ShowWindow(ui.hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
+    ui.shown = true;
     UpdateWindow(ui.hwnd);
     bool running = true;
     while (running) {
@@ -658,6 +758,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
   }
 
+  VideoOutput::instance().shutdown();  // the video window never outlives the core
   dh_app_destroy(ui.core);
   ui.core = nullptr;
   g_shell = nullptr;

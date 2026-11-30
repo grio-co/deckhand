@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -20,6 +21,7 @@
 #include <unordered_map>
 
 #include "backend.hpp"
+#include "deckhand/plugins/editor.hpp"
 #include "deckhand/plugins/vst3.hpp"
 
 #if DH_PLUGINS_VST3
@@ -801,9 +803,112 @@ namespace {
 
 constexpr int kOutQueues = 64;
 
+#if defined(__APPLE__)
+// ---- the plug-in's window (IPlugView) ------------------------------------------------------------------------------------
+// Main thread only (PluginEditor contract). The view comes from the edit controller (createView("editor")); the window
+// layer supplies the NSView it goes into. The frame object answers resizeView.
+class Vst3Editor;
+struct Vst3Frame {
+  Steinberg_IPlugFrameVtbl* lpVtbl;
+  std::atomic<int> rc{1};
+  Vst3Editor* owner = nullptr;
+};
+Steinberg_tresult DH_STD fr_qi(void* s, const Steinberg_TUID iid, void** obj) {
+  if (iid_is(iid, Steinberg_FUnknown_iid) || iid_is(iid, Steinberg_IPlugFrame_iid)) {
+    ++static_cast<Vst3Frame*>(s)->rc;
+    *obj = s;
+    return Steinberg_kResultOk;
+  }
+  *obj = nullptr;
+  return Steinberg_kNoInterface;
+}
+Steinberg_uint32 DH_STD fr_add(void* s) { return (Steinberg_uint32)++static_cast<Vst3Frame*>(s)->rc; }
+Steinberg_uint32 DH_STD fr_rel(void* s) { return (Steinberg_uint32)--static_cast<Vst3Frame*>(s)->rc; }  // owned by the editor, never freed here
+Steinberg_tresult DH_STD fr_resize(void* s, Steinberg_IPlugView* view, Steinberg_ViewRect* r);
+Steinberg_IPlugFrameVtbl g_frame_vt = {&fr_qi, &fr_add, &fr_rel, &fr_resize};
+
+class Vst3Editor final : public PluginEditor {
+ public:
+  explicit Vst3Editor(Steinberg_IPlugView* view) : view_(view) {
+    frame_.lpVtbl = &g_frame_vt;
+    frame_.owner = this;
+    Steinberg_ViewRect r{};
+    if (view_->lpVtbl->getSize(view_, &r) == Steinberg_kResultOk) size_ = {r.right - r.left, r.bottom - r.top};
+    can_resize_ = view_->lpVtbl->canResize(view_) == Steinberg_kResultTrue;
+  }
+  ~Vst3Editor() override { close(); }
+
+  bool attach(void* parent, std::string* err) override {
+    if (!view_) return false;
+    view_->lpVtbl->setFrame(view_, reinterpret_cast<Steinberg_IPlugFrame*>(&frame_));
+    frame_set_ = true;
+    if (view_->lpVtbl->attached(view_, parent, Steinberg_kPlatformTypeNSView) != Steinberg_kResultOk) {
+      if (err) *err = "the plug-in refused to attach its view";
+      return false;
+    }
+    attached_ = true;
+    Steinberg_ViewRect r{};
+    if (view_->lpVtbl->getSize(view_, &r) == Steinberg_kResultOk) size_ = {r.right - r.left, r.bottom - r.top};
+    return true;
+  }
+  EditorSize size() const override { return size_; }
+  bool resizable() const override { return can_resize_; }
+  EditorSize constrain(EditorSize want) override {
+    if (!view_ || !can_resize_) return size_;
+    Steinberg_ViewRect r{0, 0, want.width, want.height};
+    if (view_->lpVtbl->checkSizeConstraint(view_, &r) != Steinberg_kResultOk) return want;
+    return {r.right - r.left, r.bottom - r.top};
+  }
+  void host_resized(EditorSize s) override {
+    if (!view_ || !attached_) return;
+    Steinberg_ViewRect r{0, 0, s.width, s.height};
+    view_->lpVtbl->onSize(view_, &r);
+    size_ = s;
+  }
+  void close() override {
+    if (!view_) return;
+    if (attached_) view_->lpVtbl->removed(view_);
+    attached_ = false;
+    if (frame_set_) view_->lpVtbl->setFrame(view_, nullptr);
+    frame_set_ = false;
+    view_->lpVtbl->release(view_);
+    view_ = nullptr;
+  }
+
+  // IPlugFrame::resizeView
+  Steinberg_tresult plugin_resized(const Steinberg_ViewRect& r) {
+    const EditorSize want{r.right - r.left, r.bottom - r.top};
+    if (want.width <= 0 || want.height <= 0) return Steinberg_kInvalidArgument;
+    EditorSize got = want;
+    if (on_plugin_resize) got = on_plugin_resize(want);
+    size_ = got;
+    if (view_ && attached_) {
+      Steinberg_ViewRect n{0, 0, got.width, got.height};
+      view_->lpVtbl->onSize(view_, &n);  // the host tells the view the size it ended up with
+    }
+    return Steinberg_kResultOk;
+  }
+  Steinberg_IPlugView* view() const { return view_; }
+
+ private:
+  Steinberg_IPlugView* view_ = nullptr;
+  Vst3Frame frame_;
+  EditorSize size_{};
+  bool can_resize_ = false, attached_ = false, frame_set_ = false;
+};
+Steinberg_tresult DH_STD fr_resize(void* s, Steinberg_IPlugView* view, Steinberg_ViewRect* r) {
+  Vst3Editor* e = static_cast<Vst3Frame*>(s)->owner;
+  if (!e || !r || (view && e->view() && view != e->view())) return Steinberg_kInvalidArgument;
+  return e->plugin_resized(*r);
+}
+#endif
+
 class Vst3Instance final : public PluginInstance, public HandlerSink {
  public:
-  ~Vst3Instance() override { close(); }
+  ~Vst3Instance() override {
+    detail::editor_release(this);  // the plug-in's window goes before the plug-in
+    close();
+  }
 
   bool open(const PluginInfo& info, double sr, int max_block, std::string* err);
 
@@ -883,6 +988,42 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
     return processed_.load(std::memory_order_relaxed);
   }
 
+  EditorSupport editor_support(std::string* reason) const override {
+#if defined(__APPLE__)
+    if (ctrl_) return EditorSupport::Maybe;  // createView is a main-thread call: the answer comes with the first open
+    if (reason) *reason = "this plug-in has no edit controller";
+    return EditorSupport::No;
+#else
+    return PluginInstance::editor_support(reason);
+#endif
+  }
+  std::unique_ptr<PluginEditor> create_editor(std::string* err) override {
+#if defined(__APPLE__)
+    if (!ctrl_) {
+      if (err) *err = "this plug-in has no window";
+      return nullptr;
+    }
+    Steinberg_IPlugView* v = ctrl_->lpVtbl->createView(ctrl_, "editor");
+    if (!v) {
+      if (err) *err = "this plug-in has no window";
+      return nullptr;
+    }
+    if (v->lpVtbl->isPlatformTypeSupported(v, Steinberg_kPlatformTypeNSView) != Steinberg_kResultTrue) {
+      v->lpVtbl->release(v);
+      if (err) *err = "this plug-in's window does not support macOS";
+      return nullptr;
+    }
+    return std::make_unique<Vst3Editor>(v);
+#else
+    return PluginInstance::create_editor(err);
+#endif
+  }
+  void set_edit_listener(std::function<void()> f) override {
+    auto p = f ? std::make_shared<std::function<void()>>(std::move(f)) : nullptr;
+    std::lock_guard<std::mutex> lk(listener_mx_);
+    listener_ = std::move(p);
+  }
+
   // HandlerSink (controller -> host, any thread)
   void on_perform_edit(std::uint32_t id, double norm) override {
     const int i = param_index(id);
@@ -890,6 +1031,12 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
     cur_[(std::size_t)i].store(norm < 0 ? 0 : norm > 1 ? 1 : norm, std::memory_order_relaxed);
     dirty_[(std::size_t)i].store(1, std::memory_order_release);
     any_dirty_.store(true, std::memory_order_release);
+    std::shared_ptr<std::function<void()>> l;
+    {
+      std::lock_guard<std::mutex> lk(listener_mx_);
+      l = listener_;
+    }
+    if (l) (*l)();
   }
   void on_restart(std::int32_t flags) override {
     if (flags & Steinberg_Vst_RestartFlags_kParamValuesChanged) reread_.store(true, std::memory_order_relaxed);
@@ -922,6 +1069,9 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
 
   std::atomic<bool> bypass_{false};
   std::atomic<std::uint64_t> errors_{0};
+  std::mutex proc_mx_;  // process() only try-locks it (a busy lock = this block passes through); flush_params() holds it
+  std::mutex listener_mx_;
+  std::shared_ptr<std::function<void()>> listener_;
 
   // process-side state (audio thread only after open)
   std::vector<float> ibuf_[2], obuf_[2];
@@ -1186,6 +1336,12 @@ int Vst3Instance::run_block(const float* const* in, float* const* out, int n) {
 }
 
 void Vst3Instance::process(const float* const* in, float* const* out, int frames) {
+  std::unique_lock<std::mutex> plk(proc_mx_, std::try_to_lock);
+  if (!plk.owns_lock()) {  // a parameter flush from another thread is in flight: pass this block through, never wait
+    for (int c = 0; c < 2; ++c)
+      if (out[c] != in[c]) std::memmove(out[c], in[c], (std::size_t)frames * sizeof(float));
+    return;
+  }
   int done = 0;
   while (done < frames) {
     const int n = std::min(frames - done, max_block_);
@@ -1208,6 +1364,8 @@ void Vst3Instance::process(const float* const* in, float* const* out, int frames
 void Vst3Instance::flush_params() {
   sync_controller();
   if (!proc_ || !any_dirty_.load(std::memory_order_acquire)) return;
+  std::lock_guard<std::mutex> plk(proc_mx_);
+  if (!any_dirty_.load(std::memory_order_acquire)) return;
   // A process call with no samples carries parameter changes to the processor (the documented flush).
   in_changes_->clear();
   any_dirty_.store(false, std::memory_order_release);
@@ -1247,7 +1405,7 @@ constexpr char kMagic[4] = {'D', 'H', 'V', '3'};
 // Blob: "DHV3", version 1, component state (length + bytes), controller state (length + bytes; 0 = none).
 bool Vst3Instance::save_state(std::vector<std::uint8_t>& out) {
   if (!comp_) return false;
-  sync_controller();
+  flush_params();  // edits made in the plug-in's window reach the processor, so its state carries them even while the unit is idle
   MemStream cs, ks;
   if (comp_->lpVtbl->getState(comp_, reinterpret_cast<Steinberg_IBStream*>(&cs)) != Steinberg_kResultOk) return false;
   if (ctrl_ && separate_ctrl_) {

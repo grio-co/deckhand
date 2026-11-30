@@ -965,6 +965,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   int chain_pinfo_unit_ = -1, chain_pinfo_target_ = -1;
   double chain_pinfo_at_ = 0;
   bool chain_pinfo_dirty_ = false;
+  std::atomic<bool> editor_refresh_{false};  // a plug-in window opened / closed / was edited (any thread): re-read the unit's info
   std::vector<std::string> chain_presets_cache_;
   // trash / history panel
   int trash_tab_ = 0;  // 0 trash, 1 history of the selected track, 2 recent edits

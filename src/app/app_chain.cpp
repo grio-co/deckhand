@@ -308,11 +308,13 @@ void App::draw_chain_panel(const Rect& m) {
         return ch;
       };
       double nv = 0;
-      dl_.text(rx, cy + 2, skin_->fit(u->kind == EffectKind::Plugin && !chain_pinfo_.name.empty() ? chain_pinfo_.name : (info ? fx_name(*info) : ""), 14, 1, rwid), 14, th.text, Align::Left, rwid, 1);
+      dl_.text(rx, cy + 2, skin_->fit(u->kind == EffectKind::Plugin && !chain_pinfo_.name.empty() ? chain_pinfo_.name : (info ? fx_name(*info) : ""), 14, 1, rwid * 0.5f), 14, th.text, Align::Left, rwid * 0.5f, 1);
+      const float title_y = cy;
       cy += 28;
       if (row(T("chain.wet"), u->wet, 1, percent(u->wet), nv)) set_field(FxField::Wet, nv);
       if (u->kind == EffectKind::Plugin) {
         const double now = now_;
+        if (editor_refresh_.exchange(false)) chain_pinfo_at_ = -1e9;
         if (chain_pinfo_unit_ != u->id || chain_pinfo_target_ != chain_target_ || (chain_pinfo_dirty_ && now - chain_pinfo_at_ > 0.15) || now - chain_pinfo_at_ > 2.0) {
           PluginOp op;
           op.target = chain_target_;
@@ -331,6 +333,24 @@ void App::draw_chain_panel(const Rect& m) {
           chain_pinfo_target_ = chain_target_;
           chain_pinfo_at_ = now;
           chain_pinfo_dirty_ = false;
+        }
+        // the plug-in's own window ("yes": it has one, "maybe": it may; "no": only the generic list below)
+        if (chain_pinfo_.loaded && chain_pinfo_.editor != "no") {
+          const bool open = chain_pinfo_.editor_open;
+          if (ui_button({rx + rwid - 170, title_y, 170, 24}, T(open ? "chain.window_close" : "chain.window_open"), open)) {
+            PluginOp wop;
+            wop.kind = open ? PluginOpKind::EditorClose : PluginOpKind::EditorOpen;
+            wop.target = chain_target_;
+            wop.id = u->id;
+            PluginOpResult wr;
+            if (!engine_->plugin_op(wop, wr)) status_note_ = T("chain.window_error", {{"message", wr.error}});
+            chain_pinfo_dirty_ = true;
+            chain_pinfo_at_ = -1e9;
+          }
+          if (chain_pinfo_.editor == "maybe")
+            dl_.text(rx + rwid - 170 - 4, title_y + 5, T("chain.window_maybe"), 11, th.dim, Align::Right);
+        } else if (chain_pinfo_.loaded) {
+          dl_.text(rx + rwid, title_y + 5, skin_->fit(T("chain.window_none", {{"reason", chain_pinfo_.editor_reason}}), 11, 0, rwid * 0.5f), 11, th.dim, Align::Right);
         }
         if (!chain_pinfo_.loaded) {
           dl_.text(rx, cy + 4, skin_->fit(T("chain.plugin_error", {{"message", chain_pinfo_.error}}), 11, 0, rwid), 11, th.warn, Align::Left, rwid);

@@ -323,7 +323,7 @@ int main() {
       Command out;
       return ipc::validate_command(w, out);
     };
-    CHECK(ipc::kProtocolVersion == 12);
+    CHECK(ipc::kProtocolVersion >= 12);  // the mixer ops arrived with 12
     CHECK(ok(Op::MixerSetting, 0, 2) && ok(Op::MixerSetting, static_cast<int>(mx::MixerField::Count) - 1, 12));
     CHECK(!ok(Op::MixerSetting, static_cast<int>(mx::MixerField::Count), 1) && !ok(Op::MixerSetting, -1, 1) && !ok(Op::MixerSetting, 0, std::nanf("")));
     CHECK(ok(Op::MixRamp, 0, 0.5f, 1000) && ok(Op::MixRamp, 1 | (1 << 8), 0.0f, 0));

@@ -11,7 +11,7 @@ platform files (`platform/linux/decoder_linux.cpp`, `midi_linux.cpp`). The audio
 |---|---|---|---|
 | Toolchain | `build-essential cmake ninja-build pkg-config` | `gcc-c++ cmake ninja-build pkgconf-pkg-config` | `base-devel cmake ninja` |
 | OpenSSL (API server, sync and the library database's encryption) | `libssl-dev` | `openssl-devel` | `openssl` |
-| FFmpeg (decoding) | `libavformat-dev libavcodec-dev libavutil-dev libswresample-dev` | `ffmpeg-free-devel` (or RPM Fusion `ffmpeg-devel`) | `ffmpeg` |
+| FFmpeg (decoding) | `libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libswscale-dev` | `ffmpeg-free-devel` (or RPM Fusion `ffmpeg-devel`) | `ffmpeg` |
 | ALSA (MIDI) | `libasound2-dev` | `alsa-lib-devel` | `alsa-lib` |
 | Text | `libpango1.0-dev libcairo2-dev` | `pango-devel cairo-devel` | `pango cairo` |
 | Window and input | `libsdl3-dev` (Debian 13, Ubuntu 25.04 and later) | `SDL3-devel` | `sdl3` |
@@ -95,6 +95,76 @@ folder, so the music keeps playing if the window crashes or hangs, and a restart
 * The shell reports the held modifier keys with `dh_app_modifiers` (before pointer and key events, and cleared when
   the window loses focus), so Shift gives fine control on knobs and faders and Shift-click stops a sampler slot.
 
+## Shell features (file dialogs, video output, pinch, shortcuts)
+
+* **File and folder pickers** (`choose_file`, `choose_folder`): SDL3's dialog API (`platform/linux/shell/dialogs.cpp`), which
+  uses the XDG desktop portal when there is one and falls back to zenity or kdialog. The call is modal for the core: it shows the
+  dialog and keeps pumping SDL events until it is answered. No portal and no helper = the call returns "cancelled" (the user types
+  the path).
+* **Video output window** (`video_*`, `platform/linux/shell/video_output.cpp`): a second SDL window with an `SDL_Renderer`
+  (GPU, else software) showing the BGRA picture aspect-fitted with black bars. Opened only by the explicit action, on the chosen
+  display (index in `SDL_GetDisplays` order), full screen through `SDL_SetWindowFullscreen` (borderless desktop mode), Escape
+  leaves full screen, a double-click toggles it, and closing the window closes the output (never the app). Callbacks may come from
+  any thread: `present` copies the frame and the UI thread draws the newest one each loop turn; open, close and full screen wait
+  (at most 3 s) for the UI thread. The picture is drawn without vertical sync (the main window's swap paces the loop), so a
+  very fast display may show slight tearing on X11.
+* **Pinch zoom** on the waveform: SDL 3.4's `SDL_EVENT_PINCH_*` (Wayland compositors with pointer-gestures, macOS-style
+  trackpads) go to `dh_app_zoom` as scale-1 around the pointer. Desktops that report a touchpad pinch as Ctrl plus a fractional
+  scroll (most X11 setups) are turned into the same call; a Ctrl + whole-notch wheel still zooms by steps as before.
+* **Shortcuts**: every key down and up goes to `dh_app_key_event` with the USB HID usage (SDL3 scancode), the unmodified
+  character (any Unicode, so accented layouts work) and the modifiers; Ctrl and Super both count as Command. Keys the keymap
+  does not take go on to `dh_app_key` (arrows, Enter, Escape, Backspace, Tab) and text input. Focus loss releases held keys.
+
+### Headless check
+
+`platform/linux/tests/video-check.sh BUILD_DIR OUT_DIR` (needs `xvfb-run`; run in the container) starts the shell with
+`DECKHAND_TEST_VIDEO=<png>`: it opens the video window, presents a 4:3 test picture, turns full screen on, sends Escape to the
+window, closes it, calls `choose_file` and prints one `VIDEO-TEST` line; the PNG is a capture of the window (red left half,
+blue right half, black bars 120 px wide each side). The hook is a test aid only: nothing happens without that variable.
+
+### Manual test list (real desktops)
+
+1. File dialog: Settings > Video (or any "Choose..." button): the native dialog opens modal to the window, a picked path
+   (including non-ASCII and spaces) arrives intact, Cancel leaves the field unchanged. Try GNOME and KDE portals, and a bare
+   X11 window manager with zenity.
+2. Video window: nothing opens until the user turns video on and presses the open action. It opens on the chosen display
+   (two monitors: pick the second), shows a loaded music video with correct colours (red and blue not swapped) and aspect
+   (resize the window to wide and tall shapes), full screen toggles from the app and by double-click, Escape leaves full screen,
+   closing the window leaves the app running, reopening works, and quitting the app with the window open exits cleanly.
+3. Video window under Wayland: full screen and display choice (a compositor may place windows itself; note what happens).
+4. Pinch: with a touchpad, a pinch over a waveform zooms it around the pointer, smoothly and in the right direction on X11
+   and on Wayland; a pinch elsewhere does nothing harmful; the mouse wheel over a waveform still zooms by steps.
+5. Shortcuts: play/pause, cue (hold), hot cues, loop keys, a rebound key from the keymap panel, a key while a text field has
+   focus (it types), a non-US layout (AZERTY, German), Ctrl+key and Super+key, and alt-tab away while a cue key is held (the
+   cue must release).
+6. Drag and drop, HiDPI/fractional scaling, and a second monitor with a different scale for the video window.
+
+## Shaped and multi-window skins (not implemented: design note)
+
+The Linux shell does not call `dh_app_set_capabilities`, so skins draw into the one rectangular window (SHELL-WINDOWS.md). Plan:
+
+* Capability probing at start: `DH_CAP_TRANSPARENT` only when a probe window created with `SDL_WINDOW_TRANSPARENT` reports
+  an alpha framebuffer (`SDL_GetWindowFlags`, and on X11 an ARGB visual is present: no compositor = no ARGB, so no
+  announcement and the rectangular fallback stays); `DH_CAP_MULTI_WINDOW` on X11 and on Wayland only for compositors that
+  honour client positions (XWayland: `SDL_VIDEODRIVER=x11`); `DH_CAP_CLICK_THROUGH` where `SDL_SetWindowShape` or an input
+  region works.
+* One `SDL_Window` per `dh_window_info` (borderless, transparent, `SDL_WINDOW_ALWAYS_ON_TOP` for floating, utility/modal
+  parent for modules and pop-ups), GL contexts created with `SDL_GL_SHARE_WITH_CURRENT_CONTEXT` so the one texture
+  namespace is shared. VAOs and the vertex/index buffers are not shared between contexts, so `Renderer` has to split into a
+  shared texture table plus a small per-window pipeline object (program, VAO, buffers); the per-frame order is
+  `dh_app_begin_frame`, `dh_app_windows`, per window `dh_app_window_display` and `dh_app_window_frame`, `dh_app_end_frame`
+  (apply uploads once, on any context), then render each window with its clear colour (alpha 0 when transparent) and
+  premultiplied blending.
+* Input: events carry `windowID`, so pointer, wheel, pinch and drops go to the `dh_app_window_*` call of that window (the
+  shell already ignores events from windows that are not the main one). Shaped windows call `dh_app_hit_test` on every move;
+  `NONE` flips the window's input shape (`SDL_SetWindowShape` with a mask sampled from the hit test when the size changes,
+  or `SDL_SetWindowHitTest` returning `SDL_HITTEST_NORMAL`) so the click reaches the window behind; `DRAG` and `RESIZE` run
+  `dh_app_window_drag` from mouse events with the pointer's desktop position (`SDL_GetGlobalMouseState`, X11 and XWayland
+  only; Wayland has no global pointer, so there the core drag is replaced by `SDL_HITTEST_DRAGGABLE` and group moves are lost).
+* Window events: `SDL_EVENT_WINDOW_MOVED/RESIZED/FOCUS_*/CLOSE_REQUESTED/MINIMIZED` map to `dh_app_window_event`; apply
+  `move_seq` changes with `SDL_SetWindowPosition/Size`; clamp to `SDL_GetDisplayBounds`.
+* No new capi calls are needed. Useful additions to propose: none required.
+
 ## Design choices
 
 * **Windowing: SDL3** (zlib licence) covers X11 and Wayland, HiDPI, text input, drag and drop and OpenGL
@@ -109,7 +179,7 @@ folder, so the music keeps playing if the window crashes or hangs, and a restart
   defined (it stays on macOS), so miniaudio `dlopen`s PulseAudio (PipeWire's pulse server included), ALSA and
   JACK when the output opens. The binary needs no audio library at build or load time and works on any
   system that has one of them.
-* **Decoding: FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, dynamic): MP3, AAC/M4A, FLAC, WAV,
+* **Decoding: FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, dynamic; `libswscale` for the video decks, which decode video files and still pictures with the same libraries): MP3, AAC/M4A, FLAC, WAV,
   AIFF, Ogg Vorbis, Opus. Output is interleaved stereo float at the file's own sample rate; mono is
   duplicated.
 * **MIDI: ALSA sequencer.** Every readable port of every other client is subscribed; hot-plug follows the
@@ -132,7 +202,7 @@ which explains portable mode (an empty file `bin/portable`; data then lives in `
 
 The tarball is **not** a static or self-contained build and not an AppImage: it is linked against the build
 machine's shared libraries (Ubuntu 24.04 in the Docker build) and needs these from the distribution: SDL3 (3.2+),
-Pango, PangoCairo and Cairo, FFmpeg's `libavformat`/`libavcodec`/`libavutil`/`libswresample` (same major version as
+Pango, PangoCairo and Cairo, FFmpeg's `libavformat`/`libavcodec`/`libavutil`/`libswresample`/`libswscale` (same major version as
 at build time), `libasound2`, OpenSSL 3 (`libssl3`) and the C++ runtime; Noto fonts at run time. Audio
 backends are opened with `dlopen` (PulseAudio/PipeWire, ALSA, JACK). The packaging script prints the exact `ldd` list.
 A distribution-independent AppImage or Flatpak, and `.deb`/`.rpm` packages, are future work.

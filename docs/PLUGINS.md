@@ -52,10 +52,8 @@ probe every plug-in out of process (`probe_catalog` with the `deckhand-plugin-pr
 first seen, block failures, and re-probe on a version change.
 
 ## Not done this round
-VST3 editor windows and presets (program lists); plug-in editor windows (generic parameters only); MIDI input for `aumf`; sidechain / more than stereo; transport position jumps and loop ranges (host tempo and beat are given, see below); delay compensation; latency-hiding; a
-parameter-change listener. A UI would need: a native view (`kAudioUnitProperty_CocoaUI` / AUv3 view controller) embedded
-in an NSView hosted by the app window, a main-thread run loop, and view lifetime tied to the instance. Until then render a
-generic list from `params()` (sliders, stepped pickers from `value_strings`).
+VST3 presets (program lists); MIDI input for `aumf`; sidechain / more than stereo; transport position jumps and loop ranges (host tempo and beat are given, see below); delay compensation; latency-hiding; a
+parameter-change listener outside the plug-in's own window (see "Plug-in windows"). Plug-in windows exist on macOS; elsewhere the chain panel's generic parameter list is the only editor.
 
 ## Verification status
 Tested only against Apple's built-in units (AUDelay, AULowpass, AUPeakLimiter) offline; no third-party plug-in has been
@@ -81,7 +79,7 @@ helper normally, the app in in-process mode), never on the audio thread, and the
 - **Restart.** `RemoteEngine` snapshots every edited chain (full preset, states included) a moment after the last edit and loads them
   into a fresh engine process after a restart.
 - **Editor.** The chain panel (`ui.chain`, `mod+alt+shift+c`, the CHAIN button of a deck) edits the chain of deck 1..4, master, mic, sampler
-  or a stem; plug-in parameters show as generic sliders with the plug-in's own value text, eight to a page. No plug-in windows.
+  or a stem; plug-in parameters show as generic sliders with the plug-in's own value text, eight to a page; a plug-in with its own window gets an Open window button (see "Plug-in windows").
 - **Host tempo and beat.** Every block the chain unit tells the plug-in the tempo (60 x rate / frames per beat of the deck or master it runs on)
   and the beat position at the start of the block (`PluginEffect::set_transport`, `PluginInstance::set_transport`). The Audio Unit backend
   installs `kAudioUnitProperty_HostCallbacks` (beat and tempo, musical time in 4/4, transport state: playing, sample position), so a
@@ -125,5 +123,70 @@ class id); `PluginInfo::path` is the module, `type` the class sub-categories (`F
 - **Tests**: `tests/test_vst3_host.cpp` with the modules in `tests/vst3_fixture` (built as bundles in the build directory). Set
   `DECKHAND_VST3_NO_STANDARD=1` to keep a test from scanning the machine's own plug-in folders.
 - **Not done**: presets (`IUnitInfo` program lists), sample-accurate automation, MIDI / event buses, side-chain, mono or surround
-  arrangements (a plug-in that refuses stereo in / out is rejected), 64-bit processing, editor windows, `IComponentHandler`
+  arrangements (a plug-in that refuses stereo in / out is rejected), 64-bit processing, editor windows on Windows and Linux, `IComponentHandler`
   restart requests other than parameter values. Windows and Linux paths are written but not compiled or run here.
+
+## Plug-in windows (macOS)
+
+In the app: the chain panel shows an Open window / Close window button on a plug-in unit that reports `"editor": "yes"` or `"maybe"` (Info JSON; `editor_open` is its state, `editor_reason` why not); REST `GET` / `POST /v1/fx/chains/{target}/units/{id}/plugin/window`. In process mode the app's own main loop (the shell's) is the window system's loop, and the app calls `plugin_host_editor_recover()` once at start.
+
+A hosted plug-in can show its own window: Audio Units (a Cocoa view factory, `kAudioUnitProperty_CocoaUI`, or an AUv3 view
+controller, `kAudioUnitProperty_RequestViewController`) and VST3 (`IEditController::createView("editor")`, platform type `NSView`).
+A plug-in with neither stays editable through the chain panel's generic parameter list; opening its window answers "this plug-in
+has no window". Windows and Linux build a stub: every call reports "plug-in windows are not available on this platform yet".
+
+**Pieces.** `plugin.hpp`: `PluginEditor` (the plug-in's view: `attach(parent NSView*)`, `size`, `resizable`, `constrain`,
+`host_resized`, `close`, `on_plugin_resize`) made by `PluginInstance::create_editor`, plus `editor_support()` (No / Maybe / Yes) and
+`set_edit_listener()`. `editor.hpp` (+ `editor_mac.mm`, `au_editor.mm`, `editor_stub.cpp`): the window service. `fx_plugin.*`:
+`fx_plugin_editor_open/close/json`, the unit to window mapping, events. `plugin_host.*`: crash containment and the notifier. Engine:
+`PluginOpKind::EditorOpen / EditorClose / EditorQuery` over `kReqPluginOp`, events `kEvPluginEditor`; protocol 13.
+
+**Where the view lives, and the faceless helper.** A plug-in's view must be created in the process that hosts the instance, which is the
+engine helper (`deckhand-engine`) normally and the application in in-process mode. The helper is faceless: it is not an application and
+its main thread only runs a CoreFoundation run loop (CoreMIDI). Decision: it stays that way until the first window is asked for. Then, on its
+main thread, it creates the `NSApplication` and sets the activation policy to *accessory* (no Dock icon, no menu bar, never frontmost by itself;
+no Info.plist key is needed, the policy is set in code). From then on `Host::run` calls `plugins::editor_pump`, which runs the
+AppKit event loop in 20 ms turns instead of the plain run loop (CoreMIDI notifications arrive through the same loop). Each window is an
+`NSPanel` (utility style, floating, non-activating, titled with the plug-in name, resizable when the plug-in says it can be). A non-activating panel
+means a click in a plug-in window does not pull the helper to the front or take the keyboard from the DeckHand window; if a plug-in needs
+text entry the panel becomes key only when a text field asks for it (`becomesKeyOnlyIfNeeded`).
+Handler threads (the control socket) never touch AppKit: `editor_open` and friends hand a job to the main thread (`dispatch_async` on the main
+queue) and wait with a deadline (5 s); a main thread that does not answer yields the error "the process's main thread did not answer in time",
+the late job is cancelled, nothing is half done. Audio never calls any of it: the audio thread only runs `PluginEffect::run`; the window
+code takes no lock the audio thread takes (the VST3 `process()` try-locks one mutex that only a parameter flush from another thread holds, and passes the block through if it is busy, never waits).
+
+**Lifetime.** A window closes when: the user closes it (event `ClosedByUser`, the panel is torn down on the next turn, not inside its own
+close), the unit is removed or the chain is cleared or replaced (the instance destructor closes its window first: the plug-in view is
+removed and released before the plug-in is terminated), the sample rate changes (the plug-in is reopened), the UI detaches or another UI
+attaches (the engine closes every window), the engine is told to quit, or the helper dies. VST3 order: `removed()`, `setFrame(nullptr)`,
+release the view, then the controller terminates. Resizes: the host's constraint (`checkSizeConstraint`) and `onSize` for user drags;
+`IPlugFrame::resizeView` (an AU view changing its own frame) resizes the panel and the plug-in is told the size it got.
+
+**Parameter edits.** VST3: `performEdit` through the host's `IComponentHandler` updates the parameter mirror (what `get_norm` and the Info
+op return) and queues the value for the processor; `save_state` now flushes queued values to the processor first (a zero-sample process
+call, serialised against `process()` with the try-lock above), so a unit that is switched off still saves the edit. AU: values are read live from the unit; a parameter event
+listener (coalesced to 10 Hz) only says "something changed". Either way the engine tells the UI process with `kEvPluginEditor` (what = 2), which
+marks that chain for a fresh snapshot, so the restart path and "save chain" capture the edit. Changes the plug-in keeps entirely inside
+itself (a sample it loaded, a preset browser) are not seen by the host until the next chain snapshot reads the plug-in's state (any chain edit,
+or closing the window).
+
+**Crash containment.** The plug-in's UI code runs inside the engine helper, so a view that crashes takes the helper down. The existing path
+recovers: `RemoteEngine` restarts the helper and restores the chains from its snapshot, so the plug-in unit, its parameters and its state as of the last
+snapshot come back and the audio resumes; what the user loses is the gap while the helper restarts (the decks stop and "load your tracks
+again" applies, as for any engine restart), every open plug-in window (the UI gets `UiRequest::PluginEditorsReset`), and state the plug-in held only inside its
+window since the last snapshot. To stop the same crash repeating, while a window is open the plug-in id is listed in
+`<data>/plugins/plugins.editor.open`; a process that finds that file at start-up (`plugin_host_editor_recover`, called by the helper) knows the last one died
+with that window open and moves the id to `plugins.editor.blocklist`: its window is refused ("this plug-in's window crashed the audio engine earlier ...")
+while its audio and the generic parameter list keep working. `plugin_host_editor_unblock(id)` lifts it (Settings, "Plug-in windows", Re-enable plug-in windows; the app also clears the engine's list through the same folder). No probe opens a window, so a plug-in is
+trusted with its window only by user action.
+
+**Testing.** `DECKHAND_EDITOR_OFFSCREEN=1` (or `set_editor_offscreen(true)`): the panel is created, the view attached and laid out, but it is never
+ordered on screen, the process gets the *prohibited* activation policy (no Dock tile, never active). `tests/test_plugin_editor.cpp`
+(VST3 fixture with a view, Apple's own units) and `tests/test_plugin_editor_engine.cpp` (in-process engine and helper, crash recovery) use it. The fixture
+(`tests/vst3_fixture`) has a view whose `attached`, `onSize`, `removed`, `setFrame` are counted, and test hooks that act like the user (`dh_fixture_edit`:
+begin / perform / end edit, `dh_fixture_request_resize`: `resizeView`). Never run these against an installed plug-in.
+
+**Not verified here.** Real third-party plug-in windows (none is opened by any test); a visible, on-screen panel and its focus behaviour (keyboard entry
+into a plug-in's text field in a non-activating panel, click-through, window level over a full-screen DeckHand window); the AUv3 view controller path and
+`kAudioUnitProperty_RequestViewController` with a real extension; VST3 `IPlugViewContentScaleSupport` (Retina scale is handled by the NSView itself); IRunLoop
+on Linux; the user-closing path in the helper process (tested in process only); the 5 s main-thread timeout path.

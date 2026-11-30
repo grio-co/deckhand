@@ -11,6 +11,7 @@
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/sync_settings.hpp"
 #include "deckhand/app/plugin_service.hpp"
+#include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/export/export.hpp"
 #include "deckhand/export/export_device.hpp"
 
@@ -190,6 +191,8 @@ App::~App() {
     if (lib_->setting("engine.keep_alive_on_quit", "0") == "1" && playing) remote_->detach();
     else remote_->shutdown_remote(120);
   } else {
+    plugin_host_editor_close_all();  // plug-in windows go before the plug-ins
+    plugin_host_editor_set_notify(nullptr);
     engine_->stop();
   }
 }
@@ -260,6 +263,10 @@ void App::setup_engine(const std::vector<std::string>& mapping_folders) {
           case RemoteEngine::UiRequest::Browse: browse(r.value); break;
           case RemoteEngine::UiRequest::BrowsePress: browse_press(); break;
           case RemoteEngine::UiRequest::LoadSelected: load_selected(r.value); break;
+          case RemoteEngine::UiRequest::PluginEditorClosed:  // a plug-in window is gone (user, or the engine removed its unit)
+          case RemoteEngine::UiRequest::PluginEditorsReset:  // the engine process was replaced: none is open any more
+            editor_refresh_ = true;
+            break;
         }
       });
       hub_ = std::make_unique<RemoteHub>(*remote);
@@ -272,6 +279,11 @@ void App::setup_engine(const std::vector<std::string>& mapping_folders) {
   }
 #endif
   engine_ = std::make_unique<Engine>();
+  // Plug-in windows in this process: a window left open by a run that crashed is disabled for its plug-in (the same
+  // containment the engine process applies), and window events refresh the chain panel. The window system itself is the
+  // shell's own main loop (macOS), so nothing needs pumping here.
+  for (const std::string& id : plugin_host_editor_recover()) DH_LOG(Warn, "the previous run died with a window of plug-in %s open: its window is disabled now", id.c_str());
+  plugin_host_editor_set_notify([this](int, int, int) { editor_refresh_ = true; });
   local_hub_ = std::make_unique<ControllerHub>(*this, load_mappings(mapping_folders));
   midi_ = create_midi_io(
       [this](const std::string& device, const std::uint8_t* data, std::size_t n) { local_hub_->midi(device, data, n); },

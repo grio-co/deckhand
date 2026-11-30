@@ -3,6 +3,7 @@
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
 #include "app_impl.hpp"
 #include "deckhand/app/sync_settings.hpp"
+#include "deckhand/audio/plugin_host.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -715,6 +716,16 @@ void App::draw_settings(const Rect& m) {
     dl_.text(x, y, T("settings.next_start"), 11, th.dim);
     y += 24;
   }
+
+  ui_heading(x, y, T("settings.plugin_windows"));
+  y += 18;
+  if (ui_button({x, y, 260, 24}, T("settings.plugin_windows_reset"), false)) {
+    plugin_host_editor_unblock("");  // the engine process reads the same list: no restart needed
+    set_status(T("settings.plugin_windows_done"));
+  }
+  y += line;
+  dl_.text(x, y, skin_->fit(T("settings.plugin_windows_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+  y += 24;
 
   ui_heading(x, y, T("settings.streaming"));
   y += 18;

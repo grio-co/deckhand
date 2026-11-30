@@ -1,5 +1,7 @@
-// macOS decoder: writes a tiny H.264 movie with the system encoder, then seeks, plays forwards and backwards. Skips cleanly
-// when the movie cannot be written. Elsewhere only checks that the stub reports "not available".
+// Platform decoder: writes a tiny movie (AVAssetWriter on macOS, FFmpeg's mpeg4 or mjpeg encoder on Linux, the Media Foundation
+// Sink Writer on Windows), then seeks, plays forwards and backwards; also reads an uncompressed BMP through the platform picture
+// decoder. Skips cleanly when the movie cannot be written. A build without a decoder only checks that the stub reports
+// "not available".
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -40,20 +42,83 @@ bool wait_grey(FrameSource& s, double t, double vel, int want, int tol, double s
 
 }  // namespace
 
+// 3x2 24-bit BMP: top row red, green, blue; bottom row white, black, mid grey (stored bottom-up, rows padded to 4 bytes).
+void write_bmp(const fs::path& p) {
+  const unsigned char px[2][3][3] = {{{0, 0, 255}, {0, 255, 0}, {255, 0, 0}},  // top, as B,G,R
+                                     {{255, 255, 255}, {0, 0, 0}, {128, 128, 128}}};
+  std::string d;
+  auto u32 = [&](unsigned v) { for (int i = 0; i < 4; ++i) d.push_back(static_cast<char>((v >> (8 * i)) & 255)); };
+  auto u16 = [&](unsigned v) { for (int i = 0; i < 2; ++i) d.push_back(static_cast<char>((v >> (8 * i)) & 255)); };
+  const unsigned row = 12;  // 3 * 3 bytes padded to 12
+  d += "BM";
+  u32(54 + row * 2);
+  u32(0);
+  u32(54);
+  u32(40);
+  u32(3);
+  u32(2);
+  u16(1);
+  u16(24);
+  u32(0);
+  u32(row * 2);
+  u32(2835);
+  u32(2835);
+  u32(0);
+  u32(0);
+  for (int y = 1; y >= 0; --y) {
+    for (int x = 0; x < 3; ++x)
+      for (int c = 0; c < 3; ++c) d.push_back(static_cast<char>(px[y][x][c]));
+    d.append(row - 9, '\0');
+  }
+  std::FILE* f = std::fopen(p.string().c_str(), "wb");
+  if (f) {
+    std::fwrite(d.data(), 1, d.size(), f);
+    std::fclose(f);
+  }
+}
+
 int main() {
-#if !defined(__APPLE__)
   std::string err;
-  CHECK(!video_decoding_available());
-  CHECK(!open_video_file("clip.mp4", &err) && err == "video decoding is not available on this platform yet");
-  std::puts("test_video_decoder: skipped (no decoder on this platform)");
-  return 0;
-#else
+  if (!video_decoding_available()) {
+    CHECK(!open_video_file("clip.mp4", &err) && err == "video decoding is not available on this platform yet");
+    std::puts("test_video_decoder: skipped (no decoder on this platform)");
+    return 0;
+  }
   const auto n = Clock::now().time_since_epoch().count();
   fs::path dir = fs::temp_directory_path() / ("dh_video_dec_" + std::to_string(n));
   std::error_code ec;
   fs::create_directories(dir, ec);
+  // Pictures through the platform decoder (BMP is understood by ImageIO, WIC and FFmpeg alike)
+  {
+    const fs::path bmp = dir / "pic.bmp";
+    write_bmp(bmp);
+    auto st = open_still(bmp.string(), &err);
+    CHECK(st);
+    if (st) {
+      const ClipInfo& si = st->info();
+      CHECK(si.still && si.width == 3 && si.height == 2);
+      FramePtr f = st->frame_at(0, 0, true);
+      CHECK(f && f->valid() && f->width == 3 && f->height == 2);
+      if (f && f->valid()) {
+        auto near = [&](int x, int y, int b, int g, int r) {
+          const std::uint8_t* p = f->px(x, y);
+          return std::abs(p[0] - b) <= 3 && std::abs(p[1] - g) <= 3 && std::abs(p[2] - r) <= 3 && p[3] == 255;
+        };
+        CHECK(near(0, 0, 0, 0, 255) && near(1, 0, 0, 255, 0) && near(2, 0, 255, 0, 0));
+        CHECK(near(0, 1, 255, 255, 255) && near(1, 1, 0, 0, 0) && near(2, 1, 128, 128, 128));
+      }
+    }
+    CHECK(!open_still((dir / "nothing.bmp").string(), &err) && !err.empty());
+    const fs::path junk = dir / "junk.png";
+    std::FILE* jf = std::fopen(junk.string().c_str(), "wb");
+    if (jf) {
+      std::fputs("this is not a picture", jf);
+      std::fclose(jf);
+    }
+    err.clear();
+    CHECK(!open_still(junk.string(), &err) && !err.empty());
+  }
   const std::string file = (dir / "t\xc3\xa9st.mp4").string();  // non-ASCII name on purpose
-  std::string err;
   CHECK(video_decoding_available());
   if (!write_test_video(file, 320, 240, 30, 10.0, &err)) {
     std::printf("test_video_decoder: skipped (cannot write a test movie: %s)\n", err.c_str());
@@ -110,5 +175,4 @@ int main() {
   fs::remove_all(dir, ec);
   std::puts("test_video_decoder: ok");
   return 0;
-#endif
 }

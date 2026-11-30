@@ -310,6 +310,9 @@ bool parse_plugin_info(const std::string& text, PluginInfoView& out) {
   out.maker = str(root.get("maker"));
   out.error = str(root.get("error"));
   out.loaded = num_of(root.get("loaded"), 0) > 0.5;
+  if (const std::string e = str(root.get("editor")); e == "yes" || e == "maybe") out.editor = e;
+  out.editor_reason = str(root.get("editor_reason"));
+  if (const JV* eo = root.get("editor_open")) out.editor_open = eo->kind == JV::Bool ? eo->b : num_of(eo, 0) > 0.5;
   out.render_errors = static_cast<std::uint64_t>(std::max(0.0, num_of(root.get("render_errors"), 0)));
   out.latency = num_of(root.get("latency"), 0);
   if (const JV* ps = root.get("params"); ps && ps->kind == JV::Arr) {
