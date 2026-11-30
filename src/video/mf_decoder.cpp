@@ -290,8 +290,8 @@ class MfBackend {
       const double k = static_cast<double>(kMaxLongSide) / std::max(width_, height_);
       const int ow = std::max(2, static_cast<int>(width_ * k) & ~1);
       const int oh = std::max(2, static_cast<int>(height_ * k) & ~1);
-      FramePtr small = fit_frame(f, ow, oh);
-      if (small) return small;
+      FramePtr scaled = fit_frame(f, ow, oh);
+      if (scaled) return scaled;
     }
     return f;
   }
