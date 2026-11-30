@@ -24,7 +24,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridging-Header.h
         HEADER_SEARCH_PATHS: [../../src/app/include]
-        OTHER_LDFLAGS: [-ldh_app, -ldh_sync, -ldh_stems, -ldh_plugins, -ldh_skin, -ldh_services, -ldh_broadcast, -ldh_export, -ldh_analysis, -ldh_i18n, -ldh_midi, -ldh_import, -ldh_library, -ldh_audio, -ldh_gfx, -ldh_log, -ldh_platform, -ldh_miniaudio, -ldh_sqlcipher, -framework, Security, -lc++, -framework, AudioToolbox, -framework, CoreMIDI, -framework, CoreAudio, -framework, CoreFoundation, -framework, Accelerate]
+        OTHER_LDFLAGS: [-ldh_app, -ldh_sync, -ldh_stems, -ldh_plugins, -ldh_video, -ldh_api, -ldh_capture, -ldh_metadata, -ldh_skin, -ldh_services, -ldh_broadcast, -ldh_export, -ldh_analysis, -ldh_i18n, -ldh_midi, -ldh_import, -ldh_library, -ldh_audio, -ldh_gfx, -ldh_log, -ldh_platform, -ldh_miniaudio, -ldh_sqlcipher, -framework, Security, -lc++, -framework, AudioToolbox, -framework, CoreMIDI, -framework, CoreAudio, -framework, CoreFoundation, -framework, Accelerate]
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/build/core-sim
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/build/core-device
         TARGETED_DEVICE_FAMILY: "1,2"

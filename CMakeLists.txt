@@ -213,6 +213,8 @@ endif()
 option(DECKHAND_WITH_PLUGINS "Host third-party audio effect plug-ins (Audio Units, VST3; stub on iOS)" ${_dh_plugins_default})
 option(DECKHAND_WITH_VST3 "Host VST3 effect plug-ins (needs DECKHAND_WITH_PLUGINS)" ON)
 dh_lib(plugins DEPS core log)
+# vst3_host.cpp is compiled on every platform (it is only the COM-style host objects), so the vendored header is always on the path.
+target_include_directories(dh_plugins SYSTEM PRIVATE third_party/vst3_c_api)
 if(DECKHAND_WITH_PLUGINS AND APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(dh_plugins PUBLIC "-framework AudioToolbox" "-framework CoreFoundation" "-framework CoreAudio")
 else()

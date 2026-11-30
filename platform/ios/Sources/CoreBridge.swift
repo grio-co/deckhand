@@ -5,11 +5,13 @@ final class CoreBridge {
     private(set) var app: OpaquePointer!
 
     init(dataDir: String, resourceDir: String) {
-        // BT pairing has its own buttons in the shell; no folder picker / export targets on iOS yet (nil = core default).
+        // BT pairing has its own buttons in the shell; no folder/file picker, export targets or video output window on iOS yet (nil = core default / not available).
         var platform = dh_platform(user: Unmanaged.passUnretained(self).toOpaque(), rasterise_text: { _, utf8, px, weight, out in
             guard let utf8, let out else { return false }
             return TextRasteriser.rasterise(String(cString: utf8), pixelSize: CGFloat(px), bold: weight != 0, into: out)
-        }, show_bluetooth_midi: nil, choose_folder: nil, list_export_targets: nil)
+        }, show_bluetooth_midi: nil, choose_folder: nil, list_export_targets: nil,
+           request_quit: nil, choose_file: nil, video_display_count: nil, video_output_open: nil, video_output_close: nil,
+           video_output_is_open: nil, video_output_set_fullscreen: nil, video_output_is_fullscreen: nil, video_output_present: nil)
         app = dataDir.withCString { d in
             resourceDir.withCString { r in
                 // The shell owns the AVAudioSession (manage_audio false); the core opens the route.

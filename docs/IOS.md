@@ -67,3 +67,6 @@ The core is shared, so everything drawn by the core is present on iOS; this list
 
 ## 2026-11-27: merge of main (effect chain, plug-ins, stems engine)
 Builds and launches on the iPad Pro 11-inch simulator. New link inputs: `dh_plugins` and the Accelerate framework (stems inference uses BLAS and vForce). Audio Unit plug-in hosting and the plug-in probe helper are desktop only on iOS. Not verified: playback after this merge (the library lists the test tracks; load and play were not repeated).
+
+## 2026-11-30: merge of main (video decks, VST3, capture, metadata)
+Builds, launches, loads a track on deck A and plays it (waveform, jog, master meter) on the iPad Pro 11-inch simulator. The new platform callbacks (`request_quit`, `choose_file`, the video output window) are nil on iOS, so the core reports video output as not available and has no file "Choose..." button. `dh_api` is linked only for its JSON type; the server stays off. The status bar reads "No audio output" on the simulator's route; the earlier build did not show that, so check it on a device.
