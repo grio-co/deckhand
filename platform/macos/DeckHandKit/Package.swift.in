@@ -18,5 +18,7 @@ let package = Package(
         .linkedFramework("QuartzCore"), .linkedFramework("CoreText"), .linkedFramework("CoreMIDI"),
         .linkedFramework("CoreAudioKit"), .linkedFramework("AudioToolbox"), .linkedFramework("CoreAudio"),
         .linkedFramework("CoreFoundation"), .linkedFramework("Accelerate"), .linkedLibrary("c++"),
+        .linkedFramework("AVFoundation"), .linkedFramework("CoreMedia"), .linkedFramework("CoreVideo"),
+        .linkedFramework("ImageIO"), .linkedFramework("CoreGraphics"), .linkedFramework("Foundation"),
       ]),
   ])

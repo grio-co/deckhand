@@ -33,6 +33,11 @@ bool parse_automix_control(std::string_view name, std::string& action);
 // module (apply_control refuses them). `action` is the part after "lighting.".
 bool parse_lighting_control(std::string_view name, std::string& action);
 
+// Video controls (video.toggle, video.output.open, video.output.fullscreen, video.deck1..4.fader, video.crossfader,
+// video.transition.next): carried out by the application's VideoService (apply_control refuses them). `action` is the part
+// after "video.".
+bool parse_video_control(std::string_view name, std::string& action);
+
 // Applies a control. has_value = false means "press" for triggers/buttons and "toggle" for toggles.
 // Returns false and sets error when the name or value is not valid.
 bool apply_control(IEngine& engine, std::string_view name, bool has_value, double value, std::string& error);

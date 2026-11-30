@@ -41,6 +41,7 @@
 #include "shared_playlist_ui.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/metadata_job.hpp"
+#include "deckhand/app/video_service.hpp"
 #include "deckhand/log/log.hpp"
 
 namespace deckhand {
@@ -648,6 +649,17 @@ struct ApiBridge::Impl {
       int pdeck = 0, pslot = 0;
       std::string paction;
       if (parse_prep_control(name, pdeck, paction, pslot)) return prep_response(pdeck, paction, pslot, body);
+    }
+    {  // video controls are the video service's
+      std::string action;
+      if (parse_video_control(name, action)) {
+        VideoService* vs = host.api_video();
+        std::string verror;
+        if (!vs || !vs->control(action, has_value, v, verror)) return Response::error(409, verror.empty() ? "video is not available" : verror);
+        Json j = Json::object();
+        j.set("control", name);
+        return Response::ok(std::move(j));
+      }
     }
     {  // lighting controls are the lighting module's
       std::string action;
@@ -2638,6 +2650,211 @@ struct ApiBridge::Impl {
     j.set("tracks", std::move(tr));
     return j;
   }
+  // ---- video decks (docs/VIDEO.md): settings, output window, track-to-clip links, clips on decks ----
+  static bool video_file_exists(const std::string& p) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(std::filesystem::u8path(p), ec);
+  }
+  static Json video_clip_json(int deck, const VideoService::Clip& c) {
+    Json j = Json::object();
+    j.set("deck", deck + 1);
+    j.set("loaded", c.loaded);
+    j.set("path", c.path);
+    j.set("name", c.name);
+    j.set("still", c.still);
+    j.set("duration", c.duration);
+    j.set("width", c.width);
+    j.set("height", c.height);
+    j.set("offset", c.offset);
+    j.set("loop", c.loop);
+    j.set("fader", c.fader);
+    j.set("error", c.error);
+    return j;
+  }
+  static Json video_json(VideoService& v) {
+    const VideoService::Settings s = v.settings();
+    Json j = Json::object();
+    j.set("compiled", VideoService::compiled());
+    j.set("decoding_available", VideoService::decoding_available());
+    if (!VideoService::decoding_available()) j.set("message", VideoService::unavailable_message());
+    j.set("enabled", s.enabled);
+    j.set("width", s.width);
+    j.set("height", s.height);
+    j.set("transition", s.transition);
+    j.set("follow_audio_crossfader", s.follow_audio_crossfader);
+    j.set("crossfader", s.crossfader);
+    j.set("display", s.display);
+    j.set("fullscreen", s.fullscreen);
+    int n = 0;
+    const char* const* t = VideoService::transitions(n);
+    Json tr = Json::array();
+    for (int i = 0; i < n; ++i) tr.push_back(std::string(t[i]));
+    j.set("transitions", std::move(tr));
+    const VideoService::OutputState o = v.output_state();
+    Json out = Json::object();
+    out.set("available", o.available);
+    out.set("open", o.open);
+    out.set("fullscreen", o.fullscreen);
+    out.set("displays", o.displays);
+    j.set("output", std::move(out));
+    Json decks = Json::array();
+    for (int d = 0; d < VideoService::kDecks; ++d) decks.push_back(video_clip_json(d, v.clip(d)));
+    j.set("decks", std::move(decks));
+    return j;
+  }
+  static Json video_link_json(const VideoService::Link& l) {
+    Json j = Json::object();
+    j.set("track_id", l.track_id);
+    j.set("path", l.path);
+    j.set("offset", l.offset);
+    j.set("loop", l.loop);
+    return j;
+  }
+  void add_video_routes() {
+    auto& s = *server;
+    const auto svc = [this](Response& bad) -> VideoService* {
+      VideoService* v = host.api_video();
+      if (!v) bad = Response::error(404, "video decks are not available");
+      return v;
+    };
+    s.add_route("GET", "/v1/video/settings", "read", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("PUT", "/v1/video/settings", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body is an object of video settings (see GET /v1/video/settings)");
+      VideoService::Settings st = v->settings();
+      for (std::size_t i = 0; i < b.size(); ++i) {
+        const std::string& k = b.key_at(i);
+        const Json& x = b[k];
+        if (k == "enabled" || k == "follow_audio_crossfader" || k == "fullscreen") {
+          if (!x.is_bool()) return Response::error(400, k + " must be true or false");
+          (k == "enabled" ? st.enabled : k == "fullscreen" ? st.fullscreen : st.follow_audio_crossfader) = x.as_bool();
+        } else if (k == "width" || k == "height" || k == "display") {
+          if (!x.is_number() || x.as_double() != std::floor(x.as_double())) return Response::error(400, k + " must be a whole number");
+          (k == "width" ? st.width : k == "height" ? st.height : st.display) = static_cast<int>(x.as_int());
+        } else if (k == "crossfader") {
+          if (!x.is_number()) return Response::error(400, "crossfader must be a number");
+          st.crossfader = x.as_double();
+        } else if (k == "transition") {
+          if (!x.is_string()) return Response::error(400, "transition must be a string");
+          st.transition = x.as_string();
+        } else {
+          return Response::error(400, "unknown video setting: " + k);
+        }
+      }
+      std::string error;
+      if (!v->apply_settings(st, error)) return Response::error(400, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("POST", "/v1/video/output/open", "control", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::string error;
+      if (!v->output_open(error)) return Response::error(409, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("POST", "/v1/video/output/fullscreen", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      if (r.body.is_object() && r.body.contains("on") && !r.body["on"].is_bool()) return Response::error(400, "on must be true or false");
+      const bool on = r.body.is_object() && r.body.contains("on") ? r.body["on"].as_bool() : !v->output_state().fullscreen;
+      std::string error;
+      if (!v->output_set_fullscreen(on, error)) return Response::error(409, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("GET", "/v1/video/links", "read", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      Json a = Json::array();
+      for (const VideoService::Link& l : v->links()) a.push_back(video_link_json(l));
+      return Response::ok(std::move(a));
+    });
+    s.add_route("PUT", "/v1/video/links/{track_id}", "library:write", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t id = 0;
+      if (!int_param(r, "track_id", id) || id <= 0) return Response::error(404, "no such track");
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        if (!lib.track(id)) return Response::error(404, "no such track");
+      }
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body gives path (a clip file) or deck (1 to 4: link the clip loaded there), and optionally offset and loop");
+      if (b.contains("offset") && !b["offset"].is_number()) return Response::error(400, "offset must be a number of seconds");
+      if (b.contains("loop") && !b["loop"].is_bool()) return Response::error(400, "loop must be true or false");
+      std::string path = b["path"].as_string();
+      double offset = b.contains("offset") ? b["offset"].as_double() : 0;
+      bool loop = b.contains("loop") ? b["loop"].as_bool() : true;
+      std::string error;
+      if (b.contains("deck")) {
+        if (!b["deck"].is_number() || b["deck"].as_int() < 1 || b["deck"].as_int() > VideoService::kDecks) return Response::error(400, "deck is 1 to 4");
+        const VideoService::Clip c = v->clip(static_cast<int>(b["deck"].as_int() - 1));
+        if (!c.loaded) return Response::error(409, "no clip is loaded on that deck");
+        path = c.path;
+        if (!b.contains("offset")) offset = c.offset;
+        if (!b.contains("loop")) loop = c.loop;
+      } else if (path.empty() || !video_file_exists(path)) {
+        return Response::error(400, "path must be an existing clip file");
+      }
+      if (!v->set_link(id, path, offset, loop, error)) return Response::error(400, error);
+      VideoService::Link l;
+      v->find_link(id, l);
+      return Response::ok(video_link_json(l));
+    });
+    s.add_route("DELETE", "/v1/video/links/{track_id}", "library:write", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t id = 0;
+      if (!int_param(r, "track_id", id) || !v->remove_link(id)) return Response::error(404, "that track has no video link");
+      Response ok = Response::ok();
+      ok.status = 204;
+      return ok;
+    });
+    s.add_route("POST", "/v1/decks/{deck}/video/load", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t deck = 0;
+      if (!int_param(r, "deck", deck) || deck < 1 || deck > kMaxDecks) return Response::error(404, "no such deck");
+      if (!r.body.is_object() || !r.body["path"].is_string() || r.body["path"].as_string().empty()) return Response::error(400, "give path: an existing clip file (video or picture)");
+      const std::string path = r.body["path"].as_string();
+      if (!video_file_exists(path)) return Response::error(400, "path must be an existing clip file");
+      std::string error;
+      if (!v->load_clip(static_cast<int>(deck - 1), path, error)) return Response::error(409, error);
+      if (r.body.contains("offset") || r.body.contains("loop")) {
+        if ((r.body.contains("offset") && !r.body["offset"].is_number()) || (r.body.contains("loop") && !r.body["loop"].is_bool()))
+          return Response::error(400, "offset is a number of seconds and loop true or false");
+        const VideoService::Clip c = v->clip(static_cast<int>(deck - 1));
+        v->set_mapping(static_cast<int>(deck - 1), r.body.contains("offset") ? r.body["offset"].as_double() : c.offset,
+                       r.body.contains("loop") ? r.body["loop"].as_bool() : c.loop);
+      }
+      return Response::ok(video_clip_json(static_cast<int>(deck - 1), v->clip(static_cast<int>(deck - 1))));
+    });
+    s.add_route("DELETE", "/v1/decks/{deck}/video", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t deck = 0;
+      if (!int_param(r, "deck", deck) || deck < 1 || deck > kMaxDecks) return Response::error(404, "no such deck");
+      v->unload_clip(static_cast<int>(deck - 1));
+      Response ok = Response::ok();
+      ok.status = 204;
+      return ok;
+    });
+  }
+
   void add_mixer_metadata_routes() {
     auto& s = *server;
     s.add_route("GET", "/v1/mixer/laws", "read", [this](const Request&) {
@@ -4821,6 +5038,7 @@ struct ApiBridge::Impl {
     add_sync_routes();
     add_capture_routes();
     add_mixer_metadata_routes();
+    add_video_routes();
     add_queue_routes();
     add_keymap_stem_routes();
     if (!server->start(&error)) {

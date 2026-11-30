@@ -125,6 +125,7 @@ static void test_plugins(const std::string& dir) {
 #endif
 
 int main() {
+  dh_test_no_machine_plugins();
   const std::string dir = (fs::temp_directory_path() / ("dh-chain-app-" + std::to_string(static_cast<long>(std::hash<std::string>{}(std::to_string(reinterpret_cast<std::uintptr_t>(&main))))))).string();
   std::error_code ec;
   fs::remove_all(dir, ec);

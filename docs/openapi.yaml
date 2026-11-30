@@ -210,6 +210,7 @@ tags:
   - {name: Lighting, description: "DMX lighting (Art-Net, sACN, serial) driven by the music. Off until enabled."}
   - {name: Controllers, description: Hardware controllers, their mappings and per-controller settings.}
   - {name: Metadata, description: "Opt-in lookup of missing track details in an open music database (docs/METADATA.md)."}
+  - {name: Video, description: "Video decks: clips and pictures in step with the audio decks, output window, track links (docs/VIDEO.md). Off until enabled."}
   - {name: Settings}
   - {name: Tokens}
 
@@ -1390,6 +1391,160 @@ paths:
       x-scope: "library:write"
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/settings:
+    get:
+      tags: [Video]
+      operationId: getVideoSettings
+      summary: "Video decks: settings, output window and clips"
+      description: "Required scope: `read`. `enabled` (off by default: nothing is decoded or shown), `width`, `height`, `transition` (cut, fade, additive, lumakey), `follow_audio_crossfader`, `crossfader`, `display`, `fullscreen`, `transitions`, `compiled`, `decoding_available` (and `message` when video files cannot be decoded on this platform), `output` (available, open, fullscreen, displays) and `decks`: per deck the clip (`loaded`, `path`, `name`, `still`, `duration`, `width`, `height`, `offset`, `loop`, `fader`, `error`). 404 when the host has no video module."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Video]
+      operationId: putVideoSettings
+      summary: Change the video settings
+      description: "Required scope: `control`. Body: any of `enabled`, `width` (160 to 3840), `height` (90 to 2160), `transition`, `follow_audio_crossfader`, `crossfader` (0 to 1), `display`, `fullscreen`. Turning video off unloads every clip and closes the output window. Answers like GET."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {enabled: true, transition: fade}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/output/open:
+    post:
+      tags: [Video]
+      operationId: openVideoOutput
+      summary: Open the video output window
+      description: "Required scope: `control`. Opens (or moves) the window on the chosen display. 409 while video is off or when the platform has no output window yet. Answers like GET /v1/video/settings."
+      x-scope: "control"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/output/fullscreen:
+    post:
+      tags: [Video]
+      operationId: fullscreenVideoOutput
+      summary: Full screen for the output window
+      description: "Required scope: `control`. Optional body `on` (boolean; default: toggle). 409 when the window is not open or the platform has none. Answers like GET /v1/video/settings."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {on: true}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/links:
+    get:
+      tags: [Video]
+      operationId: listVideoLinks
+      summary: Tracks linked to video clips
+      description: "Required scope: `read`. An array of `track_id`, `path`, `offset` (seconds of track time at which the clip starts) and `loop`."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: array}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/links/{track_id}:
+    put:
+      tags: [Video]
+      operationId: putVideoLink
+      summary: Link a track to a clip
+      description: "Required scope: `library:write`. Body: `path` (an existing clip file) or `deck` (1 to 4: the clip loaded there), and optionally `offset` (seconds) and `loop` (default true). The clip loads when the track is loaded on a deck. Kept in video-links.json in the data folder."
+      x-scope: "library:write"
+      parameters:
+        - {name: track_id, in: path, required: true, description: Library track id., schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {deck: 1, offset: 0.5}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Video]
+      operationId: deleteVideoLink
+      summary: Remove a track's clip link
+      description: "Required scope: `library:write`. 404 when the track has no link."
+      x-scope: "library:write"
+      parameters:
+        - {name: track_id, in: path, required: true, description: Library track id., schema: {type: integer, minimum: 1}}
+      responses:
+        "204": {description: Done. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/decks/{deck}/video/load:
+    post:
+      tags: [Video]
+      operationId: loadDeckVideo
+      summary: Load a clip on a deck
+      description: "Required scope: `control`. Body `path` (an existing video or picture file) and optionally `offset` and `loop`. 409 while video is off, or with the decoder's message when the file cannot be opened here (for example `video decoding is not available on this platform yet`). Answers with the deck's clip."
+      x-scope: "control"
+      parameters:
+        - {name: deck, in: path, required: true, description: "1 to 4.", schema: {type: integer, minimum: 1, maximum: 4}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {path: "/Users/me/loops/a.mp4"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/decks/{deck}/video:
+    delete:
+      tags: [Video]
+      operationId: unloadDeckVideo
+      summary: Clear the clip of a deck
+      description: "Required scope: `control`."
+      x-scope: "control"
+      parameters:
+        - {name: deck, in: path, required: true, description: "1 to 4.", schema: {type: integer, minimum: 1, maximum: 4}}
+      responses:
+        "204": {description: Done. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Error"}
         default: {$ref: "#/components/responses/Error"}

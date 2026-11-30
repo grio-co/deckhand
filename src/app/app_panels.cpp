@@ -342,6 +342,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::ExportReport: m = {0, 0, std::min(760.0f, w - 24), std::min(600.0f, h - 24)}; title = T("export.report_title"); break;
     case Panel::Shared: m = {0, 0, std::min(640.0f, w - 24), std::min(560.0f, h - 24)}; title = T("shared.title"); break;
     case Panel::Metadata: m = {0, 0, std::min(720.0f, w - 24), std::min(600.0f, h - 24)}; title = T("metadata.title"); break;
+    case Panel::Video: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("video.title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
     case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
@@ -403,6 +404,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::ExportReport) draw_export_report(m);
   else if (panel_ == Panel::Shared) draw_shared_panel(m);
   else if (panel_ == Panel::Metadata) draw_metadata_panel(m);
+  else if (panel_ == Panel::Video) draw_video_panel(m);
 }
 
 void App::draw_overlays() {
@@ -649,6 +651,7 @@ void App::draw_settings(const Rect& m) {
   draw_controller_section(x, y, rw);
   draw_mixer_section(x, y, rw);
   draw_metadata_section(x, y, rw);
+  draw_video_section(x, y, rw);
   draw_sync_section(x, y, rw);
 
   ui_heading(x, y, T("settings.library"));

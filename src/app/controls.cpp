@@ -289,6 +289,23 @@ const LightingDef kLighting[] = {
     {"enable", "0 off, 1 on, none = toggle", "Run the lighting show (outputs still need to be enabled in the lighting settings)"},
 };
 
+struct VideoDef {
+  const char* name;
+  const char* range;
+  const char* help;
+};
+const VideoDef kVideo[] = {
+    {"toggle", "0 off, 1 on, none = toggle", "Turn the video decks on or off (off by default: nothing is decoded or shown while off)"},
+    {"output.open", "none", "Open the video output window (on the display chosen in the settings)"},
+    {"output.fullscreen", "0 window, 1 full screen, none = toggle", "Put the open video output window on full screen, or back"},
+    {"deck1.fader", "0..1", "Video fader of deck 1"},
+    {"deck2.fader", "0..1", "Video fader of deck 2"},
+    {"deck3.fader", "0..1", "Video fader of deck 3"},
+    {"deck4.fader", "0..1", "Video fader of deck 4"},
+    {"crossfader", "0..1", "Video crossfader (0 = decks 1 and 3, 1 = decks 2 and 4); this stops it following the audio crossfader"},
+    {"transition.next", "none", "Next video transition (cut, fade, additive, luma key)"},
+};
+
 struct AutomixDef {
   const char* name;
   const char* range;
@@ -628,6 +645,17 @@ bool parse_automix_control(std::string_view name, std::string& action) {
   return false;
 }
 
+bool parse_video_control(std::string_view name, std::string& action) {
+  if (name.substr(0, 6) != "video.") return false;
+  const std::string_view rest = name.substr(6);
+  for (const VideoDef& d : kVideo)
+    if (rest == d.name) {
+      action = d.name;
+      return true;
+    }
+  return false;
+}
+
 bool parse_lighting_control(std::string_view name, std::string& action) {
   if (name.substr(0, 9) != "lighting.") return false;
   const std::string_view rest = name.substr(9);
@@ -685,6 +713,8 @@ std::vector<ControlInfo> list_controls() {
   }
   for (const AutomixDef& d : kAutomix)
     out.push_back({std::string("automix.") + d.name, std::strcmp(d.range, "none") != 0 ? "value" : "trigger", d.range, d.help});
+  for (const VideoDef& d : kVideo)
+    out.push_back({std::string("video.") + d.name, std::strcmp(d.range, "0..1") == 0 ? "value" : std::strstr(d.range, "toggle") ? "toggle" : "trigger", d.range, d.help});
   for (const LightingDef& d : kLighting)
     out.push_back({std::string("lighting.") + d.name, std::strcmp(d.range, "0..1") == 0 ? "value" : "toggle", d.range, d.help});
   for (const Def& d : kMixer) out.push_back({std::string("mixer.") + d.name, kind_name(d.kind), d.range, d.help});
@@ -905,6 +935,13 @@ bool apply_control(IEngine& engine, std::string_view name, bool has_value, doubl
     std::string action;
     if (parse_automix_control(name, action)) {
       error = "this control drives automix and is carried out by the application, not the engine";
+      return false;
+    }
+  }
+  {
+    std::string action;
+    if (parse_video_control(name, action)) {
+      error = "this control drives the video decks and is carried out by the application, not the engine";
       return false;
     }
   }

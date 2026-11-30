@@ -35,9 +35,11 @@ full control API.
 - Stems: offline four-stem separation with a built-in engine and a cache (you install a model
   yourself; none ships). Not yet playable on the decks.
 - Sampler with a step sequencer, loop slicing and sample scratch; linked mix points between tracks.
-- Effect chain editor with Audio Unit plug-ins (macOS; each plug-in is test-loaded in a separate
-  process first). Two browser panes, layout presets, finding moved files.
+- Effect chain editor with Audio Unit (macOS) and VST3 plug-ins (each plug-in is test-loaded in a
+  separate process first). Two browser panes, layout presets, finding moved files.
 - Optional sync of analysis data and of audio files per playlist, encrypted with the sync passphrase.
+- Video decks (first slice, macOS decoding, off by default): clips and stills follow the decks; see
+  docs/VIDEO.md.
 - Record a vinyl side from an input, split it into tracks, clean it up and export tagged files.
 - Restorable trash for tracks, playlists and folders.
 - Selectable fader, crossfader, EQ and trim laws. Opt-in metadata fill from an open database. FLAC export.

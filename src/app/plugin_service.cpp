@@ -55,6 +55,11 @@ std::vector<PluginRow> PluginService::list() {
     r.name = p.name;
     r.maker = p.maker;
     r.format = p.format == plugins::Format::AudioUnit ? "au" : "vst3";
+    if (p.format == plugins::Format::AudioUnit) {
+      r.type = p.type == "aumf" ? "Music effect" : "Effect";
+    } else {
+      for (const char c : p.type) r.type += c == '|' ? std::string(" / ") : std::string(1, c);
+    }
     r.blocked = cat.blocked(p.id);
     if (r.blocked)
       for (const auto& b : cat.blocklist())

@@ -75,8 +75,8 @@ them in [CHANGELOG.md](CHANGELOG.md).
 Library and discovery
 - [x] Analysis: BPM, variable beat grid, key, loudness, three-band waveforms
 - [x] First-sound load cue (user's main cue remembered), grid drift fix, downbeat tests (synthetic audio only)
-- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; unseen on screen; the beat
-      tracker reads a synthetic 180 BPM arrangement as 120)
+- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; unseen on screen)
+- [~] Tempo metrical level chosen from the onset pattern (synthetic patterns only; thresholds untuned on real music)
 - [~] Vocal regions on the main and overview waveforms from cached stems (synthetic tests only; unseen)
 - [~] Cue suggestions from phrases and the user's habits (free slots only, undoable; unseen)
 - [~] Track suggestions from the library by tempo, key, genre, energy and play history (unseen on screen)
@@ -105,7 +105,8 @@ Performance
 - [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Linux change uncompiled; Windows on fixed keys)
 
 Visuals, lighting, recording
-- [ ] Video decks: mix video files, stills and camera input in step with the audio
+- [~] Video decks: clips and stills follow the decks, four-layer mixer, macOS output window and panel (unseen;
+      only a generated test movie decoded; no decoder on Windows/Linux; no camera input; compositor speed at 1080p unmeasured)
 - [~] Lighting: DMX output (Art-Net / sACN / serial) driven by beats and phrases (off by default; no real fixture or node tried)
 - [x] Mix recording
 - [~] Record from an analogue input (vinyl) with track splitting; export an edited track (synthetic audio and a fake
@@ -137,8 +138,8 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
 - [~] Opt-in metadata fill from an open music database (album, year, genre; never tried against the real
       service; that database has no key data, so key stays with local analysis)
 - [~] Effect chains per deck/master/mic/sampler/stem bus with a chain editor and Audio Unit
-      plug-ins on macOS (unseen, unheard; only Apple's built-in units loaded so far; no plug-in
-      windows); VST3 hosting not started
+      plug-ins on macOS, and VST3 plug-ins (unseen, unheard; only Apple's built-in units and test
+      modules loaded so far; no plug-in windows; VST3 on Windows/Linux compiled only)
 - [~] Any controller: open `.dhmap` mappings and learn exist; ship mappings for common controllers
       from other makers (each untested until someone has the hardware)
 - [x] No paid tiers: recording, two-player preparation, filters and sync are in the one free build
@@ -153,7 +154,6 @@ Beyond the list
 - If the engine helper misses its start-up limit (60 s), the app falls back to in-process audio
   and the late helper exits by itself; the wait shows only in the status line and the log.
 - No mappings for other makers' controllers yet (each needs the maker's MIDI document).
-- Changing EQ kill depth or crossover points while playing can click.
 - The quit-while-recording guard is uncompiled on Windows and Linux; language-pack strings added
   since 26 Nov are unreviewed machine translations.
 - The single-instance lock and the shell messages are compile-checked only on Windows; the Swift

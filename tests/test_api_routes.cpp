@@ -31,6 +31,7 @@
 #include "deckhand/app/metadata_job.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/plugin_service.hpp"
+#include "deckhand/app/video_service.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/library/library.hpp"
@@ -58,6 +59,9 @@ class StubHost : public ApiHost {
   }
   CaptureService* api_capture() override { return capture.get(); }
   std::unique_ptr<MetadataJob> meta;
+  std::unique_ptr<VideoService> video;
+  bool hide_video = false;
+  VideoService* api_video() override { return hide_video ? nullptr : video.get(); }
   bool hide_meta = false;
   mixer::Settings laws;
   int mixer_applies = 0;
@@ -1027,7 +1031,122 @@ void test_sync(StubHost& host, const Fixture& fx) {
 
 }  // namespace
 
+// ---- video decks: settings, output window, links, clips (a picture file works on every platform; video files report the platform's message) ----
+void test_video(StubHost& host, const fs::path& dir) {
+  host.video = std::make_unique<VideoService>(dir.string());
+  host.hide_video = true;
+  const std::string bad_path = (dir / "nothing.ppm").string();
+  fails("GET", "/v1/video/settings", "/v1/video/settings", "", 404);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"enabled\":true}", 404);
+  fails("POST", "/v1/video/output/open", "/v1/video/output/open", "", 404);
+  fails("POST", "/v1/video/output/fullscreen", "/v1/video/output/fullscreen", "", 404);
+  fails("GET", "/v1/video/links", "/v1/video/links", "", 404);
+  fails("PUT", "/v1/video/links/{track_id}", "/v1/video/links/1", "{\"deck\":1}", 404);
+  fails("DELETE", "/v1/video/links/{track_id}", "/v1/video/links/1", "", 404);
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{\"path\":\"" + jesc(bad_path) + "\"}", 404);
+  fails("DELETE", "/v1/decks/{deck}/video", "/v1/decks/1/video", "", 404);
+  host.hide_video = false;
+
+  // a 2 x 2 binary PPM and a file that is not a video
+  const std::string ppm = (dir / "clip.ppm").string();
+  {
+    std::ofstream f(ppm, std::ios::binary);
+    f << "P6\n2 2\n255\n";
+    for (int i = 0; i < 4; ++i) f << static_cast<char>(200) << static_cast<char>(40 * i) << static_cast<char>(20);
+  }
+  const std::string junk = (dir / "junk.mp4").string();
+  {
+    std::ofstream f(junk, std::ios::binary);
+    f << "this is not a video";
+  }
+
+  Http h = ok("GET", "/v1/video/settings", "/v1/video/settings", "", 200);
+  CHECK(!h.json()["enabled"].as_bool() && h.json()["decks"].size() == 4 && h.json()["transitions"].size() == 4);
+  CHECK(h.json()["output"]["available"].as_bool() == false && !h.json()["output"]["open"].as_bool());
+  CHECK(h.json()["decoding_available"].as_bool() || h.json()["message"].as_string().find("not available on this platform") != std::string::npos);
+  // off: nothing loads and no window opens
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{\"path\":\"" + jesc(ppm) + "\"}", 409);
+  fails("POST", "/v1/video/output/open", "/v1/video/output/open", "", 409);
+
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "[1]", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"nonsense\":1}", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"enabled\":\"yes\"}", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"width\":\"big\"}", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"width\":50}", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"transition\":\"wipe\"}", 400);
+  fails("PUT", "/v1/video/settings", "/v1/video/settings", "{\"crossfader\":2}", 400);
+  CHECK(!host.video->settings().enabled);  // none of the refused ones changed anything
+  h = ok("PUT", "/v1/video/settings", "/v1/video/settings", "{\"enabled\":true,\"width\":640,\"height\":360,\"transition\":\"cut\",\"follow_audio_crossfader\":false,\"crossfader\":0.25}", 200);
+  CHECK(h.json()["enabled"].as_bool() && h.json()["width"].as_int() == 640 && h.json()["transition"].as_string() == "cut" && !h.json()["follow_audio_crossfader"].as_bool());
+  CHECK(host.video->settings().enabled && host.video->settings().crossfader == 0.25);
+
+  // clips
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/9/video/load", "{\"path\":\"" + jesc(ppm) + "\"}", 404);
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{}", 400);
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{\"path\":\"" + jesc(bad_path) + "\"}", 400);
+  fails("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{\"path\":\"" + jesc(ppm) + "\",\"offset\":\"x\"}", 400);
+  h = call("POST", "/v1/decks/1/video/load", g_tok.admin, "{\"path\":\"" + jesc(junk) + "\"}");
+  if (VideoService::decoding_available()) {  // a decoder opens the file lazily: either it refuses at once or it holds an empty clip
+    CHECK(h.status == 409 || h.status == 200);
+    if (h.status == 200) CHECK(call("DELETE", "/v1/decks/1/video", g_tok.admin).status == 204);
+  } else {
+    CHECK(h.status == 409 && h.json()["error"]["message"].as_string().find("not available on this platform") != std::string::npos);  // the platform's message
+  }
+  h = ok("POST", "/v1/decks/{deck}/video/load", "/v1/decks/1/video/load", "{\"path\":\"" + jesc(ppm) + "\",\"offset\":2.5,\"loop\":false}", 200);
+  CHECK(h.json()["loaded"].as_bool() && h.json()["still"].as_bool() && h.json()["name"].as_string() == "clip.ppm");
+  CHECK(h.json()["offset"].as_double() == 2.5 && !h.json()["loop"].as_bool() && h.json()["width"].as_int() == 2);
+  h = call("GET", "/v1/video/settings", g_tok.admin);
+  CHECK(h.json()["decks"].at(0)["loaded"].as_bool() && !h.json()["decks"].at(1)["loaded"].as_bool());
+
+  // the output window: this stub shell has none
+  h = op("POST", "/v1/video/output/open", "/v1/video/output/open", "", 409);
+  CHECK(h.status == 409 && h.json()["error"]["message"].as_string().find("not available") != std::string::npos);
+  fails("POST", "/v1/video/output/fullscreen", "/v1/video/output/fullscreen", "{\"on\":\"x\"}", 400);
+  op("POST", "/v1/video/output/fullscreen", "/v1/video/output/fullscreen", "{\"on\":true}", 409);
+
+  // links
+  std::int64_t id = 0;
+  {
+    Library lib((dir / "library.db").string());
+    NewTrack t;
+    t.path = (dir / "videotrack.mp3").string();
+    t.title = "Clip Track";
+    t.duration_ms = 100000;
+    id = lib.upsert_track(t);
+  }
+  CHECK(id > 0);
+  const std::string lp = "/v1/video/links/" + std::to_string(id);
+  h = ok("GET", "/v1/video/links", "/v1/video/links", "", 200);
+  CHECK(h.json().size() == 0);
+  fails("PUT", "/v1/video/links/{track_id}", "/v1/video/links/999999", "{\"deck\":1}", 404);
+  fails("PUT", "/v1/video/links/{track_id}", lp, "[1]", 400);
+  fails("PUT", "/v1/video/links/{track_id}", lp, "{}", 400);
+  fails("PUT", "/v1/video/links/{track_id}", lp, "{\"path\":\"" + jesc(bad_path) + "\"}", 400);
+  fails("PUT", "/v1/video/links/{track_id}", lp, "{\"deck\":9}", 400);
+  fails("PUT", "/v1/video/links/{track_id}", lp, "{\"deck\":2}", 409);  // nothing loaded on deck 2
+  fails("PUT", "/v1/video/links/{track_id}", lp, "{\"deck\":1,\"loop\":\"yes\"}", 400);
+  h = ok("PUT", "/v1/video/links/{track_id}", lp, "{\"deck\":1}", 200);
+  CHECK(h.json()["track_id"].as_int() == id && h.json()["path"].as_string() == ppm && h.json()["offset"].as_double() == 2.5 && !h.json()["loop"].as_bool());
+  h = ok("PUT", "/v1/video/links/{track_id}", lp, "{\"path\":\"" + jesc(ppm) + "\",\"offset\":-1.5}", 200);
+  CHECK(h.json()["offset"].as_double() == -1.5 && h.json()["loop"].as_bool());
+  h = ok("GET", "/v1/video/links", "/v1/video/links", "", 200);
+  CHECK(h.json().size() == 1 && h.json().at(0)["track_id"].as_int() == id);
+  CHECK(fs::exists(dir / "video-links.json"));  // saved on change
+  { VideoService again(dir.string()); CHECK(again.links().size() == 1); }  // and loaded at the next start
+  ok("DELETE", "/v1/video/links/{track_id}", lp, "", 204);
+  fails("DELETE", "/v1/video/links/{track_id}", lp, "", 404);
+
+  // clear the deck, then turn video off
+  ok("DELETE", "/v1/decks/{deck}/video", "/v1/decks/1/video", "", 204);
+  fails("DELETE", "/v1/decks/{deck}/video", "/v1/decks/9/video", "", 404);
+  CHECK(!call("GET", "/v1/video/settings", g_tok.admin).json()["decks"].at(0)["loaded"].as_bool());
+  CHECK(call("POST", "/v1/decks/1/video/load", g_tok.admin, "{\"path\":\"" + jesc(ppm) + "\"}").status == 200);
+  ok("PUT", "/v1/video/settings", "/v1/video/settings", "{\"enabled\":false}", 200);
+  CHECK(!call("GET", "/v1/video/settings", g_tok.admin).json()["decks"].at(0)["loaded"].as_bool());  // off unloads every clip
+}
+
 int main() {
+  dh_test_no_machine_plugins();
   const fs::path dir = fs::temp_directory_path() / ("dh-api-routes-" + std::to_string(reinterpret_cast<std::uintptr_t>(&g_port) % 1000003));
   std::error_code ec;
   fs::remove_all(dir, ec);
@@ -1096,6 +1215,7 @@ int main() {
       test_sequencer_slice(host);
       test_capture(host, dir);
       test_mixer_metadata(host, dir);
+      test_video(host, dir);
       // every operation this test is about was called
       for (const char* k : {"GET /v1/fx/chains/{target}/units/{id}/plugin", "GET /v1/fx/plugins", "POST /v1/fx/plugins/rescan", "GET /v1/fx/presets", "POST /v1/fx/presets/delete",
                             "POST /v1/fx/chains/{target}/presets", "POST /v1/fx/chains/{target}/presets/load", "GET /v1/browser", "PUT /v1/browser/split",
@@ -1109,7 +1229,9 @@ int main() {
                             "PUT /v1/capture/splits/{index}", "DELETE /v1/capture/splits/{index}", "PUT /v1/capture/tags", "POST /v1/capture/export",
                             "POST /v1/library/tracks/{id}/export-edit",
                             "GET /v1/mixer/laws", "PUT /v1/mixer/laws", "GET /v1/metadata", "PUT /v1/metadata", "POST /v1/metadata/lookup", "POST /v1/metadata/cancel",
-                            "POST /v1/metadata/review", "POST /v1/metadata/apply", "POST /v1/metadata/undo"})
+                            "POST /v1/metadata/review", "POST /v1/metadata/apply", "POST /v1/metadata/undo",
+                            "GET /v1/video/settings", "PUT /v1/video/settings", "POST /v1/video/output/open", "POST /v1/video/output/fullscreen", "GET /v1/video/links",
+                            "PUT /v1/video/links/{track_id}", "DELETE /v1/video/links/{track_id}", "POST /v1/decks/{deck}/video/load", "DELETE /v1/decks/{deck}/video"})
         if (g_plugin_unit_ran || std::strcmp(k, "GET /v1/fx/chains/{target}/units/{id}/plugin") != 0) CHECK(g_called.count(k));  // the 200 answer needs a hosted plug-in
       std::printf("api routes ok\n");
     }

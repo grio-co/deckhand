@@ -30,6 +30,34 @@ enum Platform {
     Platform.showBluetoothMIDI()
   }
 
+  /// Modal file picker (same contract as chooseFolder), used by the video panel.
+  static let chooseFile: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?,
+                                         UnsafeMutablePointer<CChar>?, UInt32) -> Bool = { _, title, out, cap in
+    guard let out, cap > 1 else { return false }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    if let title { panel.message = String(cString: title) }
+    guard panel.runModal() == .OK, let url = panel.url else { return false }
+    let bytes = Array(url.path.utf8)
+    guard bytes.count < Int(cap) else { return false }
+    for (i, b) in bytes.enumerated() { out[i] = CChar(bitPattern: b) }
+    out[bytes.count] = 0
+    return true
+  }
+
+  // The video output window (dh_video_output.h): the functions are safe to call from any thread.
+  static let videoDisplayCount: @convention(c) (UnsafeMutableRawPointer?) -> Int32 = { _ in dh_video_output_display_count() }
+  static let videoOpen: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = { _, d in dh_video_output_open(d) }
+  static let videoClose: @convention(c) (UnsafeMutableRawPointer?) -> Void = { _ in dh_video_output_close() }
+  static let videoIsOpen: @convention(c) (UnsafeMutableRawPointer?) -> Int32 = { _ in dh_video_output_is_open() }
+  static let videoFullscreen: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void = { _, on in dh_video_output_set_fullscreen(on) }
+  static let videoIsFullscreen: @convention(c) (UnsafeMutableRawPointer?) -> Int32 = { _ in dh_video_output_is_fullscreen() }
+  static let videoPresent: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int32, Int32, Int32) -> Void = { _, px, w, h, stride in
+    dh_video_output_present(px, w, h, stride)
+  }
+
   /// Modal folder picker. Called by the core on the UI thread while it builds a frame; the view ignores
   /// the draw callbacks that the modal loop may trigger meanwhile.
   static let chooseFolder: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?,

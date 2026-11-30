@@ -293,6 +293,7 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "capture") return panel_ == Panel::Capture;
     if (n == "playlist_share") return panel_ == Panel::Shared;
     if (n == "metadata") return panel_ == Panel::Metadata;
+    if (n == "video") return panel_ == Panel::Video;
     if (n == "split") return split_ != SplitMode::Off;
     if (n == "compatible") return compat_on_;
     if (n == "preview_play") return engine_->preview().playing != 0;
@@ -445,6 +446,8 @@ void App::do_action(const ui::Target& t) {
     do_action(open);
   } else if (n == "metadata") {
     open_metadata_panel();
+  } else if (n == "video") {
+    open_video_panel();
   } else if (n == "playlist_share") {
     if (panel_ == Panel::Shared) close_panel();
     else open_shared_panel();

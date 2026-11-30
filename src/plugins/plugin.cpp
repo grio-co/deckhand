@@ -13,22 +13,28 @@ std::string fourcc_text(std::uint32_t c) {
   return s;
 }
 
-bool hosting_supported() { return DH_PLUGINS_AU != 0; }
+bool hosting_supported() { return DH_PLUGINS_AU != 0 || DH_PLUGINS_VST3 != 0; }
 
 std::vector<PluginInfo> scan_installed() {
   std::vector<PluginInfo> all;
 #if DH_PLUGINS_AU
   all = au_scan();
 #endif
-  return all;  // a VST3 scan would append here
+#if DH_PLUGINS_VST3
+  for (auto& p : vst3_scan()) all.push_back(std::move(p));
+#endif
+  return all;
 }
 
 std::string scan_fingerprint() {
+  std::string fp;
 #if DH_PLUGINS_AU
-  return au_fingerprint();
-#else
-  return "none";
+  fp += au_fingerprint();
 #endif
+#if DH_PLUGINS_VST3
+  fp += (fp.empty() ? "" : "|") + vst3_fingerprint();
+#endif
+  return fp.empty() ? "none" : fp;
 }
 
 std::unique_ptr<PluginInstance> open_plugin(const PluginInfo& info, double sr, int max_block, std::string* err) {
@@ -38,6 +44,9 @@ std::unique_ptr<PluginInstance> open_plugin(const PluginInfo& info, double sr, i
   }
 #if DH_PLUGINS_AU
   if (info.format == Format::AudioUnit) return au_open(info, sr, max_block, err);
+#endif
+#if DH_PLUGINS_VST3
+  if (info.format == Format::Vst3) return vst3_open(info, sr, max_block, err);
 #endif
   if (err) *err = "plug-in format not supported on this platform";
   (void)info;

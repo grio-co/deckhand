@@ -265,7 +265,10 @@ void App::draw_chain_panel(const Rect& m) {
     }
     for (const PluginRow& p : plugs) {
       if (!p.vetted) continue;
-      if (ui_button({rx, cy, rwid, item_h - 3}, p.maker.empty() ? p.name : p.name + "  -  " + p.maker, false)) {
+      const std::string badge = p.format == "vst3" ? "[VST3]  " : "[AU]  ";  // the format, then the name, maker and type
+      std::string label = badge + (p.maker.empty() ? p.name : p.name + "  -  " + p.maker);
+      if (!p.type.empty()) label += "  (" + p.type + ")";
+      if (ui_button({rx, cy, rwid, item_h - 3}, label, false)) {
         FxChainEdit ed;
         ed.verb = FxChainVerb::Insert;
         ed.kind = EffectKind::Plugin;

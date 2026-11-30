@@ -17,6 +17,7 @@ class LightingBridge;
 class CaptureService;
 class Library;
 class MetadataJob;
+class VideoService;
 
 // Arguments of a track-preparation action (grid editing, cues, loops). Which fields an action reads is in docs/API.md.
 struct PrepArgs {
@@ -102,6 +103,8 @@ class ApiHost {
   virtual void api_mixer_apply(const mixer::Settings& s) { (void)s; }
   // The opt-in metadata fill (docs/METADATA.md); null when the host has none.
   virtual MetadataJob* api_metadata() { return nullptr; }
+  // The video decks (docs/VIDEO.md); null when the host has none.
+  virtual VideoService* api_video() { return nullptr; }
   // The lighting module's application side; null when the host has none. A build without the module returns a stub.
   virtual LightingBridge* api_lighting() { return nullptr; }
   // The connected and previously seen controllers with their mapping and per-controller settings, as JSON text.

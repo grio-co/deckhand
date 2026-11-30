@@ -46,6 +46,7 @@
 #include "deckhand/app/prep_mode.hpp"
 #include "deckhand/app/stems_service.hpp"
 #include "deckhand/app/capture_service.hpp"
+#include "deckhand/app/video_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/grid_edit.hpp"
@@ -313,6 +314,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   LightingBridge* api_lighting() override { return lighting_.get(); }
   AutomixService* api_automix() override { return automix_.get(); }
   CaptureService* api_capture() override { return capture_.get(); }
+  VideoService* api_video() override { return video_.get(); }
   bool api_automix_control(const std::string& name, bool has_value, double value, std::string& error) override {
     return automix_control(name, has_value, value, error);
   }
@@ -641,7 +643,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
@@ -667,6 +669,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void draw_mixer_section(float x, float& y, float rw);
   void api_mixer_apply(const mixer::Settings& s) override;
   MetadataJob* api_metadata() override { return meta_.get(); }
+  // ---- video decks (app_video.cpp)
+  void video_init();
+  void video_tick(double now);
+  void open_video_panel();
+  void draw_video_section(float x, float& y, float rw);
+  void draw_video_panel(const Rect& m);
   void draw_metadata_section(float x, float& y, float rw);
   void draw_metadata_panel(const Rect& m);
   void open_metadata_panel();
@@ -827,6 +835,15 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<std::int64_t> meta_sel_;  // the tracks the panel will look up (selection when it opened)
   std::string meta_note_;
   bool meta_overwrite_ = false;
+  std::unique_ptr<VideoService> video_;     // inert until video.enabled
+  VideoService::Settings video_stored_;      // what the library settings hold (the service may change them from other threads)
+  bool video_stored_valid_ = false;
+  VideoService::Preview video_preview_;
+  std::uint32_t video_tex_ = 0;
+  int video_tex_w_ = 0, video_tex_h_ = 0;
+  double video_tex_at_ = 0;
+  std::string video_note_;
+  Field f_video_path_;
   std::unique_ptr<CaptureService> capture_;  // likewise
   CaptureUi cap_ui_;
   std::unique_ptr<ApiBridge> api_;

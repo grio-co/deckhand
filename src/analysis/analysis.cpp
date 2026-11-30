@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <numeric>
 
 #include "deckhand/log/log.hpp"
@@ -244,8 +245,42 @@ Onset compute_onset(const std::vector<float>& x, double rate) {
 
 // ---------------------------------------------------------------- tempo
 
-// Global tempo hint from a comb-filtered autocorrelation of the onset envelope.
-double tempo_from_onsets(const std::vector<float>& env, double fps, const AnalysisOptions& o) {
+std::vector<int> dp_beats(const std::vector<float>& env, double P);
+
+// Beat salience of a tempo hypothesis: the mean onset strength (upper 80% of the beats) at the beats a tempo-constrained
+// dynamic-programming tracker finds for it. A tempo whose beats all land on strong onsets scores high; a tempo that can only
+// reach the onsets by alternating strong and weak ones (a 2:3, 3:2, 3:4 or 4:3 relative of the real beat) scores lower.
+// Octave relatives of one pulse score alike when the pulse is every second or fourth beat, so this does not decide octaves.
+double beat_salience(const std::vector<float>& env, const std::vector<float>& low, double fps, double bpm) {
+  if (bpm <= 0) return 0;
+  const std::vector<int> bf = dp_beats(env, fps * 60.0 / bpm);
+  if (bf.size() < 8) return 0;
+  const int n = static_cast<int>(env.size());
+  std::vector<double> v;
+  v.reserve(bf.size());
+  auto at = [&](const std::vector<float>& x, int b) {
+    return std::max({x[static_cast<std::size_t>(std::max(0, b - 1))], x[static_cast<std::size_t>(b)], x[static_cast<std::size_t>(std::min(n - 1, b + 1))]});
+  };
+  // The full-band onset strength plus the low-band (kick) onset strength: hats and noise are as loud as kicks in the first,
+  // so a shuffle's pulse train looks flat there, while the kicks mark the beat in the second.
+  const bool use_low = low.size() == env.size();
+  for (int b : bf) v.push_back(double(at(env, b)) + (use_low ? double(at(low, b)) : 0.0));
+  std::sort(v.begin(), v.end(), std::greater<double>());
+  const std::size_t m = std::max<std::size_t>(1, v.size() * 4 / 5);
+  double s = 0, s2 = 0;
+  for (std::size_t i = 0; i < m; ++i) {
+    s += v[i];
+    s2 += v[i] * v[i];
+  }
+  const double mu = s / double(m), sd = std::sqrt(std::max(0.0, s2 / double(m) - mu * mu));
+  return mu - 0.8 * sd;  // even strength beat to beat counts for more than a high mean
+}
+
+// Global tempo hint from a comb-filtered autocorrelation of the onset envelope. The comb cannot tell a pulse from its 2:3 or
+// 3:4 relatives (every third pulse of 180 BPM lands on every second beat of 120), so the winner is then checked against
+// those relatives from the onset pattern itself (beat_salience), and the octave beyond the preferred range is decided by the
+// same evidence instead of a fixed limit. The preferred range only breaks ties.
+double tempo_from_onsets(const std::vector<float>& env, const std::vector<float>& low, double fps, const AnalysisOptions& o) {
   const std::size_t n = env.size();
   const double minb = std::max(30.0, o.min_bpm), maxb = std::min(300.0, o.max_bpm);
   if (n < 64 || minb >= maxb) return 0;
@@ -270,18 +305,19 @@ double tempo_from_onsets(const std::vector<float>& env, double fps, const Analys
     return ac[i] * (1 - f) + ac[i + 1] * f;
   };
   static const double kWeights[4] = {1.0, 0.6, 0.4, 0.3};
-  double best = -1e30, bestbpm = 0, sum = 0;
-  int count = 0;
-  for (double bpm = minb; bpm <= maxb + 1e-9; bpm += 0.2) {
+  auto comb = [&](double bpm) {
     const double lag = fps * 60.0 / bpm;
     double s = 0;
     for (int m = 1; m <= 4; ++m) s += kWeights[m - 1] * acf(lag * m);
+    return s;
+  };
+  double best = -1e30, bestbpm = 0;
+  for (double bpm = minb; bpm <= maxb + 1e-9; bpm += 0.2) {
+    const double s = comb(bpm);
     const double oct = std::log2(bpm / 122.0) / 1.2;
     double prior = std::exp(-0.5 * oct * oct);
     if (bpm < o.preferred_min_bpm || bpm > o.preferred_max_bpm) prior *= 0.8;
     const double score = s * prior;
-    sum += s;
-    ++count;
     if (score > best) {
       best = score;
       bestbpm = bpm;
@@ -291,13 +327,41 @@ double tempo_from_onsets(const std::vector<float>& env, double fps, const Analys
   // Fold into the preferred range.
   while (bestbpm < o.preferred_min_bpm && bestbpm * 2 <= maxb) bestbpm *= 2;
   while (bestbpm > o.preferred_max_bpm && bestbpm / 2 >= minb) bestbpm /= 2;
-  (void)sum;
-  (void)count;
-  // A pulse at twice the rate that is as strong as the beat itself: take the faster octave.
+
+  // Metrical level: is a 2:3, 3:2, 3:4 or 4:3 relative of the winner a better beat? Each relative (octave-shifted to sit next
+  // to the winner) must also show up in the comb, and must put its beats on clearly stronger onsets.
+  const double sal0 = beat_salience(env, low, fps, bestbpm);
+  const double comb0 = comb(bestbpm);
+  if (sal0 > 0 && comb0 > 0) {
+    static const double kRel[4] = {1.5, 2.0 / 3.0, 4.0 / 3.0, 0.75};
+    double pick = 0, pick_sal = sal0 * 1.08;
+    for (double r : kRel) {
+      const double a = bestbpm * r;
+      if (a < minb || a > maxb) continue;
+      if (comb(a) < 0.6 * comb0) continue;
+      const double sa = beat_salience(env, low, fps, a);
+      if (sa > pick_sal) {
+        pick_sal = sa;
+        pick = a;
+      }
+    }
+    if (pick > 0) bestbpm = pick;
+  }
+
+  // Octave: is a pulse at twice the rate as strongly marked as the beats? With a kick, the strength of every second pulse
+  // (the beats of the doubled tempo) is compared with the beats at the current tempo; a pulse that only the hats carry (the
+  // off-beats of a four-on-the-floor pattern) is far weaker than the kicks, a real doubled beat is not. Without a low-band
+  // pulse the autocorrelation rule within the preferred range stays.
   const double lag = fps * 60.0 / bestbpm;
   auto peak_near = [&](double l) { return std::max({acf(l - 1.0), acf(l - 0.5), acf(l), acf(l + 0.5), acf(l + 1.0)}); };
-  if (bestbpm * 2 <= o.preferred_max_bpm && peak_near(lag) > 0 && peak_near(lag * 0.5) >= 0.75 * peak_near(lag))
-    bestbpm *= 2;
+  if (bestbpm * 2 <= maxb) {
+    if (low.size() == env.size()) {
+      const double s1 = beat_salience(env, low, fps, bestbpm), s2 = beat_salience(env, low, fps, bestbpm * 2);
+      if (s1 > 0 && s2 >= 0.78 * s1 && peak_near(lag * 0.5) > 0) bestbpm *= 2;
+    } else if (bestbpm * 2 <= o.preferred_max_bpm && peak_near(lag) > 0 && peak_near(lag * 0.5) >= 0.75 * peak_near(lag)) {
+      bestbpm *= 2;
+    }
+  }
   return bestbpm;
 }
 
@@ -869,7 +933,19 @@ BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOp
     g.error = "no rhythmic content";
     return g;
   }
-  const double hint = tempo_from_onsets(od.env, od.fps, opt);
+  // Low-band onset strength (kicks), normalised like the full-band one; empty when there is no low-band pulse.
+  std::vector<float> lowflux(od.low.size(), 0.f);
+  {
+    double ss = 0;
+    for (std::size_t i = 1; i < od.low.size(); ++i) {
+      lowflux[i] = std::max(0.f, od.low[i] - od.low[i - 1]);
+      ss += double(lowflux[i]) * lowflux[i];
+    }
+    const double rms = od.low.empty() ? 0.0 : std::sqrt(ss / double(od.low.size()));
+    if (rms < 1e-6) lowflux.clear();
+    else for (float& x : lowflux) x = static_cast<float>(x / rms);
+  }
+  const double hint = tempo_from_onsets(od.env, lowflux, od.fps, opt);
   if (hint <= 0) {
     g.error = "tempo not found";
     return g;

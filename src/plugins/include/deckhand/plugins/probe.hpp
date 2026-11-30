@@ -21,9 +21,10 @@ struct ProbeResult {
 // In this process. Never throws.
 ProbeResult probe_plugin(const PluginInfo& info, double sample_rate = 48000, int block = 512);
 
-// In a child process running `probe_exe <id> <rate> <block>`; killed after timeout_ms. POSIX only (others: fails).
+// In a child process running `probe_exe <id> <rate> <block> [module path]`; killed after timeout_ms. `module_path` is
+// PluginInfo::path (VST3): the helper then opens that module only instead of scanning everything.
 ProbeResult probe_out_of_process(const std::string& probe_exe, const std::string& plugin_id, int timeout_ms = 8000,
-                                 double sample_rate = 48000, int block = 512);
+                                 double sample_rate = 48000, int block = 512, const std::string& module_path = {});
 
 // Probes every usable plug-in out of process; failures go on the blocklist. Returns how many were blocked.
 int probe_catalog(PluginCatalog& cat, const std::string& probe_exe, int timeout_ms = 8000);

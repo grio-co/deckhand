@@ -11,7 +11,8 @@
 namespace deckhand {
 
 struct PluginRow {
-  std::string id, name, maker, format;
+  std::string id, name, maker, format;  // format: "au" or "vst3"
+  std::string type;                     // what kind: "Effect", "Music effect" (AU) or the VST3 sub-categories ("Fx / Delay")
   bool blocked = false;
   bool vetted = false;  // passed the probe
   std::string reason;   // why it is blocked

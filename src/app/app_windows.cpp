@@ -54,6 +54,7 @@ const char* App::panel_role(Panel p) {
     case Panel::ExportReport: return "export_report";
     case Panel::Shared: return "shared";
     case Panel::Metadata: return "metadata";
+    case Panel::Video: return "video";
     case Panel::Smart: return "smart";
     case Panel::Shortcuts: return "shortcuts";
     case Panel::Tools: return "tools";

@@ -206,6 +206,10 @@ void App::run_key_call(const KeyCall& c) {
     if (!automix_control(action, c.has_value, c.value, error) && !error.empty()) status_note_ = error;
     return;
   }
+  if (parse_video_control(c.control, action)) {
+    if (!video_ || !video_->control(action, c.has_value, c.value, error)) status_note_ = error.empty() ? std::string("video is not available") : error;
+    return;
+  }
   if (parse_lighting_control(c.control, action)) {
     if (!lighting_ || !lighting_->control(action, c.has_value, c.value, error)) status_note_ = error.empty() ? std::string("lighting is not available") : error;
     return;
@@ -368,6 +372,8 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     action(n.c_str());
   } else if (n == "metadata") {
     action("metadata");
+  } else if (n == "video") {
+    action("video");
   } else if (n == "shared_playlist") {
     action("playlist_share");
   } else if (n == "close_panel") {

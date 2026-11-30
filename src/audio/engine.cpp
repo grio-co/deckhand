@@ -227,9 +227,29 @@ struct Deck {
   float trim = 0.5f, eq_high = 0.5f, eq_mid = 0.5f, eq_low = 0.5f, filter = 0.5f, fader = 1.0f;
   bool pfl = false;
   float s_trim = 0.5f, s_high = 0.5f, s_mid = 0.5f, s_low = 0.5f, s_filter = 0.5f;
-  float c_high = -1, c_mid = -1, c_low = -1, c_filter = -1;  // values the coefficients were built for
-  Biquad q_low, q_mid, q_high, q_filter;
-  float g_trim_prev = 1, g_master_prev = 0, g_cue_prev = 0;
+  float c_filter = -1;  // value the filter coefficients were built for
+  Biquad q_filter;
+  // The three-band EQ. Normally one set (eq[0]). When a mixer setting that shapes it changes (kill / boost depth, crossovers),
+  // a second set with the new coefficients (and the old one's filter memory) fades in over kEqFade seconds while the old
+  // ones fade out, so the output never steps. Up to three sets can overlap while a slider is dragged; a further change waits
+  // for the fade in progress to finish, then the latest values are taken.
+  struct EqSet {
+    Biquad low, mid, high;
+    float c_low = -1, c_mid = -1, c_high = -1;  // knob values the coefficients were built for
+    mixer::Settings st;                         // the settings they were built with
+  };
+  static constexpr int kEqSets = 3;
+  EqSet eq[kEqSets];
+  int eq_n = 1;                        // sets in use (eq[eq_n - 1] is the newest, fading in)
+  float eq_base[kEqSets] = {1, 0, 0};  // weight of each older set when the newest started to fade (sum 1)
+  int eq_ramp = 0;                     // frames of fade done
+  float g_trim_prev = 1, g_master_prev = 0, g_cue_prev = 0, g_tail_prev = -1;
+  // After a mixer setting that changes a gain (fader / crossfader / trim law or range) changes, the trim and the channel's
+  // master gain follow their targets through a two-stage smoother for kGainTrans seconds instead of the plain per-block ramp.
+  struct GainSm { float y1 = 0, y2 = 0; bool run = false; };
+  GainSm sm_trim, sm_master, sm_tail;
+  int gs_left = 0;      // frames of smoothing still to do
+  bool gs_on = false;   // smoothing applies to the chunk being processed
   float peak = 0;
 
   // key lock, quantise, slip, reverse, auto-gain, colour effect
@@ -506,7 +526,10 @@ struct Engine::Impl {
     std::size_t cap = 1;
     while (cap < static_cast<std::size_t>(sr) * 3) cap <<= 1;
     if (stream.capacity() != cap) stream.init(cap);
-    for (Deck& d : decks) d.c_low = d.c_mid = d.c_high = d.c_filter = -1;
+    for (Deck& d : decks) {
+      d.c_filter = -1;
+      for (Deck::EqSet& q : d.eq) q.c_low = q.c_mid = q.c_high = -1;
+    }
   }
 
   // ---- helpers (audio thread) ----------------------------------------------------
@@ -822,8 +845,12 @@ struct Engine::Impl {
   void apply_core(const Command& c) {
     if (c.op == Op::MixerSetting) {
       if (c.i < 0 || c.i >= static_cast<int>(mixer::MixerField::Count)) return;
+      const mixer::Settings before = mix;
       mixer::set_field(mix, static_cast<mixer::MixerField>(c.i), c.f);
-      for (Deck& dk : decks) dk.c_low = dk.c_mid = dk.c_high = -1;  // rebuild the EQ coefficients (kill depth, crossovers)
+      if (before.fader_law != mix.fader_law || before.fader_range_db != mix.fader_range_db || before.crossfader_law != mix.crossfader_law ||
+          before.crossfader_cut_in != mix.crossfader_cut_in || before.trim_max_db != mix.trim_max_db || before.trim_cut_db != mix.trim_cut_db)
+        for (Deck& dk : decks) dk.gs_left = std::max(1, static_cast<int>(kGainTrans * sr));
+      // the EQ follows through a crossfade of filter sets (Deck::eq), started in process_channel
       return;
     }
     if (c.op == Op::Crossfader) { crossfader = std::clamp(c.f, 0.0f, 1.0f); return; }
@@ -2025,6 +2052,45 @@ struct Engine::Impl {
     }
   }
 
+  static constexpr double kGainTrans = 0.1;   // seconds: how long gains follow the smoother after a law / range / trim setting changes
+  static constexpr double kGainTau = 0.004;   // seconds: time constant of each of the smoother's two stages
+  // One sample of the smoother (two cascaded one-pole stages: no corners, no overshoot).
+  static inline float gain_smooth(Deck::GainSm& s, float target, float k) {
+    s.y1 += k * (target - s.y1);
+    s.y2 += k * (s.y1 - s.y2);
+    return s.y2;
+  }
+  float gain_smooth_k() const { return static_cast<float>(1.0 - std::exp(-1.0 / (kGainTau * sr))); }
+  static constexpr double kEqFade = 0.016;  // seconds: crossfade between EQ filter sets after a kill-depth / crossover change
+  // Smoothstep: the weights still sum to 1, and the fade has no corners that would add a click's worth of high frequencies.
+  static float fade_curve(float t) {
+    t = std::min(1.0f, t);
+    return t * t * (3.0f - 2.0f * t);
+  }
+  static bool same_eq_settings(const mixer::Settings& a, const mixer::Settings& b) {
+    return a.eq_kill_db == b.eq_kill_db && a.eq_boost_db == b.eq_boost_db && a.eq_low_hz == b.eq_low_hz && a.eq_high_hz == b.eq_high_hz;
+  }
+  // If the mixer settings that shape the EQ differ from the newest set's, start a new set (when there is room; otherwise
+  // the change waits for the fade in progress, and the latest values are used then).
+  void eq_follow_settings(Deck& d) {
+    if (same_eq_settings(d.eq[d.eq_n - 1].st, mix) || d.eq_n >= Deck::kEqSets) return;
+    const int last = d.eq_n - 1;
+    const int L = std::max(1, static_cast<int>(kEqFade * sr));
+    if (d.eq_n > 1) {  // freeze the weights reached so far as the new base
+      const float a = fade_curve(static_cast<float>(d.eq_ramp) / static_cast<float>(L));
+      for (int k = 0; k < last; ++k) d.eq_base[k] *= 1.0f - a;
+      d.eq_base[last] = a;
+    } else {
+      d.eq_base[0] = 1;
+    }
+    Deck::EqSet& nw = d.eq[d.eq_n];
+    nw = d.eq[last];  // coefficients and filter memory carry on
+    nw.st = mix;
+    nw.c_low = nw.c_mid = nw.c_high = -1;
+    ++d.eq_n;
+    d.eq_ramp = 0;
+  }
+
   // Trim, three-band EQ and the filter knob, in place. Also tracks the pre-fader level.
   void process_channel(Deck& d, int di, float* buf, int n, const FxCtx& cx) {
     const float sm = 0.4f;
@@ -2034,9 +2100,13 @@ struct Engine::Impl {
     d.s_low += (d.eq_low - d.s_low) * sm;
     d.s_filter += (d.filter - d.s_filter) * sm;
     const double fs = sr;
-    if (std::fabs(d.s_low - d.c_low) > 1e-4f) low_shelf(d.q_low, fs, static_cast<double>(mix.eq_low_hz), mixer::eq_db(mix, d.c_low = d.s_low));
-    if (std::fabs(d.s_mid - d.c_mid) > 1e-4f) peaking(d.q_mid, fs, 1000.0, 0.8, mixer::eq_db(mix, d.c_mid = d.s_mid));
-    if (std::fabs(d.s_high - d.c_high) > 1e-4f) high_shelf(d.q_high, fs, static_cast<double>(mix.eq_high_hz), mixer::eq_db(mix, d.c_high = d.s_high));
+    eq_follow_settings(d);
+    for (int k = 0; k < d.eq_n; ++k) {
+      Deck::EqSet& q = d.eq[k];
+      if (std::fabs(d.s_low - q.c_low) > 1e-4f) low_shelf(q.low, fs, static_cast<double>(q.st.eq_low_hz), mixer::eq_db(q.st, q.c_low = d.s_low));
+      if (std::fabs(d.s_mid - q.c_mid) > 1e-4f) peaking(q.mid, fs, 1000.0, 0.8, mixer::eq_db(q.st, q.c_mid = d.s_mid));
+      if (std::fabs(d.s_high - q.c_high) > 1e-4f) high_shelf(q.high, fs, static_cast<double>(q.st.eq_high_hz), mixer::eq_db(q.st, q.c_high = d.s_high));
+    }
     const float fk = d.color == 0 ? d.s_filter : 0.5f;  // other colour effects take the knob instead
     if (std::fabs(fk - d.c_filter) > 1e-4f) {
       const float f = d.c_filter = fk;
@@ -2053,18 +2123,54 @@ struct Engine::Impl {
     const float g0 = d.g_trim_prev, g1 = mixer::trim_gain(mix, d.s_trim) * d.s_auto;
     d.g_trim_prev = g1;
     float peak = 0;
-    for (int i = 0; i < n; ++i) {
-      const float g = g0 + (g1 - g0) * (static_cast<float>(i) / static_cast<float>(n));
-      for (int ch = 0; ch < 2; ++ch) {
-        float x = buf[i * 2 + ch] * g;
-        x = d.q_low.run(ch, x);
-        x = d.q_mid.run(ch, x);
-        x = d.q_high.run(ch, x);
-        x = d.q_filter.run(ch, x);
-        buf[i * 2 + ch] = x;
-        peak = std::max(peak, std::fabs(x));
+    const bool gsm = d.gs_on;
+    const float gk = gsm ? gain_smooth_k() : 0.0f;
+    if (gsm && !d.sm_trim.run) d.sm_trim = Deck::GainSm{g0, g0, true};
+    if (!gsm) d.sm_trim.run = false;
+    if (d.eq_n == 1) {
+      Deck::EqSet& q = d.eq[0];
+      for (int i = 0; i < n; ++i) {
+        const float g = gsm ? gain_smooth(d.sm_trim, g1, gk) : g0 + (g1 - g0) * (static_cast<float>(i) / static_cast<float>(n));
+        for (int ch = 0; ch < 2; ++ch) {
+          float x = buf[i * 2 + ch] * g;
+          x = q.low.run(ch, x);
+          x = q.mid.run(ch, x);
+          x = q.high.run(ch, x);
+          x = d.q_filter.run(ch, x);
+          buf[i * 2 + ch] = x;
+          peak = std::max(peak, std::fabs(x));
+        }
+      }
+    } else {
+      // EQ sets crossfading: every set filters the same input; the outputs are mixed with weights that sum to 1
+      // (the sets are coherent, so a plain linear fade keeps the level steady; an equal-power one would bump by up to 3 dB)
+      const int L = std::max(1, static_cast<int>(kEqFade * sr));
+      const int last = d.eq_n - 1;
+      for (int i = 0; i < n; ++i) {
+        const float g = gsm ? gain_smooth(d.sm_trim, g1, gk) : g0 + (g1 - g0) * (static_cast<float>(i) / static_cast<float>(n));
+        const float a = fade_curve(static_cast<float>(d.eq_ramp + i + 1) / static_cast<float>(L));
+        for (int ch = 0; ch < 2; ++ch) {
+          const float in = buf[i * 2 + ch] * g;
+          float x = 0;
+          for (int k = 0; k <= last; ++k) {
+            Deck::EqSet& q = d.eq[k];
+            const float y = q.high.run(ch, q.mid.run(ch, q.low.run(ch, in)));
+            x += y * (k == last ? a : d.eq_base[k] * (1.0f - a));
+          }
+          x = d.q_filter.run(ch, x);
+          buf[i * 2 + ch] = x;
+          peak = std::max(peak, std::fabs(x));
+        }
+      }
+      d.eq_ramp += n;
+      if (d.eq_ramp >= L) {  // the newest set has taken over: drop the others
+        if (last != 0) d.eq[0] = d.eq[last];
+        d.eq_n = 1;
+        d.eq_base[0] = 1;
+        d.eq_ramp = 0;
       }
     }
+    if (gsm) d.g_trim_prev = d.sm_trim.y2;
     d.peak = std::max(peak, d.peak * static_cast<float>(std::exp(-static_cast<double>(n) / (0.3 * sr))));
     if (d.color != 0) fxb[di].run_colour(buf, n, cx, d.s_filter);
   }
@@ -2269,6 +2375,10 @@ struct Engine::Impl {
 
     for (int di = 0; di < kMaxDecks; ++di) {
       Deck& d = decks[di];
+      d.gs_on = d.gs_left > 0;
+      if (d.gs_on) d.gs_left -= n;
+      else d.sm_master.run = d.sm_tail.run = false;
+      const float gsk = d.gs_on ? gain_smooth_k() : 0.0f;
       if (!d.trk) {
         d.peak = 0;
         d.g_master_prev = 0;
@@ -2277,9 +2387,19 @@ struct Engine::Impl {
         const FxCtx cx = make_ctx(d, fxb[di], n, pos0[di]);
         chains[di].run(buf, n, cx, fx_garbage);
         if (!d.cue_only)
-          for (int i = 0; i < n * 2; ++i) master[i] += buf[i] * mixer::fader_gain(mix, d.fader);
+        {
+          const float tg1 = mixer::fader_gain(mix, d.fader), tg0 = d.g_tail_prev < 0 ? tg1 : d.g_tail_prev;
+          if (d.gs_on && !d.sm_tail.run) d.sm_tail = Deck::GainSm{tg0, tg0, true};
+          for (int i = 0; i < n; ++i) {
+            const float tg = d.gs_on ? gain_smooth(d.sm_tail, tg1, gsk) : tg0 + (tg1 - tg0) * (static_cast<float>(i) * inv_n);
+            master[i * 2] += buf[i * 2] * tg;
+            master[i * 2 + 1] += buf[i * 2 + 1] * tg;
+          }
+          d.g_tail_prev = d.gs_on ? d.sm_tail.y2 : tg1;
+        }
         continue;
       }
+      d.g_tail_prev = -1;
       render_deck(d, di, buf, n);
       const FxCtx cx = make_ctx(d, fxb[di], n, pos0[di]);
       if (d.stems) {
@@ -2297,16 +2417,17 @@ struct Engine::Impl {
       const float xf = (di % 2 == 0) ? mixer::crossfader_gain(mix, 1.0f - crossfader) : mixer::crossfader_gain(mix, crossfader);
       const float gm1 = d.cue_only ? 0.0f : mixer::fader_gain(mix, d.fader) * xf, gm0 = d.cue_only ? 0.0f : d.g_master_prev;  // cue-only: silent from the first sample
       const float gc1 = d.pfl ? 1.0f : 0.0f, gc0 = d.g_cue_prev;
-      d.g_master_prev = gm1;
+      if (d.gs_on && !d.sm_master.run) d.sm_master = Deck::GainSm{gm0, gm0, true};
       d.g_cue_prev = gc1;
       for (int i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) * inv_n;
-        const float gm = gm0 + (gm1 - gm0) * t, gc = gc0 + (gc1 - gc0) * t;
+        const float gm = d.gs_on ? gain_smooth(d.sm_master, gm1, gsk) : gm0 + (gm1 - gm0) * t, gc = gc0 + (gc1 - gc0) * t;
         master[i * 2] += buf[i * 2] * gm;
         master[i * 2 + 1] += buf[i * 2 + 1] * gm;
         cue[i * 2] += buf[i * 2] * gc;
         cue[i * 2 + 1] += buf[i * 2 + 1] * gc;
       }
+      d.g_master_prev = d.gs_on ? d.sm_master.y2 : gm1;
     }
 
     // pre-listen: headphones only (the master only when asked), linear interpolation like a deck, short fades at start / stop

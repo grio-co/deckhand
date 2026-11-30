@@ -6,10 +6,22 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Video decks, first slice (off by default): a clip or still per deck follows that deck's audio
+  position, rate and direction, with a per-link offset and loop-or-hold; clips can be linked to
+  tracks (`video-links.json`); a mixer blends up to four decks by video crossfader and faders with
+  cut, fade, additive and luma-key transitions; output window with full screen on macOS; Video
+  panel (`ui.video`, Mod+Alt+Shift+G); `/v1/video/*` and `/v1/decks/{n}/video` routes (215
+  operations). Decoding on macOS only (AVFoundation); no camera input yet. Unseen on screen; only
+  a tiny generated test movie has been decoded. docs/VIDEO.md.
+- VST3 effect plug-ins beside Audio Units: folder scan, crash-isolated probe in the helper,
+  parameters, host tempo and position, bypass, latency, state saved with the chain; the chooser
+  shows the format and type. Interface header vendored under its BSD 3-Clause licence
+  (`third_party/vst3_c_api`). No editor windows, presets or MIDI. Runs on macOS; Windows and Linux
+  code is compiled in CI only; tried only with test modules, no commercial plug-in.
 - Mixer settings: channel fader law (audio taper, linear, dB-linear with a range), crossfader law
   (engine curve, constant power, linear, sharp cut with adjustable cut-in), EQ kill depth, boost
   and crossover points, trim range. Settings panel section, `GET/PUT /v1/mixer/laws`. Defaults
-  are the previous curves. Changing EQ depth or crossovers while playing is not click-free.
+  are the previous curves.
   Engine protocol 12. Unheard.
 - Metadata fill from the open MusicBrainz database, off by default: select tracks, fetch
   proposals for album, year and genre (Cmd/Ctrl+Alt+Shift+M), accept or reject each, undo the
@@ -267,6 +279,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while
+  audio plays no longer clicks (old and new filter sets crossfade over 16 ms; gains are smoothed).
+- Tempo: the metrical level is now chosen from the onset pattern (beat salience, kick band), not a
+  preferred BPM range, so 2:3 / 3:2 / 3:4 / 4:3 and octave mistakes are resolved: a 180 BPM track
+  no longer reads as 120 or 90, 160 as 106.67, 200 as 100. Synthetic patterns only.
 - Smart playlist rules that name a playlist follow it through the trash and back.
 - Suggested cues the user left untouched no longer count as the user's habits.
 - Phrase analysis: builds at 150-165 BPM were read as drops.

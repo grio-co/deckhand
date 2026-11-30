@@ -21,3 +21,9 @@ This file lists third-party material that DeckHand builds on or may download. SQ
   generate `resources/stem-models/skeletons/roformer.onnx` (graph only, no weights) and as the reference for the test fixtures. It is not linked or shipped.
 - **Mel-Band RoFormer vocal model** by Kimberley Jensen (weights declared MIT on https://huggingface.co/KimberleyJSN/melbandroformer);
   architecture by lucidrains (MIT, https://github.com/lucidrains/BS-RoFormer). Downloaded by the user on request; not bundled.
+
+## VST3 C API (see docs/PLUGINS.md)
+
+- `third_party/vst3_c_api/vst3_c_api.h`, the plain C interface description of the VST3 plug-in format, Steinberg Media Technologies
+  GmbH, SDK 3.8.1, from https://github.com/steinbergmedia/vst3_c_api. Its `LICENSE.txt` (copied beside it) is the BSD 3-Clause
+  licence. Only this header is used; no other Steinberg code is included. "VST" is a trademark of Steinberg Media Technologies GmbH.

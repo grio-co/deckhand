@@ -128,6 +128,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
 
   capture_ = std::make_unique<CaptureService>(*engine_, data_dir_ + "/Captures");
+  video_init();  // inert until video.enabled is turned on
   stems_ = std::make_unique<StemService>(data_dir_, resource_dir_, [this] {
     for (int i = 0; i < kMaxDecks; ++i)
       if (engine_->deck(i).playing) return true;
@@ -1578,6 +1579,7 @@ void App::prepare_frame() {
     std::lock_guard<std::mutex> lock(state_mutex_);
     for (int i = 0; i < kMaxDecks; ++i) info_[i] = decks_[i];
   }
+  video_tick(now_);
 
   if (compat_on_) {  // the compatible filter follows the track it is about
     std::int64_t ref = 0;

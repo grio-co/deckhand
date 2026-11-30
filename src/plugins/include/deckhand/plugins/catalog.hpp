@@ -32,7 +32,7 @@ class PluginCatalog {
   void unblock(const std::string& id);
   const std::vector<BlockEntry>& blocklist() const { return block_; }
 
-  static constexpr int kCacheVersion = 1;
+  static constexpr int kCacheVersion = 2;
 
  private:
   void mark_blocked();

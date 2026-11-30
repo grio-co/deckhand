@@ -292,6 +292,7 @@ void test_helper(const std::string& dir, const std::string& helper) {
 }  // namespace
 
 int main(int, char** argv) {
+  dh_test_no_machine_plugins();
   const std::string dir = (fs::temp_directory_path() / ("dh-plugin-chain-" + std::to_string(ipc::current_pid()))).string();
   std::error_code ec;
   fs::remove_all(dir, ec);
@@ -309,6 +310,7 @@ int main(int, char** argv) {
 
 #else
 int main() {
+  dh_test_no_machine_plugins();
   std::printf("plug-in chains: not supported on this platform / build (stub)\n");
   return 0;
 }
