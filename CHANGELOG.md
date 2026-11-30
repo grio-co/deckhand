@@ -7,6 +7,54 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ### Added
 - iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
+- Video decks, first slice (off by default): a clip or still per deck follows that deck's audio
+  position, rate and direction, with a per-link offset and loop-or-hold; clips can be linked to
+  tracks (`video-links.json`); a mixer blends up to four decks by video crossfader and faders with
+  cut, fade, additive and luma-key transitions; output window with full screen on macOS; Video
+  panel (`ui.video`, Mod+Alt+Shift+G); `/v1/video/*` and `/v1/decks/{n}/video` routes (215
+  operations). Decoding on macOS only (AVFoundation); no camera input yet. Unseen on screen; only
+  a tiny generated test movie has been decoded. docs/VIDEO.md.
+- VST3 effect plug-ins beside Audio Units: folder scan, crash-isolated probe in the helper,
+  parameters, host tempo and position, bypass, latency, state saved with the chain; the chooser
+  shows the format and type. Interface header vendored under its BSD 3-Clause licence
+  (`third_party/vst3_c_api`). No editor windows, presets or MIDI. Runs on macOS; Windows and Linux
+  code is compiled in CI only; tried only with test modules, no commercial plug-in.
+- Mixer settings: channel fader law (audio taper, linear, dB-linear with a range), crossfader law
+  (engine curve, constant power, linear, sharp cut with adjustable cut-in), EQ kill depth, boost
+  and crossover points, trim range. Settings panel section, `GET/PUT /v1/mixer/laws`. Defaults
+  are the previous curves.
+  Engine protocol 12. Unheard.
+- Metadata fill from the open MusicBrainz database, off by default: select tracks, fetch
+  proposals for album, year and genre (Cmd/Ctrl+Alt+Shift+M), accept or reject each, undo the
+  batch. Only the artist and title of the selected tracks are sent, as `DeckHand/<version>`
+  ([docs/METADATA.md](docs/METADATA.md)). `deckhandctl metadata`, REST routes. Never tried
+  against the real service; no key data there.
+- FLAC export for recordings and edited copies, through an encoder written for DeckHand from
+  the format specification; output decodes bit-exactly in three independent decoders.
+- Status-row indicators for a running input or mix recording; quitting or closing the window
+  while recording asks first (Windows and Linux shell changes are uncompiled).
+- USB export shows a compatibility report first when a selected track has a problem.
+- Shared playlists panel (Cmd/Ctrl+Shift+S): share, join, sync now, leave.
+- A confirm dialog, used for quit, leaving a shared playlist and "cues follow the grid".
+- Record from an input (vinyl): a panel (Cmd/Ctrl+Alt+Shift+V) with input chooser, level meter and
+  clip count, record/pause/stop to a crash-safe WAV (RF64 beyond 4 GB); after recording, the side
+  is split into tracks at the gaps with draggable split points, optional click repair, rumble
+  filter, DC removal, normalise and fades, and exported as tagged WAV or AIFF. "Export an edited
+  copy" of a library track. `deckhandctl capture`, 15 REST routes
+  ([docs/CAPTURE.md](docs/CAPTURE.md)). Tested on synthetic audio and a fake input only; no
+  FLAC export. Engine protocol 11.
+- Playlist trash: deleting a playlist, smart playlist or folder (also when the deletion arrives
+  through sync) moves it to a restorable trash with its contents, order and place in the tree;
+  undoable; rows in the trash panel, REST routes, `deckhandctl playlist-trash`. Library schema 11.
+- Four effects: Riser (builds over a set number of beats, returns to dry on the next beat when
+  released), Band Kill (three-band isolator with full kill), Reverser, Auto Pan. Unheard.
+- Sequencer steps can trigger a slice of a sliced sample (slice row in the sampler panel).
+- Hosted plug-ins receive the host tempo and beat position.
+- Sync: stored audio no playlist uses is removed after a grace period (`sync.audio_cleanup_days`,
+  default 30).
+- Vocal regions on the overview waveform; loop in/out buttons on the `skull` skin.
+- Tests that call every REST route added since the chain editor (196 operations in all).
+
 - Effect chain editor: a panel (CHAIN button on each deck, Cmd/Ctrl+Alt+Shift+C) to add, remove,
   reorder, switch and mix the effects of a deck, the master, the microphone, the sampler or a stem
   bus, with named presets. Never seen on screen.
@@ -232,6 +280,22 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while
+  audio plays no longer clicks (old and new filter sets crossfade over 16 ms; gains are smoothed).
+- Tempo: the metrical level is now chosen from the onset pattern (beat salience, kick band), not a
+  preferred BPM range, so 2:3 / 3:2 / 3:4 / 4:3 and octave mistakes are resolved: a 180 BPM track
+  no longer reads as 120 or 90, 160 as 106.67, 200 as 100. Synthetic patterns only.
+- Smart playlist rules that name a playlist follow it through the trash and back.
+- Suggested cues the user left untouched no longer count as the user's habits.
+- Phrase analysis: builds at 150-165 BPM were read as drops.
+- `test_engine_stems` depended on machine load.
+- Sync: a locked beat grid is no longer replaced by a re-analysis from another device.
+- Engine: the beat position given to chain effects was taken at the end of each rendered chunk,
+  so beat-locked effects drifted by the chunk size.
+- `DELETE /v1/library/trash` with a malformed `older_than_days` emptied the whole trash; it now
+  answers 400. The relocate scan route ran without the library lock. Relocate, relink and the
+  sync music folder rejected Windows paths.
+- `docs/openapi.yaml` now parses with a strict YAML parser.
 - Engine helper: a busy UI is no longer reported as lost after 3 s (now 10 s, or 1 s if the UI
   process is gone), and repeated loss/attach log lines are summarised.
 - Engine helper: a second controller-settings request could hang the helper's service thread.
@@ -252,4 +316,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - iOS: the engine no longer overrides the audio session the shell configures.
 
 ### Changed
+- Automix fader and EQ moves are single sample-accurately started ramps, no longer quarter-beat
+  steps; the bass swap takes half a beat.
+- `cues_follow_grid = always` now moves the cues (it used to ask); grid and cues undo together.
 - Core language is C++20 with thin platform shells (was a single-language plan).

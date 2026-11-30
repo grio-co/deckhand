@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -95,6 +96,7 @@ static void set_delay(PluginInstance& d, double seconds, double feedback, double
 }
 
 static void test_scan_and_catalog() {
+  dh_test_no_machine_plugins();  // Audio Unit test: never load plug-ins of other formats from this machine
   CHECK(hosting_supported());
   const auto all = scan_installed();
   CHECK(!all.empty());
@@ -375,6 +377,7 @@ static void test_adapter(const std::vector<PluginInfo>& all) {
 }
 
 int main() {
+  dh_test_no_machine_plugins();
   test_scan_and_catalog();
   const auto all = scan_installed();
   test_delay_processing(all);
@@ -393,9 +396,8 @@ int main() {
 #else  // stub platforms
 
 int main() {
-  CHECK(!hosting_supported());
-  CHECK(scan_installed().empty());
-  PluginInfo info;
+  dh_test_no_machine_plugins();
+  PluginInfo info;  // an Audio Unit description: no such backend here (VST3 may be present)
   std::string err;
   CHECK(open_plugin(info, 48000, 512, &err) == nullptr && !err.empty());
   PluginEffect fx;

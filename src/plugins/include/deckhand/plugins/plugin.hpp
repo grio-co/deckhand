@@ -1,6 +1,6 @@
-// Third-party audio effect plug-in hosting: format-neutral interface. This round has one backend (macOS Audio Units);
-// a VST3 backend adds a Format value, a scan function and an open function behind the same two entry points
-// (scan_installed / open_plugin) without touching callers.
+// Third-party audio effect plug-in hosting: format-neutral interface. Backends: Audio Units (macOS) and VST3 (macOS,
+// Windows, Linux); each has a scan function and an open function behind the same two entry points
+// (scan_installed / open_plugin), so callers never see the format.
 //
 // Threading: everything is non-real-time (open, params(), save_state, load_preset, reset, ...) except
 // process(), set_*()/get_*() of parameters (any thread, lock free) and bypass. Never call two methods that are not
@@ -13,16 +13,18 @@
 
 namespace deckhand::plugins {
 
-enum class Format : std::uint8_t { AudioUnit = 0, Vst3 = 1 /* reserved, not implemented */ };
+enum class Format : std::uint8_t { AudioUnit = 0, Vst3 = 1 };
 
 struct PluginInfo {
   Format format = Format::AudioUnit;
-  std::string id;            // stable, format-prefixed: "au:<type>:<subtype>:<manufacturer>" (hex codes)
+  std::string id;            // stable, format-prefixed: "au:<type>:<subtype>:<manufacturer>" (hex codes) or "vst3:<32 hex digits of the class id>"
   std::string name;          // "Delay"
   std::string maker;         // "Apple"
-  std::string type, subtype, manufacturer;  // the four character codes as text ("aufx", "dely", "appl")
+  std::string type, subtype, manufacturer;  // AU: the four character codes as text ("aufx", "dely", "appl"). VST3: type = the
+                                             // class's sub-categories joined by '|' ("Fx|Delay"), the others empty
+  std::string path;          // VST3: the module (bundle folder or file) the class lives in; empty for AU
   std::uint32_t type_code = 0, subtype_code = 0, manufacturer_code = 0;
-  std::uint32_t version = 0;  // as reported by the format (AU: 0xMMMMmmbb)
+  std::uint32_t version = 0;  // as reported by the format (AU: 0xMMMMmmbb; VST3: the class version text packed 0xMMmmpp.. or hashed)
   bool has_midi = false;      // music effect (aumf): accepts MIDI too; audio only is hosted this round
   bool blocked = false;       // set by the catalog when the id is on the blocklist
 };
@@ -40,6 +42,13 @@ struct ParamInfo {
 struct PresetInfo {
   int number = 0;
   std::string name;
+};
+
+// What the host tells a plug-in about time (tempo-synced units read it through the format's own host callbacks).
+struct HostTransport {
+  double tempo_bpm = 0;  // 0 = unknown
+  double beat = 0;       // position in beats at the start of the next process() call
+  bool playing = false;
 };
 
 class PluginInstance {
@@ -83,6 +92,13 @@ class PluginInstance {
   virtual bool restore_state(const std::uint8_t* data, std::size_t size) = 0;
   virtual std::vector<PresetInfo> presets() = 0;  // factory presets
   virtual bool load_preset(int number) = 0;
+
+  // ---- host tempo and position ----------------------------------------------------------------------------------------
+  // set_transport is real-time safe and applies from the next process() call, which then advances the beat by the frames
+  // it renders. Formats without host callbacks ignore it. query_host_transport asks the plug-in's own host-callback
+  // channel what a unit would read (the AU property round trip); false when unsupported. Used by tests.
+  virtual void set_transport(const HostTransport&) {}
+  virtual bool query_host_transport(HostTransport&) { return false; }
 };
 
 // Lists installed effect plug-ins without instantiating any of them (metadata only). Blocklist is not applied here.
@@ -94,5 +110,10 @@ std::string scan_fingerprint();
 std::unique_ptr<PluginInstance> open_plugin(const PluginInfo& info, double sample_rate, int max_block, std::string* err = nullptr);
 // True when this build can host plug-ins at all (false = stub: scan returns nothing, open fails).
 bool hosting_supported();
+// A throw-away helper executable (`deckhand-plugin-probe`) in which modules that have to be loaded to be listed (VST3
+// bundles without a moduleinfo.json) are enumerated, so a module that crashes while loading costs the helper, not the
+// scanner. Default: `deckhand-plugin-probe` beside the running executable, or $DECKHAND_PLUGIN_PROBE. Empty path or a
+// missing file = such modules are left out (nothing is ever loaded in the scanning process).
+void set_scan_helper(const std::string& exe);
 
 }  // namespace deckhand::plugins

@@ -2,6 +2,7 @@
 // library and app actions) and the complex widgets (waveform, overview, jog, pads, playlist tree, track
 // table, search field) that are drawn into the rectangle the skin gives them.
 #include "app_impl.hpp"
+#include "vocal_band.hpp"
 
 namespace deckhand {
 
@@ -210,12 +211,16 @@ bool App::read_text(const ui::Target& t, std::string& out) {
   } else if (n == "status" && t.type == ui::Target::Type::Info) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     out = status_;
+  } else if (n == "rec_status" && t.type == ui::Target::Type::Info) {
+    out = mix_indicator_text();
   } else if (n == "search" && t.type == ui::Target::Type::Info) {
     out = search_;
   } else if (t.type == ui::Target::Type::Action) {
     if (n == "rec") {
       const RecorderStatus rec = engine_->recorder_status();
       out = rec.recording ? T("app.rec") + " " + clock_text(rec.seconds) : T("app.rec");
+    } else if (n == "capture_open") {
+      out = capture_indicator_text();
     } else if (n == "controller_open") {
       const auto c = hub_->connected();
       out = c.empty() ? T("app.no_controller") : c.front();
@@ -250,6 +255,8 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "stems_available") return deck_ok && views_[d].stems_state == 2;
     if (n == "loaded") return deck_ok && views_[d].loaded;
     if (n == "has_import") return import_available();
+    if (n == "capture_active") return capture_ && capture_indicator(capture_->status()).active;
+    if (n == "rec_active") return mix_indicator(engine_->recorder_status()).active;
     if (n == "multi_language") return i18n_.available().size() > 1;
     if (n == "multi_skin") return skins_.size() > 1;
     if (n == "has_four") return skin_ && skin_->has_window("four");
@@ -268,6 +275,7 @@ bool App::read_flag(const ui::Target& t) {
   }
   if (t.type == ui::Target::Type::Action) {
     if (n == "rec") return engine_->recorder_status().recording;
+    if (n == "capture_open") return capture_ && capture_indicator(capture_->status()).warn;  // lit: clipped or dropped samples
     if (n.compare(0, 7, "window.") == 0) {
       const std::size_t c = n.find(':');
       return c != std::string::npos && n.compare(0, 14, "window.toggle:") == 0 && module_visible(n.substr(c + 1));
@@ -282,6 +290,10 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "chain") return panel_ == Panel::Chain;
     if (n == "layouts") return panel_ == Panel::Layouts;
     if (n == "locate") return panel_ == Panel::Locate;
+    if (n == "capture") return panel_ == Panel::Capture;
+    if (n == "playlist_share") return panel_ == Panel::Shared;
+    if (n == "metadata") return panel_ == Panel::Metadata;
+    if (n == "video") return panel_ == Panel::Video;
     if (n == "split") return split_ != SplitMode::Off;
     if (n == "compatible") return compat_on_;
     if (n == "preview_play") return engine_->preview().playing != 0;
@@ -427,6 +439,29 @@ void App::do_action(const ui::Target& t) {
         loc_note_.clear();
       }
       trash_dirty_ = true;
+    }
+  } else if (n == "capture_open") {
+    ui::Target open = t;
+    open.name = "capture";
+    do_action(open);
+  } else if (n == "metadata") {
+    open_metadata_panel();
+  } else if (n == "video") {
+    open_video_panel();
+  } else if (n == "playlist_share") {
+    if (panel_ == Panel::Shared) close_panel();
+    else open_shared_panel();
+  } else if (n == "capture") {
+    if (panel_ == Panel::Capture) {
+      close_panel();
+    } else {
+      open_panel(Panel::Capture);
+      cap_ui_.devices = engine_->input_devices();
+      cap_ui_.device = lib_->setting("capture.device");
+      cap_ui_.channel = std::clamp(std::atoi(lib_->setting("capture.channel", "0").c_str()), 0, 7);
+      cap_ui_.stereo = lib_->setting("capture.stereo", "1") != "0";
+      cap_ui_.again = false;
+      cap_ui_.note.clear();
     }
   } else if (n == "chain" || n.compare(0, 6, "chain.") == 0) {
     int target = t.deck >= 0 ? t.deck : kFxMaster;
@@ -861,6 +896,11 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
   }
   const auto x_at = [&](double frame) { return ov.x + static_cast<float>(frame / v.length) * ov.w; };
   draw_phrase_bands(info, ov.x, ov.y, ov.w, std::min(4.0f, ov.h * 0.3f), 0, v.length / std::max(1u, info.audio ? info.audio->sample_rate : 1u) * 1000.0, false, th);
+  if (info.has_vocals && v.sample_rate > 0) {  // the vocal band of the main waveform, along the top edge of the whole track
+    const float bh = std::min(3.0f, ov.h * 0.25f);
+    for (const VocalSpan& g : vocal_spans(info.vocals.regions, 0, v.length / v.sample_rate * 1000.0, ov.x, ov.w))
+      dl_.rect(g.x0, ov.y, std::max(1.0f, g.x1 - g.x0), bh, with_alpha(rgba(120, 210, 255), 200));
+  }
   if (v.loop_in >= 0 && v.loop_out > v.loop_in)
     dl_.rect(x_at(v.loop_in), ov.y, std::max(1.0f, x_at(v.loop_out) - x_at(v.loop_in)), ov.h, with_alpha(th.accent, v.loop_active ? 80 : 40));
   for (const MemCue& m : info.mem) {  // memory cues: a tick at the foot; saved loops: a band

@@ -23,10 +23,17 @@
 #include <thread>
 
 #include "browser_layouts.hpp"
+#include "confirm_dialog.hpp"
+#include "cue_follow_confirm.hpp"
+#include "export_report.hpp"
+#include "shared_playlist_ui.hpp"
+#include "status_indicators.hpp"
 #include "browser_panes.hpp"
 #include "trash_history.hpp"
 #include "deckhand/app/api_bridge.hpp"
 #include "deckhand/app/automix.hpp"
+#include "deckhand/app/metadata_job.hpp"
+#include "mixer_prefs.hpp"
 #include "deckhand/app/play_queue.hpp"
 #include "deckhand/app/capi.h"
 #include "deckhand/app/controller_prefs.hpp"
@@ -38,6 +45,8 @@
 #include "deckhand/app/seq_store.hpp"
 #include "deckhand/app/prep_mode.hpp"
 #include "deckhand/app/stems_service.hpp"
+#include "deckhand/app/capture_service.hpp"
+#include "deckhand/app/video_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/grid_edit.hpp"
@@ -131,7 +140,8 @@ struct DeckInfo {
 
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
-              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks } kind = Load;
+              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
+              ExportCheck, FollowCues, SharedOp } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -143,7 +153,8 @@ struct Job {
   std::vector<Cue> cues;              // SaveMemCues
   std::string text;                   // SaveHotStyle: the name
   int color = -1;                     // SaveHotStyle / SaveTrackColor
-  bool flag = false;                  // SaveGrid: lock the grid; PreviewLoad: start playing
+  bool flag = false;                  // SaveGrid: lock the grid; PreviewLoad: start playing; ExportCheck: show the report even when it is clean
+  std::int64_t batch = 0;             // FollowCues: the journal batch of the grid edit
   std::shared_ptr<ApiExportRequest> export_req;  // Export: every option (null = the panel / settings)
 };
 
@@ -201,6 +212,8 @@ struct SyncSummary {
   int audio_exported = 0, audio_already = 0, audio_imported = 0, audio_relinked = 0, audio_skipped = 0, audio_waiting_budget = 0,
       audio_waiting_files = 0, audio_failed = 0;
   std::uint64_t audio_exported_bytes = 0, audio_imported_bytes = 0, audio_store_bytes = 0;
+  int audio_removed = 0, audio_cleanup_pending = 0;  // stored audio nothing uses any more: deleted this run / still inside its grace period
+  std::uint64_t audio_freed_bytes = 0;
 };
 
 // One window of the UI. In single-window mode these exist too (they hold the arrangement of the modules that are
@@ -242,6 +255,28 @@ struct Field {
   bool secret = false;  // drawn as dots
 };
 
+// State of the recording panel (what the user has picked and is editing; the recording itself is the CaptureService).
+struct CaptureUi {
+  std::vector<std::string> devices;
+  std::string device;           // "" = the system default input
+  int channel = 0;
+  bool stereo = true;
+  bool again = false;           // show the recorder although a finished side is held
+  bool seen_stopped = false;    // the finished side has been handed to the analysis
+  float in_scroll = 0, list_scroll = 0;
+  int drag = -1, sel = -1;      // split point being dragged / selected (index)
+  std::uint64_t drag_frame = 0;
+  std::vector<float> env;       // the side's envelope for the width drawn
+  int env_w = 0;
+  bool env_dirty = true;
+  Field name, artist, album;
+  std::vector<Field> titles;
+  bool dc = false, rumble = false, declick = false, normalise = false, fades = false, aiff = false, flac = false;
+  int bits = 24;
+  double min_gap = 1.0, min_depth = 15.0;
+  std::string note;
+};
+
 }  // namespace detail
 
 using namespace detail;
@@ -278,6 +313,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   StemService* api_stems() override { return stems_.get(); }
   LightingBridge* api_lighting() override { return lighting_.get(); }
   AutomixService* api_automix() override { return automix_.get(); }
+  CaptureService* api_capture() override { return capture_.get(); }
+  VideoService* api_video() override { return video_.get(); }
   bool api_automix_control(const std::string& name, bool has_value, double value, std::string& error) override {
     return automix_control(name, has_value, value, error);
   }
@@ -586,6 +623,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool import_available();
   void draw_tree(const Rect& r, const ui::Theme& th);
   void draw_tracks(const Rect& r, const ui::Theme& th, const std::string& columns, float row_h);
+  void prepare_track_columns(const std::string& columns);                        // UI thread, before taking browse_mutex_
+  void draw_tracks_locked(const Rect& r, const ui::Theme& th, float row_h);     // browse_mutex_ held
   void draw_search(const Rect& r, const skin::Style& st, const std::string& hint);
   // ---- pre-listen (app_browser.cpp)
   bool preview_start(std::int64_t track_id, bool play, std::string& error);  // any thread
@@ -604,7 +643,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
@@ -621,6 +660,24 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void keys_commit_capture(const KeyChord& chord);
   void keys_export_cheat_sheet();
   void draw_settings(const Rect& m);
+  // ---- mixer laws (app_mixer.cpp) and the metadata fill (app_metadata.cpp)
+  void send_mixer_field(mixer::MixerField f, float v);
+  void apply_mixer_settings();                 // load "mixer.*" from the library, send all fields, tell automix
+  void resend_mixer();                         // send the cached laws again (after an audio restart)
+  void mixer_changed(const mixer::Settings& s);
+  void set_mixer_pref(const MixerPref& p, float v);
+  void draw_mixer_section(float x, float& y, float rw);
+  void api_mixer_apply(const mixer::Settings& s) override;
+  MetadataJob* api_metadata() override { return meta_.get(); }
+  // ---- video decks (app_video.cpp)
+  void video_init();
+  void video_tick(double now);
+  void open_video_panel();
+  void draw_video_section(float x, float& y, float rw);
+  void draw_video_panel(const Rect& m);
+  void draw_metadata_section(float x, float& y, float rw);
+  void draw_metadata_panel(const Rect& m);
+  void open_metadata_panel();
   void draw_sampler(const Rect& m);
   void draw_sequencer(const Rect& r);
   void draw_learn(const Rect& m);
@@ -668,6 +725,31 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void draw_chain_panel(const Rect& m);
   bool chain_slider(const Rect& track, double v, int id, double& out);
   void draw_locate_panel(const Rect& m);
+  void draw_capture_panel(const Rect& m);
+  // ---- confirmations, the quit guard, the export report, shared playlists (app_dialogs.cpp)
+ public:
+  // Asks a question in a small dialog (Panel::Confirm). Any thread; the answer runs on the UI thread. See confirm_dialog.hpp.
+  void ask_confirm(ConfirmRequest r) { confirm_q_.ask(std::move(r)); }
+  // The shell asks before it quits or closes the main window. True: nothing would be lost, quit now. False: a recording is
+  // running, the dialog is up, and the shell waits for request_quit (dh_platform) or dh_app_quit_confirmed.
+  bool may_quit();
+  bool quit_confirmed() const { return quit_ok_; }
+
+ private:
+  void pump_dialogs();                        // UI thread, once per frame: shows the next waiting question, the report, the panel
+  void answer_confirm(bool ok);
+  void draw_confirm_panel(const Rect& m);
+  void draw_export_report(const Rect& m);
+  void draw_shared_panel(const Rect& m);
+  void request_export(const std::string& destination, std::int64_t list);  // UI thread: check, show the report if needed, then export
+  void export_check_job(Library& lib, const Job& j);
+  void open_shared_panel();
+  void shared_job(Library& lib, const Job& j);
+  void queue_shared(const std::string& op, std::int64_t playlist, const std::string& shared_id = {});
+  std::string capture_indicator_text();
+  std::string mix_indicator_text();
+  std::string fx_name(const EffectInfo& info) const;     // the effect's name in the language pack (the built-in English name without one)
+  std::string fx_param(const char* english) const;       // a parameter name likewise
   void start_relocate_scan();
   void refresh_pane_rows();  // browse_mutex_ held: rebuilds the tree and the rows of the live pane
   void draw_smart_editor(const Rect& m);
@@ -748,6 +830,22 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
+  mixer::Settings laws_;  // the laws the engine has (state_mutex_)
+  std::unique_ptr<MetadataJob> meta_;
+  std::vector<std::int64_t> meta_sel_;  // the tracks the panel will look up (selection when it opened)
+  std::string meta_note_;
+  bool meta_overwrite_ = false;
+  std::unique_ptr<VideoService> video_;     // inert until video.enabled
+  VideoService::Settings video_stored_;      // what the library settings hold (the service may change them from other threads)
+  bool video_stored_valid_ = false;
+  VideoService::Preview video_preview_;
+  std::uint32_t video_tex_ = 0;
+  int video_tex_w_ = 0, video_tex_h_ = 0;
+  double video_tex_at_ = 0;
+  std::string video_note_;
+  Field f_video_path_;
+  std::unique_ptr<CaptureService> capture_;  // likewise
+  CaptureUi cap_ui_;
   std::unique_ptr<ApiBridge> api_;
   std::unique_ptr<StreamBridge> stream_;
   std::unique_ptr<LightingBridge> lighting_;  // DMX lighting; off until the user enables it
@@ -884,6 +982,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     std::string title;
   };
   std::vector<DeletedTrack> trash_cache_;
+  std::vector<DeletedPlaylist> trash_pl_cache_;  // playlists, folders and smart playlists in the trash
   std::vector<HistRow> hist_cache_;
   bool trash_dirty_ = true;
   std::future<RelocateReport> loc_future_;
@@ -981,6 +1080,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   MixerView mixer_;
   DeckInfo info_[kMaxDecks];
   SamplerView samplers_[kSamplerSlots];
+  int seq_brush_ = 0;  // slice a step gets when set in the sequencer grid: 0 = the whole sample, n = slice n
 
   // ---- windows
   std::uint32_t caps_ = 0;  // DH_CAP_* the shell announced (0 = one rectangular window)
@@ -1020,6 +1120,24 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- overlay state
   Panel panel_ = Panel::None;
   Rect panel_rect_;
+  ConfirmQueue confirm_q_;       // questions from any thread
+  ConfirmState confirm_;         // the one on screen (UI thread)
+  Panel confirm_return_ = Panel::None;  // the panel to go back to when the question is declined
+  std::atomic<bool> quit_ok_{false}, quit_asked_{false};
+  struct ExportReportUi {        // guarded by state_mutex_ except `scroll`
+    ExportReport report;
+    std::string destination;
+    std::int64_t list = 0;
+    bool pending_open = false;   // the loader thread has a report ready: the UI thread opens the panel
+  } export_ui_;
+  struct SharedUi {              // guarded by state_mutex_ except the UI-only fields
+    std::int64_t playlist = 0;   // the playlist the panel is about (0 = none selected / not a plain playlist)
+    std::string playlist_name;
+    SharedStatus status;
+    std::vector<JoinChoice> choices;
+    std::string note;            // the outcome of the last action
+    bool busy = false;
+  } shared_ui_;
   std::vector<std::string> export_targets_;
   bool export_other_ = false;  // the last entry of the export menu is "Other folder..." (needs choose_folder)
   Field* focus_ = nullptr;  // focused overlay field
@@ -1045,7 +1163,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   } keys_ui_;
   Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_, f_sync_pass_;
   Field* last_focus_ = nullptr;
-  Field f_sync_music_, f_sync_budget_, f_sync_import_;
+  Field f_sync_music_, f_sync_budget_, f_sync_import_, f_sync_cleanup_;
   std::map<std::string, std::string> sv_;  // settings shown in the settings panel
   int tag_rating_ = 0;
   std::string tag_path_;

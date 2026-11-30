@@ -203,11 +203,14 @@ tags:
   - {name: Effects}
   - {name: Sampler}
   - {name: Recording}
+  - {name: Capture, description: "Recording from an analogue input, splitting a side into tracks, export (docs/CAPTURE.md)."}
   - {name: Library}
   - {name: History}
   - {name: Export}
   - {name: Lighting, description: "DMX lighting (Art-Net, sACN, serial) driven by the music. Off until enabled."}
   - {name: Controllers, description: Hardware controllers, their mappings and per-controller settings.}
+  - {name: Metadata, description: "Opt-in lookup of missing track details in an open music database (docs/METADATA.md)."}
+  - {name: Video, description: "Video decks: clips and pictures in step with the audio decks, output window, track links (docs/VIDEO.md). Off until enabled."}
   - {name: Settings}
   - {name: Tokens}
 
@@ -1149,6 +1152,27 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/library/tracks/{id}/export-edit:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+    post:
+      tags: [Capture]
+      operationId: exportEditedTrack
+      summary: Export an edited copy of a library track
+      description: "Required scope: `export`. Body: `out` (absolute file, .wav, .aiff or .flac), `start` and `end` in seconds (end 0 = to the end), `container` (wav, aiff or flac), `bits` (16, 24 or 32; AIFF and FLAC 16 or 24), `overwrite` and `cleanup` (`remove_dc`, `rumble_filter`, `rumble_hz`, `click_repair`, `normalise`, `target_lufs`, `fade_in_ms`, `fade_out_ms`; everything off by default). The original is never written to: 409 when `out` is the original or any existing file (unless `overwrite`)."
+      x-scope: "export"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/library/tracks/{id}/relink:
     post:
       tags: [Library]
@@ -1194,7 +1218,7 @@ paths:
       tags: [Settings]
       operationId: getSync
       summary: Sync settings and the result of the last run
-      description: "Required scope: `read`. `config` holds the sync switches, audio playlists, music folder and budgets; `last` the numbers of the last run (including `links_pending`, `analysis_applied` and the audio step)."
+      description: "Required scope: `read`. `config` holds the sync switches, audio playlists, music folder and budgets; `last` the numbers of the last run (including `links_pending`, `analysis_applied` and the audio step, whose `removed`, `freed_bytes` and `cleanup_pending` tell what the clean-up deleted and what still waits out its grace period). `config.audio_cleanup_days` is the clean-up delay."
       x-scope: "read"
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object}}}}
@@ -1218,7 +1242,7 @@ paths:
       tags: [Settings]
       operationId: putSyncConfig
       summary: Change the sync switches
-      description: "Required scope: `admin`. Any of mix_links, analysis, audio_playlists (playlist ids), music_folder, audio_budget_mb, audio_import_budget_mb, allow_unencrypted_audio (audio then goes unencrypted when no crypto library exists). The folder, name and passphrase are set through `/v1/settings/sync.folder` and friends."
+      description: "Required scope: `admin`. Any of mix_links, analysis, audio_playlists (playlist ids), music_folder, audio_budget_mb, audio_import_budget_mb, audio_cleanup_days (stored audio no playlist uses any more is removed after this many days: default 30, 0 = at once, negative = never), allow_unencrypted_audio (audio then goes unencrypted when no crypto library exists). The folder, name and passphrase are set through `/v1/settings/sync.folder` and friends."
       x-scope: "admin"
       requestBody:
         required: true
@@ -1229,6 +1253,300 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object}}}}
         "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/mixer/laws:
+    get:
+      tags: [Mixer]
+      operationId: getMixerLaws
+      summary: The mixer laws
+      description: "Required scope: `read`. The laws the engine mixes with (channel fader, crossfader, EQ depth and crossovers, trim) and the range of each (`ranges`: min, max, default, unit, choice). Defaults reproduce the original behaviour."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Mixer]
+      operationId: putMixerLaws
+      summary: Change the mixer laws
+      description: "Required scope: `control`. Any of `fader_law` (0 audio taper, 1 linear, 2 dB-linear), `fader_range_db` (20 to 90), `crossfader_law` (0 standard, 1 constant power, 2 linear, 3 sharp cut), `crossfader_cut_in` (0.005 to 0.5), `eq_kill_db` (6 to 120), `eq_boost_db` (0 to 12), `eq_low_hz` (60 to 500), `eq_high_hz` (1500 to 10000), `trim_max_db` (0 to 24), `trim_cut_db` (0 to 40; 0 = the trim falls to silence); `reset: true` first restores every default. Stored under `mixer.*`, sent to the engine and to automix at once. Changing the EQ depth or crossovers while a band is cut can click. Out-of-range values are refused, not clamped."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {crossfader_law: 1, eq_kill_db: 120}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata:
+    get:
+      tags: [Metadata]
+      operationId: getMetadata
+      summary: "Metadata fill: status and proposals"
+      description: "Required scope: `read`. `enabled` (the opt-in), `network_built`, `running`, `done` / `total`, `last_batch` and `tracks`: per track `status`, `confidence` and `proposals` (field, current, proposed, confidence, overwrites, info_only, accepted, source_url). 404 when the host has no metadata fill."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Metadata]
+      operationId: putMetadata
+      summary: Turn the metadata lookup on or off
+      description: "Required scope: `admin`. Body `enabled` (boolean). Off by default. While on, a lookup sends the artist and title of the chosen tracks, and nothing else, to MusicBrainz over HTTPS (docs/METADATA.md). Turning it off cancels a running lookup."
+      x-scope: "admin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {enabled: true}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata/lookup:
+    post:
+      tags: [Metadata]
+      operationId: lookupMetadata
+      summary: Look tracks up
+      description: "Required scope: `library:write`. Body `ids` (1 to 500 track ids), optional `overwrite` (also propose changes to fields that have a value), `overwrite_edited`, `min_confidence` (0.5 to 1). Runs on a worker thread, one request per second: poll GET /v1/metadata. 403 while the opt-in is off, 409 when a lookup is already running. Nothing is written to the library."
+      x-scope: "library:write"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {ids: [12, 13]}
+      responses:
+        "202": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata/cancel:
+    post:
+      tags: [Metadata]
+      operationId: cancelMetadata
+      summary: Cancel the running lookup
+      description: "Required scope: `library:write`. The tracks not yet looked up are marked cancelled; proposals already found stay for review."
+      x-scope: "library:write"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata/review:
+    post:
+      tags: [Metadata]
+      operationId: reviewMetadata
+      summary: Accept or reject proposals
+      description: "Required scope: `library:write`. Body `accepted` (boolean) and either `track_id` with `field` (one proposal) or nothing (all proposals). Proposals that would replace a value start rejected."
+      x-scope: "library:write"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {track_id: 12, field: album, accepted: true}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata/apply:
+    post:
+      tags: [Metadata]
+      operationId: applyMetadata
+      summary: Apply the accepted proposals
+      description: "Required scope: `library:write`. Writes the accepted proposals as one journal batch with source `metadata` (visible in GET /v1/library/edits). Optional `allow_overwrite` (default false: proposals that replace a value are skipped). The answer has `applied`, `skipped`, `batch_id` and `skipped_reasons`."
+      x-scope: "library:write"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {allow_overwrite: false}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/metadata/undo:
+    post:
+      tags: [Metadata]
+      operationId: undoMetadata
+      summary: Undo the last applied batch
+      description: "Required scope: `library:write`. Restores every field of the last batch applied through this route or the panel; 409 when none, or when a field was edited since."
+      x-scope: "library:write"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/settings:
+    get:
+      tags: [Video]
+      operationId: getVideoSettings
+      summary: "Video decks: settings, output window and clips"
+      description: "Required scope: `read`. `enabled` (off by default: nothing is decoded or shown), `width`, `height`, `transition` (cut, fade, additive, lumakey), `follow_audio_crossfader`, `crossfader`, `display`, `fullscreen`, `transitions`, `compiled`, `decoding_available` (and `message` when video files cannot be decoded on this platform), `output` (available, open, fullscreen, displays) and `decks`: per deck the clip (`loaded`, `path`, `name`, `still`, `duration`, `width`, `height`, `offset`, `loop`, `fader`, `error`). 404 when the host has no video module."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Video]
+      operationId: putVideoSettings
+      summary: Change the video settings
+      description: "Required scope: `control`. Body: any of `enabled`, `width` (160 to 3840), `height` (90 to 2160), `transition`, `follow_audio_crossfader`, `crossfader` (0 to 1), `display`, `fullscreen`. Turning video off unloads every clip and closes the output window. Answers like GET."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {enabled: true, transition: fade}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/output/open:
+    post:
+      tags: [Video]
+      operationId: openVideoOutput
+      summary: Open the video output window
+      description: "Required scope: `control`. Opens (or moves) the window on the chosen display. 409 while video is off or when the platform has no output window yet. Answers like GET /v1/video/settings."
+      x-scope: "control"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/output/fullscreen:
+    post:
+      tags: [Video]
+      operationId: fullscreenVideoOutput
+      summary: Full screen for the output window
+      description: "Required scope: `control`. Optional body `on` (boolean; default: toggle). 409 when the window is not open or the platform has none. Answers like GET /v1/video/settings."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {on: true}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/links:
+    get:
+      tags: [Video]
+      operationId: listVideoLinks
+      summary: Tracks linked to video clips
+      description: "Required scope: `read`. An array of `track_id`, `path`, `offset` (seconds of track time at which the clip starts) and `loop`."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: array}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/video/links/{track_id}:
+    put:
+      tags: [Video]
+      operationId: putVideoLink
+      summary: Link a track to a clip
+      description: "Required scope: `library:write`. Body: `path` (an existing clip file) or `deck` (1 to 4: the clip loaded there), and optionally `offset` (seconds) and `loop` (default true). The clip loads when the track is loaded on a deck. Kept in video-links.json in the data folder."
+      x-scope: "library:write"
+      parameters:
+        - {name: track_id, in: path, required: true, description: Library track id., schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {deck: 1, offset: 0.5}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Video]
+      operationId: deleteVideoLink
+      summary: Remove a track's clip link
+      description: "Required scope: `library:write`. 404 when the track has no link."
+      x-scope: "library:write"
+      parameters:
+        - {name: track_id, in: path, required: true, description: Library track id., schema: {type: integer, minimum: 1}}
+      responses:
+        "204": {description: Done. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/decks/{deck}/video/load:
+    post:
+      tags: [Video]
+      operationId: loadDeckVideo
+      summary: Load a clip on a deck
+      description: "Required scope: `control`. Body `path` (an existing video or picture file) and optionally `offset` and `loop`. 409 while video is off, or with the decoder's message when the file cannot be opened here (for example `video decoding is not available on this platform yet`). Answers with the deck's clip."
+      x-scope: "control"
+      parameters:
+        - {name: deck, in: path, required: true, description: "1 to 4.", schema: {type: integer, minimum: 1, maximum: 4}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+            example: {path: "/Users/me/loops/a.mp4"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/decks/{deck}/video:
+    delete:
+      tags: [Video]
+      operationId: unloadDeckVideo
+      summary: Clear the clip of a deck
+      description: "Required scope: `control`."
+      x-scope: "control"
+      parameters:
+        - {name: deck, in: path, required: true, description: "1 to 4.", schema: {type: integer, minimum: 1, maximum: 4}}
+      responses:
+        "204": {description: Done. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/keymap:
@@ -1456,6 +1774,248 @@ paths:
         "202": {$ref: "#/components/responses/ControlScheduled"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "429": {$ref: "#/components/responses/RateLimited"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/inputs:
+    get:
+      tags: [Capture]
+      operationId: getCaptureInputs
+      summary: Capture devices and the input that is open
+      description: "Required scope: `read`. `inputs` are the capture devices present (names for `device` in start); `current` is the input the engine has open."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture:
+    get:
+      tags: [Capture]
+      operationId: getCapture
+      summary: Recording status
+      description: "Required scope: `read`. `state` is idle, recording, paused or stopped (a finished side is held for splitting and export). Level in dB: `peak_db` of the latest block, `hold_db` a decaying peak hold, `rms_db`; `clips` counts clipped samples; `dropped_frames` should stay 0."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/meter:
+    get:
+      tags: [Capture]
+      operationId: getCaptureMeter
+      summary: Level meter
+      description: "Required scope: `read`. The meter part of the status, for polling."
+      x-scope: "read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/start:
+    post:
+      tags: [Capture]
+      operationId: startCapture
+      summary: Start recording from an input
+      description: "Required scope: `control`. Body (all optional): `device` (a name from the inputs list, empty = the system default; the engine's microphone input is replaced while recording), `channel` (0..62, first channel), `stereo` (default true; false = one channel, recorded to both sides), `format` (pcm16, pcm24 default, float32) and `name` (file name without extension, default capture-date-time) in the capture folder. 409 when already recording or the input cannot be opened."
+      x-scope: "control"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/pause:
+    post:
+      tags: [Capture]
+      operationId: pauseCapture
+      summary: Pause or resume
+      description: "Required scope: `control`. Body {\"paused\": true|false} (default true). Audio that arrives while paused is thrown away (between sides)."
+      x-scope: "control"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/stop:
+    post:
+      tags: [Capture]
+      operationId: stopCapture
+      summary: Stop recording
+      description: "Required scope: `control`. Closes the file; the side can then be analysed and exported."
+      x-scope: "control"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/load:
+    post:
+      tags: [Capture]
+      operationId: loadCapture
+      summary: Open an existing recording as the current side
+      description: "Required scope: `control`. Body {\"path\": absolute WAV file}. Not while recording."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/analyse:
+    post:
+      tags: [Capture]
+      operationId: analyseCapture
+      summary: Analyse the side for track boundaries
+      description: "Required scope: `control`. Reads the whole file (blocks). The optional body sets the split settings: `min_gap_s`, `min_track_s`, `min_depth_db`, `adapt_db`, `max_gap_spread_db`, `min_confidence`, `onset_db`, `fade_db`, `fade_tolerance_s`, `lead_in_pad_s`, `lead_out_pad_s`, `rumble_hz` (numbers within sane ranges, else 400)."
+      x-scope: "control"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/splits:
+    get:
+      tags: [Capture]
+      operationId: getCaptureSplits
+      summary: Split points, pieces and the settings in use
+      description: "Required scope: `read`. `points` (index, frame, seconds, confidence, `user` for points the user added or moved), `pieces` (start, end, empty, title; `?contiguous=1` tiles the audible range with no lost frame), `settings`, and with `?envelope=N` the side's level envelope in N buckets (dB) for drawing. 409 before the analysis."
+      x-scope: "read"
+      parameters:
+      - {name: envelope, in: query, required: false, description: "number of envelope values (0..4000)", schema: {type: integer}}
+      - {name: contiguous, in: query, required: false, schema: {type: string, enum: ["0", "1"]}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [Capture]
+      operationId: setCaptureSplitSettings
+      summary: Re-run the split detection with new settings
+      description: "Required scope: `control`. Body: any of `min_gap_s`, `min_track_s`, `min_depth_db`, `adapt_db`, `max_gap_spread_db`, `min_confidence`, `onset_db`, `fade_db`, `fade_tolerance_s`, `lead_in_pad_s`, `lead_out_pad_s`, `rumble_hz`. The user's own points stay; an automatic point the user removed is not brought back."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [Capture]
+      operationId: addCaptureSplit
+      summary: Add a split point
+      description: "Required scope: `control`. Body `frame` (whole number above 0) or `seconds`. 409 outside the recording or before the analysis. `index` in the answer is where it landed in the sorted list."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/splits/{index}:
+    parameters:
+      - {name: index, in: path, required: true, description: Position in the sorted list of split points., schema: {type: integer, minimum: 0}}
+    put:
+      tags: [Capture]
+      operationId: moveCaptureSplit
+      summary: Move a split point
+      description: "Required scope: `control`. Body `frame` or `seconds`. The point becomes a user point (indexes of later points can change: list again)."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Capture]
+      operationId: removeCaptureSplit
+      summary: Remove a split point
+      description: "Required scope: `control`."
+      x-scope: "control"
+      responses:
+        "204": {description: Done.}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/tags:
+    put:
+      tags: [Capture]
+      operationId: setCaptureTags
+      summary: Names for the exported tracks
+      description: "Required scope: `control`. Body: `artist`, `album`, `genre`, `year`, `comment` (text) and `titles` (one per non-empty piece, in order; missing ones become Track NN)."
+      x-scope: "control"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/capture/export:
+    post:
+      tags: [Capture]
+      operationId: exportCapture
+      summary: Export the pieces of the side
+      description: "Required scope: `export`. Body: `dir` (absolute folder, created when missing), `contiguous` (true: pieces tile the audible range with no lost frame), `container` (wav, aiff or flac), `bits` (16, 24 or 32; AIFF and FLAC 16 or 24), `overwrite` and `cleanup` (`remove_dc`, `rumble_filter`, `rumble_hz`, `click_repair`, `normalise`, `target_lufs`, `fade_in_ms`, `fade_out_ms`; everything off by default). Files are named `NN - Artist - Title`. Existing files are kept unless `overwrite`; the answer lists every file with its own `ok`."
+      x-scope: "export"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/recording:
@@ -1813,7 +2373,7 @@ paths:
       tags: [Library]
       operationId: emptyTrash
       summary: Empty the trash for good
-      description: "Required scope: `admin`. Forgets every removed track (or those removed more than `older_than_days` ago). Cannot be undone."
+      description: "Required scope: `admin`. Forgets every removed track (or those removed more than `older_than_days` ago), and the deleted playlists of the same age (see `/v1/library/playlist-trash`). Cannot be undone."
       x-scope: "admin"
       parameters:
       - {name: older_than_days, in: query, required: false, description: "only older ones", schema: {type: string}}
@@ -1842,6 +2402,57 @@ paths:
                   id: {type: integer, format: int64}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/library/playlist-trash:
+    get:
+      tags: [Library]
+      operationId: listPlaylistTrash
+      summary: Deleted playlists, folders and smart playlists that can still be restored
+      description: "Required scope: `library:read`. Deleting a playlist or folder (with everything in it) or a smart playlist moves it here; entries are kept 30 days. `kind` is playlist, folder or smart; `id` is the trash entry (not the playlist's old id, which is `old_id`); `playlists`, `folders` and `tracks` count what a restore brings back."
+      x-scope: "library:read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [Library]
+      operationId: purgePlaylistTrash
+      summary: Forget deleted playlists for good
+      description: "Required scope: `admin`. Drops every entry, or those deleted more than `older_than_days` ago (a whole number; anything else is 400). Cannot be undone. `DELETE /v1/library/trash` drops these entries too."
+      x-scope: "admin"
+      parameters:
+      - {name: older_than_days, in: query, required: false, description: "only older ones", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/library/playlist-trash/{id}:
+    parameters:
+      - {name: id, in: path, required: true, description: Trash entry id from the list., schema: {type: integer, format: int64, minimum: 0}}
+    delete:
+      tags: [Library]
+      operationId: purgePlaylistTrashEntry
+      summary: Forget one deleted playlist for good
+      description: "Required scope: `admin`. Cannot be undone."
+      x-scope: "admin"
+      responses:
+        "204": {description: Done.}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/library/playlist-trash/{id}/restore:
+    parameters:
+      - {name: id, in: path, required: true, description: Trash entry id from the list., schema: {type: integer, format: int64, minimum: 0}}
+    post:
+      tags: [Library]
+      operationId: restorePlaylist
+      summary: Restore a deleted playlist, folder or smart playlist
+      description: "Required scope: `library:write`. Contents, order, place in the tree, smart rules and a shared-playlist link come back. The old ids are reused when free; when the old folder is gone it goes to the top level, and a name already used there becomes `Name (restored)`. `id` in the answer is the restored playlist (or smart playlist)."
+      x-scope: "library:write"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/library/playlists:
@@ -2975,7 +3586,7 @@ paths:
                 track_ids: {type: array, items: {type: integer, format: int64}}
       responses:
         "200":
-          description: The report: profile, summary and one entry per track.
+          description: "The report: profile, summary and one entry per track."
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
@@ -3389,6 +4000,24 @@ paths:
         default: {$ref: "#/components/responses/Error"}
 
   /v1/library/playlists/{id}/share:
+    get:
+      tags: [Library]
+      operationId: sharedPlaylistStatus
+      summary: Whether a playlist is shared
+      description: "Required scope: `library:read`. `shared`, `shared_id`, the `folder` looked at (query `folder` overrides the settings `shared.folder` / `sync.folder`) and whether it exists (`folder_ok`); when shared and the folder is readable also `participants` (labels), `entries` of the merged list and how many of them this library has no match for (`missing`). 404 for a folder or a missing playlist. See docs/SYNC.md."
+      x-scope: "library:read"
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: folder, in: query, required: false, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Error"}
     post:
       tags: [Library]
       operationId: sharePlaylist
@@ -3529,7 +4158,7 @@ paths:
       tags: [Sampler]
       operationId: putSequencerPattern
       summary: Replace a pattern
-      description: "Required scope: `control`. Body `{"text": "dhseq1;..."}` replaces the whole pattern (400 when the text is not valid)."
+      description: "Required scope: `control`. Body `{\"text\": \"dhseq1;...\"}` replaces the whole pattern (400 when the text is not valid)."
       x-scope: control
       parameters:
         - {name: pattern, in: path, required: true, schema: {type: integer, format: int64}}
@@ -3553,13 +4182,13 @@ paths:
       tags: [Sampler]
       operationId: setSequencerStep
       summary: Set one step
-      description: "Required scope: `control`. Body: `step` (1..16) and `slot` (1..16) are required, `pattern` (1..8, default the one being played), `on` (default true), `velocity` (0..1, default: keep the cell's)."
+      description: "Required scope: `control`. Body: `step` (1..16) and `slot` (1..16) are required, `pattern` (1..8, default the one being played), `on` (default true), `velocity` (0..1, default: keep the cell's), `slice` (0 = the whole sample, 1..16 = that slice of a sliced slot; default: keep the cell's)."
       x-scope: control
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [step, slot], properties: {pattern: {type: integer}, step: {type: integer}, slot: {type: integer}, on: {type: boolean}, velocity: {type: number}}}
+            schema: {type: object, required: [step, slot], properties: {pattern: {type: integer}, step: {type: integer}, slot: {type: integer}, on: {type: boolean}, velocity: {type: number}, slice: {type: integer, minimum: 0, maximum: 16}}}
       responses:
         "200":
           description: Done.
@@ -3575,7 +4204,7 @@ paths:
       tags: [Sampler]
       operationId: sequencerAction
       summary: Run, record, tempo, swing, select, queue or clear
-      description: "Required scope: `control`. `action` is one of `run` and `record` (body `{"on": true|false}`, none = toggle), `bpm` and `swing` (body `{"value": n}`; bpm 0 = follow the decks, swing 0..0.75), `select` (play pattern now) and `queue` (from the next bar), both with `{"pattern": 1..8}`, and `clear` (body `{"pattern": n}` or `{"all": true}`, none = the pattern being played; `slot` limits it to one slot). The same as the `seq.*` controls."
+      description: 'Required scope: `control`. `action` is one of `run` and `record` (body `{"on": true|false}`, none = toggle), `bpm` and `swing` (body `{"value": n}`; bpm 0 = follow the decks, swing 0..0.75), `select` (play pattern now) and `queue` (from the next bar), both with `{"pattern": 1..8}`, and `clear` (body `{"pattern": n}` or `{"all": true}`, none = the pattern being played; `slot` limits it to one slot). The same as the `seq.*` controls.'
       x-scope: control
       parameters:
         - {name: action, in: path, required: true, schema: {type: string, enum: [run, record, bpm, swing, select, queue, clear]}}
@@ -3616,7 +4245,7 @@ paths:
       tags: [Sampler]
       operationId: setSamplerSlices
       summary: Cut a slot into slices
-      description: "Required scope: `control`. Body `{"count": 0|8|16}` (0 = off). The same as `sampler.slot.<n>.slices`."
+      description: 'Required scope: `control`. Body `{"count": 0|8|16}` (0 = off). The same as `sampler.slot.<n>.slices`.'
       x-scope: control
       parameters:
         - {name: slot, in: path, required: true, schema: {type: integer, format: int64}}
@@ -3640,7 +4269,7 @@ paths:
       tags: [Sampler]
       operationId: triggerSamplerSlice
       summary: Play one slice
-      description: "Required scope: `control`. Plays slice `index` (1..16) of a sliced slot once. Optional body `{"velocity": 0..1}` (default full)."
+      description: 'Required scope: `control`. Plays slice `index` (1..16) of a sliced slot once. Optional body `{"velocity": 0..1}` (default full).'
       x-scope: control
       parameters:
         - {name: slot, in: path, required: true, schema: {type: integer, format: int64}}
@@ -3795,7 +4424,7 @@ paths:
       tags: [Library]
       operationId: linkDecks
       summary: Link two playheads
-      description: "Required scope: `library:write`. Body `{"from_deck": 1..4, "to_deck": 1..4}`: when the track on `from_deck` reaches its playhead, the track on `to_deck` starts from its own. 409 when a deck holds no library track."
+      description: 'Required scope: `library:write`. Body `{"from_deck": 1..4, "to_deck": 1..4}`: when the track on `from_deck` reaches its playhead, the track on `to_deck` starts from its own. 409 when a deck holds no library track.'
       x-scope: library:write
       requestBody:
         required: true

@@ -117,6 +117,9 @@ class RemoteEngine final : public IEngine {
   void close_input() override;
   std::vector<std::string> input_devices() override;
   InputStatus input_status() const override;
+  void input_tap_enable(bool on) override;
+  std::size_t input_tap_read(float* interleaved_stereo, std::size_t max_frames) override;
+  std::uint64_t input_tap_dropped() const override;
   std::uint64_t clock_frames() const override;
   double clock_seconds() const override;
   std::uint64_t clock_at_wall(std::chrono::steady_clock::time_point t) const override;
@@ -156,6 +159,9 @@ class RemoteEngine final : public IEngine {
   // included) of every edited chain; when it starts a fresh engine process it loads them back.
   void snapshot_chains(bool force);
   void restore_chains();
+  void restore_mixer();
+  float mix_value_[16] = {};  // last Op::MixerSetting per field, replayed after an engine restart (guarded by snap_mutex_)
+  bool mix_set_[16] = {};
   mutable std::mutex snap_mutex_;
   std::string snap_[kFxTargetCount];
   bool snap_dirty_[kFxTargetCount] = {};

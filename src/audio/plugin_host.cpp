@@ -7,6 +7,7 @@
 
 #include "deckhand/audio/ipc.hpp"
 #include "deckhand/plugins/catalog.hpp"
+#include "deckhand/plugins/plugin.hpp"
 #include "deckhand/plugins/probe.hpp"
 
 namespace deckhand {
@@ -63,6 +64,7 @@ bool plugin_host_vet(const std::string& id, plugins::PluginInfo& out, std::strin
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
   plugins::PluginCatalog cat(dir + "/plugins.cache");
+  if (!exe.empty()) plugins::set_scan_helper(exe);  // VST3 modules that must be loaded to be listed are listed in the helper, not here
   cat.refresh(false);
   const plugins::PluginInfo* p = cat.find(id);
   if (!p) return error = "plug-in not found: " + id, false;
@@ -75,7 +77,7 @@ bool plugin_host_vet(const std::string& id, plugins::PluginInfo& out, std::strin
   if (!probed_ok(dir, *p)) {
     std::error_code fe;
     if (exe.empty() || !std::filesystem::exists(std::filesystem::u8path(exe), fe)) return error = "the plug-in probe helper was not found", false;
-    const plugins::ProbeResult r = plugins::probe_out_of_process(exe, id, 8000);
+    const plugins::ProbeResult r = plugins::probe_out_of_process(exe, id, 8000, 48000, 512, p->path);
     if (!r.ok) {
       cat.block(id, r.error);
       error = "the plug-in failed its safety probe (" + r.error + ") and was blocked";

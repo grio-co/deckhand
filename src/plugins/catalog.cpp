@@ -61,7 +61,7 @@ bool PluginCatalog::load() {
   std::vector<PluginInfo> list;
   while (std::getline(in, line)) {
     const auto f = split_tabs(line);
-    if (f.size() != 11 || f[0] != "P") return false;  // damaged: rescan
+    if (f.size() != 12 || f[0] != "P") return false;  // damaged: rescan
     PluginInfo p;
     p.id = f[1];
     p.format = f[2] == "1" ? Format::Vst3 : Format::AudioUnit;
@@ -73,6 +73,7 @@ bool PluginCatalog::load() {
     try {
       p.version = (std::uint32_t)std::stoul(f[8]);
       p.type_code = (std::uint32_t)std::stoul(f[9]);
+      p.path = f[11];
       const std::string rest = f[10];  // "<subtype_code>,<manufacturer_code>,<midi>"
       std::stringstream ss(rest);
       std::string a, b, c;
@@ -112,7 +113,7 @@ bool PluginCatalog::save() const {
   for (const auto& p : plugins_)
     o << "P\t" << clean(p.id) << '\t' << (p.format == Format::Vst3 ? 1 : 0) << '\t' << clean(p.name) << '\t' << clean(p.maker) << '\t'
       << clean(p.type) << '\t' << clean(p.subtype) << '\t' << clean(p.manufacturer) << '\t' << p.version << '\t' << p.type_code << '\t'
-      << p.subtype_code << ',' << p.manufacturer_code << ',' << (p.has_midi ? 1 : 0) << "\n";
+      << p.subtype_code << ',' << p.manufacturer_code << ',' << (p.has_midi ? 1 : 0) << '\t' << clean(p.path) << "\n";
   return write_atomic(path_, o.str());
 }
 

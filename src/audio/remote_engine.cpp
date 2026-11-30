@@ -294,7 +294,10 @@ void RemoteEngine::monitor_main() {
     bool spawned = false;
     last_start_ns = now_ns();
     if (establish(error, true, spawned)) {
-      if (spawned) restore_chains();
+      if (spawned) {
+        restore_chains();
+        restore_mixer();
+      }
       notify(Status::Restarted, spawned ? "the audio engine was restarted; load your tracks again" : "re-attached to the audio engine");
     } else {
       DH_LOG(Warn, "engine restart failed: %s", error.c_str());
@@ -330,6 +333,20 @@ void RemoteEngine::restore_chains() {
     std::string err;
     if (!fx_chain_load_full(*this, t, text, &err)) DH_LOG(Warn, "could not restore effect chain %d after the engine restart: %s", t, err.c_str());
     else if (!err.empty()) DH_LOG(Warn, "effect chain %d restored with notes: %s", t, err.c_str());
+  }
+}
+
+void RemoteEngine::restore_mixer() {
+  for (int f = 0; f < 16; ++f) {
+    Command c;
+    {
+      std::lock_guard<std::mutex> lock(snap_mutex_);
+      if (!mix_set_[f]) continue;
+      c.f = mix_value_[f];
+    }
+    c.op = Op::MixerSetting;
+    c.i = f;
+    send(c);
   }
 }
 
@@ -530,6 +547,11 @@ FxChainInfo RemoteEngine::fx_chain(int target) const {
 }
 
 void RemoteEngine::send(const Command& c) {
+  if (c.op == Op::MixerSetting && c.i >= 0 && c.i < 16) {
+    std::lock_guard<std::mutex> lock(snap_mutex_);
+    mix_value_[c.i] = c.f;
+    mix_set_[c.i] = true;
+  }
   if (c.op >= Op::FxSelect && c.op <= Op::FxParam) invalidate_chain(c.deck);
   const auto l = link();
   if (!l || c.track || c.sample || c.op == Op::Load || c.op == Op::SamplerLoad) {
@@ -750,6 +772,22 @@ std::size_t RemoteEngine::stream_read(float* out, std::size_t max_frames) {
 std::uint64_t RemoteEngine::stream_dropped_frames() const {
   const auto l = link();
   return l ? l->sh->hdr.stream_dropped.load() : 0;
+}
+
+void RemoteEngine::input_tap_enable(bool on) {
+  Wr w;
+  w.u8(on ? 1 : 0);
+  std::vector<std::uint8_t> r;
+  rpc(kReqInputTapEnable, w.bytes(), r, 3000);
+  if (const auto l = link()) l->sh->input_tap.discard();
+}
+std::size_t RemoteEngine::input_tap_read(float* out, std::size_t max_frames) {
+  const auto l = link();
+  return l ? l->sh->input_tap.pop(out, max_frames) : 0;
+}
+std::uint64_t RemoteEngine::input_tap_dropped() const {
+  const auto l = link();
+  return l ? l->sh->hdr.input_tap_dropped.load() : 0;
 }
 
 bool RemoteEngine::open_input(const InputConfig& config, std::string& error) {

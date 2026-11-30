@@ -3,6 +3,7 @@
 #include "deckhand/core/key_math.hpp"
 #include "deckhand/export/export_device.hpp"
 #include "deckhand/app/automix.hpp"
+#include "deckhand/app/capture_service.hpp"
 
 #ifndef DECKHAND_WITH_API
 #define DECKHAND_WITH_API 1
@@ -37,6 +38,10 @@
 #include "deckhand/import/interchange.hpp"
 #include "deckhand/library/library.hpp"
 #include "deckhand/sync/shared_playlist.hpp"
+#include "shared_playlist_ui.hpp"
+#include "mixer_prefs.hpp"
+#include "deckhand/app/metadata_job.hpp"
+#include "deckhand/app/video_service.hpp"
 #include "deckhand/log/log.hpp"
 
 namespace deckhand {
@@ -644,6 +649,17 @@ struct ApiBridge::Impl {
       int pdeck = 0, pslot = 0;
       std::string paction;
       if (parse_prep_control(name, pdeck, paction, pslot)) return prep_response(pdeck, paction, pslot, body);
+    }
+    {  // video controls are the video service's
+      std::string action;
+      if (parse_video_control(name, action)) {
+        VideoService* vs = host.api_video();
+        std::string verror;
+        if (!vs || !vs->control(action, has_value, v, verror)) return Response::error(409, verror.empty() ? "video is not available" : verror);
+        Json j = Json::object();
+        j.set("control", name);
+        return Response::ok(std::move(j));
+      }
     }
     {  // lighting controls are the lighting module's
       std::string action;
@@ -1999,6 +2015,8 @@ struct ApiBridge::Impl {
     // ---- trash ----
     s.add_route("DELETE", "/v1/library/trash", "admin", [this, q](const Request& r) {  // forgets deleted tracks for good
       const std::string days = q(r, "older_than_days");
+      if (!days.empty() && (days.size() > 6 || days.find_first_not_of("0123456789") != std::string::npos))
+        return Response::error(400, "older_than_days must be a whole number of days");  // "abc" or "-1" must not mean "everything"
       const int n = days.empty() ? 0 : static_cast<int>(std::clamp<long>(std::atol(days.c_str()), 0, 36500));
       int removed;
       {
@@ -2017,11 +2035,12 @@ struct ApiBridge::Impl {
       for (std::size_t i = 0; i < r.body["folders"].size(); ++i) {
         const std::string f = r.body["folders"].at(i).as_string();
         std::error_code ec;
-        if (f.empty() || f[0] != '/' || !std::filesystem::is_directory(f, ec)) return Response::error(400, "every folder must be an existing absolute directory");
+        if (!absolute_path(f) || !std::filesystem::is_directory(std::filesystem::u8path(f), ec)) return Response::error(400, "every folder must be an existing absolute directory");
         o.folders.push_back(f);
       }
       if (r.body.contains("duration_tolerance_ms")) o.duration_tolerance_ms = std::clamp(r.body["duration_tolerance_ms"].as_double(1500), 0.0, 60000.0);
       o.allow_name_only = r.body["allow_name_only"].as_bool(false);
+      std::lock_guard<std::mutex> lock(lib_mutex);  // the library is not thread-safe: the scan reads it like every other route
       return Response::ok(relocate_report_json(lib.relocate_scan(o)));
     });
     s.add_route("POST", "/v1/library/relocate/apply", "library:write", [this](const Request& r) {
@@ -2054,7 +2073,7 @@ struct ApiBridge::Impl {
       const std::string path = r.body["path"].as_string();
       if (!int_param(r, "id", id)) return Response::error(404, "no such track");
       std::error_code ec;
-      if (path.empty() || path[0] != '/' || !std::filesystem::is_regular_file(path, ec)) return Response::error(400, "path must be an existing absolute file");
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute file");
       RelocateResult res;
       {
         std::lock_guard<std::mutex> lock(lib_mutex);
@@ -2073,7 +2092,7 @@ struct ApiBridge::Impl {
       const std::string path = r.body["path"].as_string();
       if (!int_param(r, "id", id)) return Response::error(404, "no such track");
       std::error_code ec;
-      if (path.empty() || path[0] != '/' || !std::filesystem::is_regular_file(path, ec)) return Response::error(400, "path must be an existing absolute file");
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute file");
       std::lock_guard<std::mutex> lock(lib_mutex);
       if (!lib.track(id)) return Response::error(404, "no such track");
       return Response::ok(relocate_report_json(lib.relink_siblings(id, path)));
@@ -2098,6 +2117,7 @@ struct ApiBridge::Impl {
       c.set("audio_budget_mb", static_cast<std::int64_t>(std::atoll(lib.setting("sync.audio_budget_mb").c_str())));
       c.set("audio_import_budget_mb", static_cast<std::int64_t>(std::atoll(lib.setting("sync.audio_import_budget_mb").c_str())));
       c.set("allow_unencrypted_audio", lib.setting("sync.allow_unencrypted_audio", "0") == "1");
+      c.set("audio_cleanup_days", static_cast<std::int64_t>(audio_cleanup_days(lib.setting("sync.audio_cleanup_days"))));
       c.set("encryption_available", deckhand::sync::SyncEngine::encryption_available());
       j.set("config", std::move(c));
     }
@@ -2126,10 +2146,12 @@ struct ApiBridge::Impl {
         if (b.contains(k) && !b[k].is_bool()) return Response::error(400, std::string(k) + " must be true or false");
       for (const char* k : {"audio_budget_mb", "audio_import_budget_mb"})
         if (b.contains(k) && (!b[k].is_integer() || b[k].as_int() < 0 || b[k].as_int() > (1ll << 30))) return Response::error(400, std::string(k) + " must be a whole number of MiB, 0 = no limit");
+      if (b.contains("audio_cleanup_days") && (!b["audio_cleanup_days"].is_integer() || b["audio_cleanup_days"].as_int() > 36500))
+        return Response::error(400, "audio_cleanup_days must be a whole number of days: 0 = at once, negative = never");
       if (b.contains("music_folder")) {
         std::error_code ec;
         const std::string f = b["music_folder"].as_string();
-        if (!b["music_folder"].is_string() || (!f.empty() && (f[0] != '/' || !std::filesystem::is_directory(f, ec))))
+        if (!b["music_folder"].is_string() || (!f.empty() && (!absolute_path(f) || !std::filesystem::is_directory(std::filesystem::u8path(f), ec))))
           return Response::error(400, "music_folder must be an existing absolute directory, or \"\" for no import");
       }
       std::vector<std::int64_t> ids;
@@ -2155,10 +2177,803 @@ struct ApiBridge::Impl {
         flag("allow_unencrypted_audio", "sync.allow_unencrypted_audio");
         if (b.contains("audio_playlists")) lib.set_setting("sync.audio_playlists", format_id_list(ids));
         if (b.contains("music_folder")) lib.set_setting("sync.music_folder", b["music_folder"].as_string());
+        if (b.contains("audio_cleanup_days")) lib.set_setting("sync.audio_cleanup_days", std::to_string(b["audio_cleanup_days"].as_int()));
         if (b.contains("audio_budget_mb")) lib.set_setting("sync.audio_budget_mb", std::to_string(b["audio_budget_mb"].as_int()));
         if (b.contains("audio_import_budget_mb")) lib.set_setting("sync.audio_import_budget_mb", std::to_string(b["audio_import_budget_mb"].as_int()));
       }
       return Response::ok(sync_json());
+    });
+  }
+
+  // ---- recording from an analogue input ---------------------------------------------------------------------------------------
+  static Json capture_status_json(CaptureService& c) {
+    const CaptureService::Status st = c.status();
+    static const char* names[] = {"idle", "recording", "paused", "stopped"};
+    Json j = Json::object();
+    j.set("state", names[static_cast<int>(st.state)]);
+    j.set("path", st.path);
+    j.set("input", st.input);
+    j.set("seconds", st.seconds);
+    j.set("frames", static_cast<std::int64_t>(st.frames));
+    j.set("sample_rate", static_cast<std::int64_t>(st.sample_rate));
+    j.set("peak_db", static_cast<double>(st.peak_db));
+    j.set("hold_db", static_cast<double>(st.hold_db));
+    j.set("rms_db", static_cast<double>(st.rms_db));
+    j.set("clips", static_cast<std::int64_t>(st.clips));
+    j.set("dropped_frames", static_cast<std::int64_t>(st.dropped));
+    j.set("analysed", st.analysed);
+    j.set("analysing", st.analysing);
+    j.set("points", st.points);
+    j.set("error", st.error);
+    return j;
+  }
+  static bool capture_split_settings(const Json& b, capture::SplitSettings& s, std::string& error) {
+    struct F { const char* key; double* v; double lo, hi; };
+    const F fields[] = {{"min_gap_s", &s.min_gap_s, 0.1, 60},       {"min_track_s", &s.min_track_s, 1, 3600},    {"min_depth_db", &s.min_depth_db, 3, 80},
+                        {"adapt_db", &s.adapt_db, 1, 60},           {"max_gap_spread_db", &s.max_gap_spread_db, 0.5, 30},
+                        {"min_confidence", &s.min_confidence, 0, 1}, {"onset_db", &s.onset_db, 1, 40},             {"fade_db", &s.fade_db, 0.5, 40},
+                        {"fade_tolerance_s", &s.fade_tolerance_s, 0, 30}, {"lead_in_pad_s", &s.lead_in_pad_s, 0, 5}, {"lead_out_pad_s", &s.lead_out_pad_s, 0, 5},
+                        {"rumble_hz", &s.rumble_hz, 10, 400}};
+    for (const F& f : fields) {
+      if (!b.contains(f.key)) continue;
+      if (!b[f.key].is_number() || b[f.key].as_double() < f.lo || b[f.key].as_double() > f.hi) {
+        error = std::string(f.key) + " must be a number from " + std::to_string(f.lo) + " to " + std::to_string(f.hi);
+        return false;
+      }
+      *f.v = b[f.key].as_double();
+    }
+    return true;
+  }
+  static Json capture_split_settings_json(const capture::SplitSettings& s) {
+    Json j = Json::object();
+    j.set("min_gap_s", s.min_gap_s);
+    j.set("min_track_s", s.min_track_s);
+    j.set("min_depth_db", s.min_depth_db);
+    j.set("adapt_db", s.adapt_db);
+    j.set("max_gap_spread_db", s.max_gap_spread_db);
+    j.set("min_confidence", s.min_confidence);
+    j.set("onset_db", s.onset_db);
+    j.set("fade_db", s.fade_db);
+    j.set("fade_tolerance_s", s.fade_tolerance_s);
+    j.set("lead_in_pad_s", s.lead_in_pad_s);
+    j.set("lead_out_pad_s", s.lead_out_pad_s);
+    j.set("rumble_hz", s.rumble_hz);
+    return j;
+  }
+  // Export options shared by the two export routes: container, bit depth, overwrite and the clean-up switches.
+  static bool capture_export_settings(const Json& b, capture::ExportSettings& e, std::string& error) {
+    if (b.contains("container")) {
+      const std::string c = b["container"].as_string();
+      if (c == "wav") e.container = capture::Container::Wav;
+      else if (c == "aiff") e.container = capture::Container::Aiff;
+      else if (c == "flac" && capture::flac_available()) e.container = capture::Container::Flac;
+      else {
+        error = capture::flac_available() ? "container is wav, aiff or flac" : "container is wav or aiff";
+        return false;
+      }
+    }
+    if (b.contains("bits")) {
+      const std::int64_t bits = b["bits"].as_int(0);
+      if (!b["bits"].is_integer() || (bits != 16 && bits != 24 && bits != 32)) {
+        error = "bits is 16, 24 or 32";
+        return false;
+      }
+      e.format = bits == 16 ? capture::SampleFormat::Pcm16 : bits == 32 ? capture::SampleFormat::Float32 : capture::SampleFormat::Pcm24;
+    }
+    if (e.container == capture::Container::Flac && e.format == capture::SampleFormat::Float32) {
+      error = "FLAC holds 16 or 24 bits";
+      return false;
+    }
+    if (e.container == capture::Container::Aiff && e.format == capture::SampleFormat::Float32) {
+      error = "AIFF holds 16 or 24 bits";
+      return false;
+    }
+    e.overwrite = b["overwrite"].as_bool(false);
+    const Json& c = b["cleanup"];
+    if (b.contains("cleanup") && !c.is_object()) {
+      error = "cleanup is an object";
+      return false;
+    }
+    for (const char* k : {"remove_dc", "rumble_filter", "click_repair", "normalise"})
+      if (c.contains(k) && !c[k].is_bool()) {
+        error = std::string(k) + " must be true or false";
+        return false;
+      }
+    e.cleanup.remove_dc = c["remove_dc"].as_bool(false);
+    e.cleanup.rumble_filter = c["rumble_filter"].as_bool(false);
+    e.cleanup.click_repair = c["click_repair"].as_bool(false);
+    e.cleanup.normalise = c["normalise"].as_bool(false);
+    const auto num = [&](const char* k, double& v, double lo, double hi) {
+      if (!c.contains(k)) return true;
+      if (!c[k].is_number() || c[k].as_double() < lo || c[k].as_double() > hi) {
+        error = std::string(k) + " must be a number from " + std::to_string(lo) + " to " + std::to_string(hi);
+        return false;
+      }
+      v = c[k].as_double();
+      return true;
+    };
+    return num("rumble_hz", e.cleanup.rumble_hz, 10, 200) && num("target_lufs", e.cleanup.target_lufs, -40, 0) && num("fade_in_ms", e.cleanup.fade_in_ms, 0, 5000) &&
+           num("fade_out_ms", e.cleanup.fade_out_ms, 0, 5000);
+  }
+  static Json capture_result_json(const capture::ExportResult& r) {
+    Json j = Json::object();
+    j.set("ok", r.ok);
+    j.set("path", r.path);
+    j.set("error", r.error);
+    j.set("frames", static_cast<std::int64_t>(r.frames));
+    j.set("start", static_cast<std::int64_t>(r.start));
+    j.set("end", static_cast<std::int64_t>(r.end));
+    j.set("clicks_repaired", static_cast<std::int64_t>(r.cleanup.clicks_repaired));
+    j.set("gain_db", r.cleanup.gain_db);
+    return j;
+  }
+  // A frame given as "frame" or "seconds" (of the side's rate).
+  static bool capture_frame_arg(const Json& b, CaptureService& c, std::uint64_t& frame, std::string& error) {
+    const std::uint32_t rate = c.side_rate();
+    if (b["frame"].is_integer() && b["frame"].as_int() > 0) {
+      frame = static_cast<std::uint64_t>(b["frame"].as_int());
+      return true;
+    }
+    if (b["seconds"].is_number() && b["seconds"].as_double() > 0 && rate > 0) {
+      frame = static_cast<std::uint64_t>(b["seconds"].as_double() * rate);
+      return true;
+    }
+    error = "give frame (a whole number above 0) or seconds";
+    return false;
+  }
+  void add_capture_routes() {
+    auto& s = *server;
+    const auto svc = [this](Response& bad) -> CaptureService* {
+      CaptureService* c = host.api_capture();
+      if (!c) bad = Response::error(404, "recording is not available");
+      return c;
+    };
+    s.add_route("GET", "/v1/capture/inputs", "read", [this, svc](const Request&) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      Json items = Json::array();
+      for (const std::string& n : c->inputs()) items.push_back(Json(n));
+      const InputStatus st = host.api_engine().input_status();
+      Json cur = Json::object();
+      cur.set("open", st.open);
+      cur.set("name", st.name);
+      cur.set("sample_rate", static_cast<std::int64_t>(st.sample_rate));
+      Json j = Json::object();
+      j.set("inputs", std::move(items));
+      j.set("current", std::move(cur));
+      return Response::ok(std::move(j));
+    });
+    s.add_route("GET", "/v1/capture", "read", [svc](const Request&) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      return c ? Response::ok(capture_status_json(*c)) : bad;
+    });
+    s.add_route("GET", "/v1/capture/meter", "read", [svc](const Request&) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      const CaptureService::Status st = c->status();
+      Json j = Json::object();
+      j.set("state", capture_status_json(*c)["state"]);
+      j.set("peak_db", static_cast<double>(st.peak_db));
+      j.set("hold_db", static_cast<double>(st.hold_db));
+      j.set("rms_db", static_cast<double>(st.rms_db));
+      j.set("clips", static_cast<std::int64_t>(st.clips));
+      j.set("seconds", st.seconds);
+      return Response::ok(std::move(j));
+    });
+    s.add_route("POST", "/v1/capture/start", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      CaptureService::StartArgs a;
+      const Json& b = r.body;
+      if (b.contains("device") && !b["device"].is_string()) return Response::error(400, "device is a name from GET /v1/capture/inputs, or \"\" for the default");
+      if (b.contains("channel") && (!b["channel"].is_integer() || b["channel"].as_int() < 0 || b["channel"].as_int() > 62)) return Response::error(400, "channel is 0..62");
+      if (b.contains("stereo") && !b["stereo"].is_bool()) return Response::error(400, "stereo must be true or false");
+      if (b.contains("format") && (!b["format"].is_string() || (b["format"].as_string() != "pcm16" && b["format"].as_string() != "pcm24" && b["format"].as_string() != "float32")))
+        return Response::error(400, "format is pcm16, pcm24 or float32");
+      if (b.contains("name") && (!b["name"].is_string() || b["name"].as_string().size() > 120)) return Response::error(400, "name is a file name without extension");
+      a.device = b["device"].as_string();
+      a.channel = static_cast<int>(b["channel"].as_int(0));
+      a.stereo = b["stereo"].as_bool(true);
+      if (b.contains("format")) a.format = b["format"].as_string();
+      a.name = b["name"].as_string();
+      std::string error;
+      if (!c->start(a, error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/pause", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      if (r.body.contains("paused") && !r.body["paused"].is_bool()) return Response::error(400, "paused must be true or false");
+      std::string error;
+      if (!c->set_paused(r.body["paused"].as_bool(true), error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/stop", "control", [svc](const Request&) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      std::string error;
+      if (!c->stop(error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/load", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      std::error_code ec;
+      const std::string path = r.body["path"].as_string();
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute WAV file");
+      std::string error;
+      if (!c->load(path, error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/analyse", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      capture::SplitSettings set = c->settings();
+      std::string error;
+      if (!r.body.is_object() && !r.body.is_null()) return Response::error(400, "the body is an object of split settings");
+      if (!capture_split_settings(r.body, set, error)) return Response::error(400, error);
+      if (!c->analyse(set, error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("GET", "/v1/capture/splits", "read", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      if (!c->status().analysed) return Response::error(409, "analyse the side first (POST /v1/capture/analyse)");
+      Json pts = Json::array();
+      int i = 0;
+      for (const auto& p : c->points()) {
+        Json o = Json::object();
+        o.set("index", i++);
+        o.set("frame", static_cast<std::int64_t>(p.frame));
+        o.set("seconds", p.seconds);
+        o.set("confidence", p.confidence);
+        o.set("user", p.user);
+        pts.push_back(std::move(o));
+      }
+      Json pcs = Json::array();
+      for (const auto& p : c->pieces(r.query.count("contiguous") && r.query.at("contiguous") == "1")) {
+        Json o = Json::object();
+        o.set("start", static_cast<std::int64_t>(p.start));
+        o.set("end", static_cast<std::int64_t>(p.end));
+        o.set("start_s", p.start_s);
+        o.set("end_s", p.end_s);
+        o.set("empty", p.empty);
+        o.set("title", p.title);
+        pcs.push_back(std::move(o));
+      }
+      Json j = Json::object();
+      j.set("seconds", c->side_seconds());
+      j.set("sample_rate", static_cast<std::int64_t>(c->side_rate()));
+      j.set("points", std::move(pts));
+      j.set("pieces", std::move(pcs));
+      j.set("settings", capture_split_settings_json(c->settings()));
+      const auto it = r.query.find("envelope");
+      if (it != r.query.end()) {
+        const long n = std::clamp<long>(std::atol(it->second.c_str()), 0, 4000);
+        Json env = Json::array();
+        for (const float v : c->envelope(static_cast<int>(n))) env.push_back(Json(static_cast<double>(v)));
+        j.set("envelope", std::move(env));
+      }
+      return Response::ok(std::move(j));
+    });
+    s.add_route("PUT", "/v1/capture/splits", "control", [svc](const Request& r) {  // new settings, the user's edits stay
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      capture::SplitSettings set = c->settings();
+      std::string error;
+      if (!r.body.is_object()) return Response::error(400, "the body is an object of split settings");
+      if (!capture_split_settings(r.body, set, error)) return Response::error(400, error);
+      if (!c->rerun(set, error)) return Response::error(409, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/splits", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      std::uint64_t frame = 0;
+      std::string error;
+      if (!capture_frame_arg(r.body, *c, frame, error)) return Response::error(400, error);
+      std::size_t index = 0;
+      if (!c->add_point(frame, &index, error)) return Response::error(409, error);
+      Json j = Json::object();
+      j.set("index", static_cast<std::int64_t>(index));
+      return Response::ok(std::move(j));
+    });
+    s.add_route("PUT", "/v1/capture/splits/{index}", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      std::int64_t idx = 0;
+      if (!int_param(r, "index", idx)) return Response::error(404, "no such split point");
+      std::uint64_t frame = 0;
+      std::string error;
+      if (!capture_frame_arg(r.body, *c, frame, error)) return Response::error(400, error);
+      if (!c->move_point(static_cast<std::size_t>(idx), frame, error)) return Response::error(404, error);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("DELETE", "/v1/capture/splits/{index}", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      std::int64_t idx = 0;
+      std::string error;
+      if (!int_param(r, "index", idx) || !c->remove_point(static_cast<std::size_t>(idx), error)) return Response::error(404, "no such split point");
+      Response ok;
+      ok.status = 204;
+      return ok;
+    });
+    s.add_route("PUT", "/v1/capture/tags", "control", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body is an object of tags");
+      CaptureService::AlbumTags a = c->album();
+      for (const char* k : {"artist", "album", "genre", "year", "comment"})
+        if (b.contains(k) && (!b[k].is_string() || b[k].as_string().size() > 300)) return Response::error(400, std::string(k) + " must be text");
+      if (b.contains("artist")) a.artist = b["artist"].as_string();
+      if (b.contains("album")) a.album = b["album"].as_string();
+      if (b.contains("genre")) a.genre = b["genre"].as_string();
+      if (b.contains("year")) a.year = b["year"].as_string();
+      if (b.contains("comment")) a.comment = b["comment"].as_string();
+      if (b.contains("titles")) {
+        if (!b["titles"].is_array() || b["titles"].size() > 200) return Response::error(400, "titles is a list of track names, one per piece");
+        std::vector<std::string> t;
+        for (std::size_t i = 0; i < b["titles"].size(); ++i) {
+          if (!b["titles"].at(i).is_string() || b["titles"].at(i).as_string().size() > 300) return Response::error(400, "titles holds text only");
+          t.push_back(b["titles"].at(i).as_string());
+        }
+        c->set_titles(t);
+      }
+      c->set_album(a);
+      return Response::ok(capture_status_json(*c));
+    });
+    s.add_route("POST", "/v1/capture/export", "export", [svc](const Request& r) {
+      Response bad;
+      CaptureService* c = svc(bad);
+      if (!c) return bad;
+      capture::ExportSettings es;
+      std::string error;
+      if (!capture_export_settings(r.body, es, error)) return Response::error(400, error);
+      const std::string dir = r.body["dir"].as_string();
+      if (!absolute_path(dir)) return Response::error(400, "dir must be an absolute folder (it is created when missing)");
+      std::error_code ec;
+      if (std::filesystem::exists(std::filesystem::u8path(dir), ec) && !std::filesystem::is_directory(std::filesystem::u8path(dir), ec)) return Response::error(400, "dir is a file");
+      const auto res = c->export_pieces(dir, es, r.body["contiguous"].as_bool(false), error);
+      if (res.empty()) return Response::error(409, error.empty() ? "nothing to export" : error);
+      Json items = Json::array();
+      bool all = true;
+      for (const auto& x : res) {
+        all = all && x.ok;
+        items.push_back(capture_result_json(x));
+      }
+      Json j = Json::object();
+      j.set("ok", all);
+      j.set("files", std::move(items));
+      return Response::ok(std::move(j));
+    });
+    s.add_route("POST", "/v1/library/tracks/{id}/export-edit", "export", [this](const Request& r) {  // an edited copy: trim, fades, normalise
+      std::int64_t id = 0;
+      std::string source;
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        const auto row = int_param(r, "id", id) ? lib.track(id) : std::nullopt;
+        if (!row) return Response::error(404, "no such track");
+        source = row->path;
+      }
+      const Json& b = r.body;
+      const std::string out = b["out"].as_string();
+      if (!absolute_path(out)) return Response::error(400, "out must be an absolute file path (.wav, .aiff or .flac)");
+      for (const char* k : {"start", "end"})
+        if (b.contains(k) && (!b[k].is_number() || b[k].as_double() < 0 || b[k].as_double() > 86400)) return Response::error(400, std::string(k) + " is seconds from the start");
+      const double start = b["start"].as_double(0), end = b["end"].as_double(0);
+      if (end > 0 && end <= start) return Response::error(400, "end must be after start (0 = to the end)");
+      capture::ExportSettings es;
+      std::string error;
+      if (out.size() > 5 && out.compare(out.size() - 5, 5, ".aiff") == 0) es.container = capture::Container::Aiff;
+      else if (out.size() > 5 && out.compare(out.size() - 5, 5, ".flac") == 0 && capture::flac_available()) es.container = capture::Container::Flac;
+      if (!capture_export_settings(b, es, error)) return Response::error(400, error);
+      const capture::ExportResult res = CaptureService::export_edit(source, start, end, out, es, nullptr, error);
+      if (!res.ok) return Response::error(409, error.empty() ? res.error : error);
+      return Response::ok(capture_result_json(res));
+    });
+  }
+
+
+  // ---- mixer laws (GET/PUT /v1/mixer) and the opt-in metadata fill (/v1/metadata...) ----
+  Json mixer_json(const mixer::Settings& st) {
+    Json j = Json::object();
+    Json info = Json::object();
+    for (const MixerPref& p : mixer_prefs()) {
+      j.set(p.name, static_cast<double>(mixer_value(st, p.field)));
+      Json i = Json::object();
+      i.set("min", static_cast<double>(p.lo));
+      i.set("max", static_cast<double>(p.hi));
+      i.set("default", static_cast<double>(mixer_value(mixer::Settings{}, p.field)));
+      i.set("unit", p.unit);
+      i.set("choice", p.choice);
+      info.set(p.name, std::move(i));
+    }
+    Json out = Json::object();
+    out.set("settings", std::move(j));
+    out.set("ranges", std::move(info));
+    return out;
+  }
+  static Json metadata_track_json(const MetadataJob::Track& t) {
+    Json j = Json::object();
+    j.set("track_id", static_cast<double>(t.track_id));
+    j.set("label", t.label);
+    j.set("status", metadata::status_name(t.status));
+    j.set("message", t.message);
+    j.set("matched", t.matched);
+    j.set("confidence", t.confidence);
+    Json rows = Json::array();
+    for (const MetadataJob::Row& r : t.rows) {
+      Json x = Json::object();
+      x.set("field", r.p.field);
+      x.set("current", r.p.current);
+      x.set("proposed", r.p.proposed);
+      x.set("confidence", r.p.confidence);
+      x.set("overwrites", r.p.overwrites);
+      x.set("info_only", r.p.info_only);
+      x.set("edited_by_hand", r.p.edited_by_hand);
+      x.set("accepted", r.accepted);
+      x.set("source_url", r.p.source_url);
+      rows.push_back(std::move(x));
+    }
+    j.set("proposals", std::move(rows));
+    return j;
+  }
+  static Json metadata_json(MetadataJob& m) {
+    const MetadataJob::Status st = m.status();
+    Json j = Json::object();
+    j.set("enabled", st.enabled);
+    j.set("network_built", st.network_built);
+    j.set("running", st.running);
+    j.set("done", static_cast<double>(st.done));
+    j.set("total", static_cast<double>(st.total));
+    j.set("last_batch", static_cast<double>(st.last_batch));
+    j.set("provider", "MusicBrainz");
+    j.set("note", st.note);
+    Json tr = Json::array();
+    for (const MetadataJob::Track& t : m.results()) tr.push_back(metadata_track_json(t));
+    j.set("tracks", std::move(tr));
+    return j;
+  }
+  // ---- video decks (docs/VIDEO.md): settings, output window, track-to-clip links, clips on decks ----
+  static bool video_file_exists(const std::string& p) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(std::filesystem::u8path(p), ec);
+  }
+  static Json video_clip_json(int deck, const VideoService::Clip& c) {
+    Json j = Json::object();
+    j.set("deck", deck + 1);
+    j.set("loaded", c.loaded);
+    j.set("path", c.path);
+    j.set("name", c.name);
+    j.set("still", c.still);
+    j.set("duration", c.duration);
+    j.set("width", c.width);
+    j.set("height", c.height);
+    j.set("offset", c.offset);
+    j.set("loop", c.loop);
+    j.set("fader", c.fader);
+    j.set("error", c.error);
+    return j;
+  }
+  static Json video_json(VideoService& v) {
+    const VideoService::Settings s = v.settings();
+    Json j = Json::object();
+    j.set("compiled", VideoService::compiled());
+    j.set("decoding_available", VideoService::decoding_available());
+    if (!VideoService::decoding_available()) j.set("message", VideoService::unavailable_message());
+    j.set("enabled", s.enabled);
+    j.set("width", s.width);
+    j.set("height", s.height);
+    j.set("transition", s.transition);
+    j.set("follow_audio_crossfader", s.follow_audio_crossfader);
+    j.set("crossfader", s.crossfader);
+    j.set("display", s.display);
+    j.set("fullscreen", s.fullscreen);
+    int n = 0;
+    const char* const* t = VideoService::transitions(n);
+    Json tr = Json::array();
+    for (int i = 0; i < n; ++i) tr.push_back(std::string(t[i]));
+    j.set("transitions", std::move(tr));
+    const VideoService::OutputState o = v.output_state();
+    Json out = Json::object();
+    out.set("available", o.available);
+    out.set("open", o.open);
+    out.set("fullscreen", o.fullscreen);
+    out.set("displays", o.displays);
+    j.set("output", std::move(out));
+    Json decks = Json::array();
+    for (int d = 0; d < VideoService::kDecks; ++d) decks.push_back(video_clip_json(d, v.clip(d)));
+    j.set("decks", std::move(decks));
+    return j;
+  }
+  static Json video_link_json(const VideoService::Link& l) {
+    Json j = Json::object();
+    j.set("track_id", l.track_id);
+    j.set("path", l.path);
+    j.set("offset", l.offset);
+    j.set("loop", l.loop);
+    return j;
+  }
+  void add_video_routes() {
+    auto& s = *server;
+    const auto svc = [this](Response& bad) -> VideoService* {
+      VideoService* v = host.api_video();
+      if (!v) bad = Response::error(404, "video decks are not available");
+      return v;
+    };
+    s.add_route("GET", "/v1/video/settings", "read", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("PUT", "/v1/video/settings", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body is an object of video settings (see GET /v1/video/settings)");
+      VideoService::Settings st = v->settings();
+      for (std::size_t i = 0; i < b.size(); ++i) {
+        const std::string& k = b.key_at(i);
+        const Json& x = b[k];
+        if (k == "enabled" || k == "follow_audio_crossfader" || k == "fullscreen") {
+          if (!x.is_bool()) return Response::error(400, k + " must be true or false");
+          (k == "enabled" ? st.enabled : k == "fullscreen" ? st.fullscreen : st.follow_audio_crossfader) = x.as_bool();
+        } else if (k == "width" || k == "height" || k == "display") {
+          if (!x.is_number() || x.as_double() != std::floor(x.as_double())) return Response::error(400, k + " must be a whole number");
+          (k == "width" ? st.width : k == "height" ? st.height : st.display) = static_cast<int>(x.as_int());
+        } else if (k == "crossfader") {
+          if (!x.is_number()) return Response::error(400, "crossfader must be a number");
+          st.crossfader = x.as_double();
+        } else if (k == "transition") {
+          if (!x.is_string()) return Response::error(400, "transition must be a string");
+          st.transition = x.as_string();
+        } else {
+          return Response::error(400, "unknown video setting: " + k);
+        }
+      }
+      std::string error;
+      if (!v->apply_settings(st, error)) return Response::error(400, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("POST", "/v1/video/output/open", "control", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::string error;
+      if (!v->output_open(error)) return Response::error(409, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("POST", "/v1/video/output/fullscreen", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      if (r.body.is_object() && r.body.contains("on") && !r.body["on"].is_bool()) return Response::error(400, "on must be true or false");
+      const bool on = r.body.is_object() && r.body.contains("on") ? r.body["on"].as_bool() : !v->output_state().fullscreen;
+      std::string error;
+      if (!v->output_set_fullscreen(on, error)) return Response::error(409, error);
+      return Response::ok(video_json(*v));
+    });
+    s.add_route("GET", "/v1/video/links", "read", [this, svc](const Request&) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      Json a = Json::array();
+      for (const VideoService::Link& l : v->links()) a.push_back(video_link_json(l));
+      return Response::ok(std::move(a));
+    });
+    s.add_route("PUT", "/v1/video/links/{track_id}", "library:write", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t id = 0;
+      if (!int_param(r, "track_id", id) || id <= 0) return Response::error(404, "no such track");
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        if (!lib.track(id)) return Response::error(404, "no such track");
+      }
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body gives path (a clip file) or deck (1 to 4: link the clip loaded there), and optionally offset and loop");
+      if (b.contains("offset") && !b["offset"].is_number()) return Response::error(400, "offset must be a number of seconds");
+      if (b.contains("loop") && !b["loop"].is_bool()) return Response::error(400, "loop must be true or false");
+      std::string path = b["path"].as_string();
+      double offset = b.contains("offset") ? b["offset"].as_double() : 0;
+      bool loop = b.contains("loop") ? b["loop"].as_bool() : true;
+      std::string error;
+      if (b.contains("deck")) {
+        if (!b["deck"].is_number() || b["deck"].as_int() < 1 || b["deck"].as_int() > VideoService::kDecks) return Response::error(400, "deck is 1 to 4");
+        const VideoService::Clip c = v->clip(static_cast<int>(b["deck"].as_int() - 1));
+        if (!c.loaded) return Response::error(409, "no clip is loaded on that deck");
+        path = c.path;
+        if (!b.contains("offset")) offset = c.offset;
+        if (!b.contains("loop")) loop = c.loop;
+      } else if (path.empty() || !video_file_exists(path)) {
+        return Response::error(400, "path must be an existing clip file");
+      }
+      if (!v->set_link(id, path, offset, loop, error)) return Response::error(400, error);
+      VideoService::Link l;
+      v->find_link(id, l);
+      return Response::ok(video_link_json(l));
+    });
+    s.add_route("DELETE", "/v1/video/links/{track_id}", "library:write", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t id = 0;
+      if (!int_param(r, "track_id", id) || !v->remove_link(id)) return Response::error(404, "that track has no video link");
+      Response ok = Response::ok();
+      ok.status = 204;
+      return ok;
+    });
+    s.add_route("POST", "/v1/decks/{deck}/video/load", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t deck = 0;
+      if (!int_param(r, "deck", deck) || deck < 1 || deck > kMaxDecks) return Response::error(404, "no such deck");
+      if (!r.body.is_object() || !r.body["path"].is_string() || r.body["path"].as_string().empty()) return Response::error(400, "give path: an existing clip file (video or picture)");
+      const std::string path = r.body["path"].as_string();
+      if (!video_file_exists(path)) return Response::error(400, "path must be an existing clip file");
+      std::string error;
+      if (!v->load_clip(static_cast<int>(deck - 1), path, error)) return Response::error(409, error);
+      if (r.body.contains("offset") || r.body.contains("loop")) {
+        if ((r.body.contains("offset") && !r.body["offset"].is_number()) || (r.body.contains("loop") && !r.body["loop"].is_bool()))
+          return Response::error(400, "offset is a number of seconds and loop true or false");
+        const VideoService::Clip c = v->clip(static_cast<int>(deck - 1));
+        v->set_mapping(static_cast<int>(deck - 1), r.body.contains("offset") ? r.body["offset"].as_double() : c.offset,
+                       r.body.contains("loop") ? r.body["loop"].as_bool() : c.loop);
+      }
+      return Response::ok(video_clip_json(static_cast<int>(deck - 1), v->clip(static_cast<int>(deck - 1))));
+    });
+    s.add_route("DELETE", "/v1/decks/{deck}/video", "control", [this, svc](const Request& r) {
+      Response bad;
+      VideoService* v = svc(bad);
+      if (!v) return bad;
+      std::int64_t deck = 0;
+      if (!int_param(r, "deck", deck) || deck < 1 || deck > kMaxDecks) return Response::error(404, "no such deck");
+      v->unload_clip(static_cast<int>(deck - 1));
+      Response ok = Response::ok();
+      ok.status = 204;
+      return ok;
+    });
+  }
+
+  void add_mixer_metadata_routes() {
+    auto& s = *server;
+    s.add_route("GET", "/v1/mixer/laws", "read", [this](const Request&) {
+      std::lock_guard<std::mutex> lock(lib_mutex);
+      return Response::ok(mixer_json(mixer_settings_load(lib)));
+    });
+    s.add_route("PUT", "/v1/mixer/laws", "control", [this](const Request& r) {
+      const Json& b = r.body;
+      if (!b.is_object()) return Response::error(400, "the body is an object of mixer settings (see GET /v1/mixer for the names and ranges)");
+      if (b.contains("reset") && !b["reset"].is_bool()) return Response::error(400, "reset must be true or false");
+      std::vector<std::pair<const MixerPref*, float>> changes;
+      for (const MixerPref& p : mixer_prefs()) {
+        if (!b.contains(p.name)) continue;
+        const Json& v = b[p.name];
+        if (!v.is_number()) return Response::error(400, std::string(p.name) + " must be a number");
+        const double d = v.as_double();
+        if (!std::isfinite(d) || d < p.lo - 1e-6 || d > p.hi + 1e-6)
+          return Response::error(400, std::string(p.name) + " is " + mixer_value_text(p.lo) + " to " + mixer_value_text(p.hi) + (p.unit[0] ? std::string(" ") + p.unit : std::string()));
+        if (p.choice && d != std::floor(d)) return Response::error(400, std::string(p.name) + " is a whole number (a law)");
+        changes.push_back({&p, static_cast<float>(d)});
+      }
+      for (std::size_t i = 0; i < b.size(); ++i) {
+        const std::string& k = b.key_at(i);
+        if (k != "reset" && !mixer_pref_by_name(k)) return Response::error(400, "unknown mixer setting: " + k);
+      }
+      mixer::Settings st;
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        if (b["reset"].as_bool(false))
+          for (const MixerPref& p : mixer_prefs()) lib.set_setting(p.key, "");
+        for (const auto& c : changes) mixer_setting_store(lib, *c.first, c.second);
+        st = mixer_settings_load(lib);
+      }
+      host.api_mixer_apply(st);
+      return Response::ok(mixer_json(st));
+    });
+
+    s.add_route("GET", "/v1/metadata", "read", [this](const Request&) {
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      return Response::ok(metadata_json(*m));
+    });
+    s.add_route("PUT", "/v1/metadata", "admin", [this](const Request& r) {  // the opt-in switch
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      if (!r.body["enabled"].is_bool()) return Response::error(400, "enabled must be true or false");
+      m->set_enabled(r.body["enabled"].as_bool());
+      return Response::ok(metadata_json(*m));
+    });
+    s.add_route("POST", "/v1/metadata/lookup", "library:write", [this](const Request& r) {
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      if (!m->enabled()) return Response::error(403, "metadata lookup is off: enable it with PUT /v1/metadata {\"enabled\": true} (it sends artist and title of the tracks to MusicBrainz)");
+      const Json& b = r.body;
+      std::vector<std::int64_t> ids;
+      if (!b["ids"].is_array() || b["ids"].size() == 0 || b["ids"].size() > 500) return Response::error(400, "ids is a list of 1 to 500 track ids");
+      for (std::size_t i = 0; i < b["ids"].size(); ++i) {
+        if (!b["ids"].at(i).is_integer()) return Response::error(400, "ids holds whole numbers");
+        ids.push_back(b["ids"].at(i).as_int());
+      }
+      metadata::FillOptions fo;
+      fo.overwrite_nonempty = opt_bool(b, "overwrite", false);
+      fo.overwrite_edited = opt_bool(b, "overwrite_edited", false);
+      if (b.contains("min_confidence")) {
+        if (!b["min_confidence"].is_number() || b["min_confidence"].as_double() < 0.5 || b["min_confidence"].as_double() > 1) return Response::error(400, "min_confidence is 0.5 to 1");
+        fo.match.min_confidence = b["min_confidence"].as_double();
+      }
+      std::string error;
+      if (!m->start(ids, fo, error)) return Response::error(409, error);
+      Response ok = Response::ok(metadata_json(*m));
+      ok.status = 202;
+      return ok;
+    });
+    s.add_route("POST", "/v1/metadata/cancel", "library:write", [this](const Request&) {
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      m->cancel();
+      return Response::ok(metadata_json(*m));
+    });
+    s.add_route("POST", "/v1/metadata/review", "library:write", [this](const Request& r) {  // accept or reject proposals before applying
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      const Json& b = r.body;
+      if (!b["accepted"].is_bool()) return Response::error(400, "accepted must be true or false");
+      if (b.contains("track_id")) {
+        if (!b["track_id"].is_integer() || !b["field"].is_string()) return Response::error(400, "track_id and field name one proposal");
+        if (!m->set_accepted(b["track_id"].as_int(), b["field"].as_string(), b["accepted"].as_bool())) return Response::error(404, "no such proposal");
+      } else {
+        m->set_all_accepted(b["accepted"].as_bool());
+      }
+      return Response::ok(metadata_json(*m));
+    });
+    s.add_route("POST", "/v1/metadata/apply", "library:write", [this](const Request& r) {
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      metadata::ApplyResult ar;
+      std::string error;
+      if (!m->apply(opt_bool(r.body, "allow_overwrite", false), ar, error)) return Response::error(409, error);
+      host.api_library_changed();
+      Json j = Json::object();
+      j.set("applied", static_cast<double>(ar.applied));
+      j.set("skipped", static_cast<double>(ar.skipped));
+      j.set("batch_id", static_cast<double>(ar.batch_id));
+      Json why = Json::array();
+      for (const std::string& w : ar.skipped_reasons) why.push_back(w);
+      j.set("skipped_reasons", std::move(why));
+      return Response::ok(std::move(j));
+    });
+    s.add_route("POST", "/v1/metadata/undo", "library:write", [this](const Request&) {
+      MetadataJob* m = host.api_metadata();
+      if (!m) return Response::error(404, "metadata fill is not available");
+      UndoResult ur;
+      std::string error;
+      if (!m->undo_last(ur, error)) return Response::error(409, error);
+      if (ur.status != UndoStatus::Ok) return Response::error(409, "the fields were edited since: nothing was restored");
+      host.api_library_changed();
+      Json j = Json::object();
+      j.set("restored", static_cast<double>(ur.applied));
+      return Response::ok(std::move(j));
     });
   }
 
@@ -2981,9 +3796,19 @@ struct ApiBridge::Impl {
         return Response::error(400, "pattern 1..8, step 1..16 and slot 1..16 are needed");
       const double vel = r.body["velocity"].is_number() ? r.body["velocity"].as_double() : -1.0;
       if (vel > 1.0) return Response::error(400, "velocity is 0..1");
+      int slice = -1;  // keep the cell's slice
+      if (r.body.contains("slice")) {
+        const Json& sl = r.body["slice"];
+        if (!sl.is_integer() || sl.as_int() < 0 || sl.as_int() > 16) return Response::error(400, "slice is 0 (the whole sample) or 1..16");
+        slice = sl.as_int() == 0 ? -2 : static_cast<int>(sl.as_int() - 1);
+      }
       host.api_engine().seq_step(static_cast<int>(pat - 1), static_cast<int>(step - 1), static_cast<int>(slot - 1), r.body["on"].as_bool(true),
-                                 static_cast<float>(vel));
-      return Response::ok();
+                                 static_cast<float>(vel), slice);
+      Json j = Json::object();
+      j.set("pattern", pat);
+      j.set("step", step);
+      j.set("slot", slot);
+      return Response::ok(std::move(j));
     });
     s.add_route("POST", "/v1/sequencer/{action}", "control", [this](const Request& r) {
       const std::string& a = r.params.at("action");
@@ -3399,6 +4224,72 @@ struct ApiBridge::Impl {
       j.set("id", restored);
       return Response::ok(std::move(j));
     });
+    // ---- playlist trash: deleted playlists, folders (with everything in them) and smart playlists ----
+    s.add_route("GET", "/v1/library/playlist-trash", "library:read", [this](const Request&) {
+      Json items = Json::array();
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        for (const DeletedPlaylist& d : lib.deleted_playlists()) {
+          Json t = Json::object();
+          t.set("id", d.id);
+          t.set("kind", d.kind);
+          t.set("name", d.name);
+          t.set("old_id", d.old_id);
+          t.set("parent", d.parent_id);
+          t.set("deleted_at", d.deleted_at);
+          t.set("playlists", d.playlists);
+          t.set("folders", d.folders);
+          t.set("tracks", d.tracks);
+          t.set("shared", d.shared);
+          items.push_back(std::move(t));
+        }
+      }
+      Json j = Json::object();
+      j.set("items", std::move(items));
+      return Response::ok(std::move(j));
+    });
+    s.add_route("POST", "/v1/library/playlist-trash/{id}/restore", "library:write", [this](const Request& r) {
+      std::int64_t id = 0, restored = 0;
+      if (!int_param(r, "id", id)) return Response::error(404, "no such playlist in the trash");
+      bool ok = false;
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        ok = lib.restore_playlist(id, &restored);
+      }
+      if (!ok) return Response::error(404, "no such playlist in the trash");
+      host.api_library_changed();
+      Json j = Json::object();
+      j.set("id", restored);
+      return Response::ok(std::move(j));
+    });
+    s.add_route("DELETE", "/v1/library/playlist-trash/{id}", "admin", [this](const Request& r) {  // forgets one entry for good
+      std::int64_t id = 0;
+      if (!int_param(r, "id", id)) return Response::error(404, "no such playlist in the trash");
+      bool ok = false;
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        ok = lib.purge_deleted_playlist(id);
+      }
+      if (!ok) return Response::error(404, "no such playlist in the trash");
+      Response res;
+      res.status = 204;
+      return res;
+    });
+    s.add_route("DELETE", "/v1/library/playlist-trash", "admin", [this](const Request& r) {  // forgets the entries older than N days (all when omitted)
+      const auto it = r.query.find("older_than_days");
+      const std::string days = it == r.query.end() ? std::string() : it->second;
+      if (!days.empty() && (days.size() > 6 || days.find_first_not_of("0123456789") != std::string::npos))
+        return Response::error(400, "older_than_days must be a whole number of days");
+      const int n = days.empty() ? 0 : static_cast<int>(std::clamp<long>(std::atol(days.c_str()), 0, 36500));
+      int removed;
+      {
+        std::lock_guard<std::mutex> lock(lib_mutex);
+        removed = lib.purge_deleted_playlists(n);
+      }
+      Json j = Json::object();
+      j.set("removed", removed);
+      return Response::ok(std::move(j));
+    });
     s.add_route("POST", "/v1/library/tracks", "library:write", [this](const Request& r) {
       const std::string path = r.body["path"].as_string();
       if (path.empty() || path[0] != '/' || !std::filesystem::is_regular_file(path)) return Response::error(400, "path must be an existing absolute file");
@@ -3577,6 +4468,32 @@ struct ApiBridge::Impl {
       if (!res.ok) return Response::error(409, res.error);
       if (res.received > 0) host.api_library_changed();
       return Response::ok(shared_result_json(res));
+    });
+    // Whether a playlist is shared, with whom, and how much of the shared list this library can match. `folder` (query)
+    // overrides the folder of the settings (shared.folder, else sync.folder).
+    s.add_route("GET", "/v1/library/playlists/{id}/share", "library:read", [this](const Request& r) {
+      std::int64_t id = 0;
+      if (!int_param(r, "id", id)) return Response::error(400, "bad playlist id");
+      std::lock_guard<std::mutex> lock(lib_mutex);
+      bool plain = false;
+      for (const PlaylistNode& n : lib.playlists())
+        if (n.id == id && !n.is_folder) plain = true;
+      if (!plain) return Response::error(404, "no such playlist");
+      sync::SharedConfig cfg = shared_settings_config(lib);
+      if (r.query.count("folder") && !r.query.at("folder").empty()) cfg.folder = r.query.at("folder");
+      const SharedStatus st = shared_status(lib, id, cfg);
+      Json j = Json::object();
+      j.set("playlist_id", static_cast<double>(id));
+      j.set("shared", st.linked);
+      j.set("shared_id", st.shared_id);
+      j.set("folder", st.folder);
+      j.set("folder_ok", st.folder_ok);
+      Json who = Json::array();
+      for (const std::string& p : st.participants) who.push_back(Json(p));
+      j.set("participants", std::move(who));
+      j.set("entries", st.entries);
+      j.set("missing", st.missing);
+      return Response::ok(std::move(j));
     });
     s.add_route("DELETE", "/v1/library/playlists/{id}/share", "library:write", [this](const Request& r) {
       std::int64_t id = 0;
@@ -4080,7 +4997,8 @@ struct ApiBridge::Impl {
     }
     api::ApiConfig cfg;
     cfg.bind_address = bind;
-    cfg.port = static_cast<std::uint16_t>(std::clamp(std::atoi(port_text.c_str()), 1, 65535));
+    // "0" asks for any free port (tests); the port actually bound is in ApiBridge::port().
+    cfg.port = static_cast<std::uint16_t>(std::clamp(std::atoi(port_text.c_str()), port_text == "0" ? 0 : 1, 65535));
     const bool loopback = bind == "127.0.0.1" || bind == "::1" || bind == "localhost";
     if (tls == "1" || !loopback) {
       cfg.tls_cert = data_dir + "/api-cert.pem";
@@ -4118,6 +5036,9 @@ struct ApiBridge::Impl {
     add_chain_routes();
     add_browser_routes();
     add_sync_routes();
+    add_capture_routes();
+    add_mixer_metadata_routes();
+    add_video_routes();
     add_queue_routes();
     add_keymap_stem_routes();
     if (!server->start(&error)) {
@@ -4150,6 +5071,7 @@ ApiBridge::~ApiBridge() {
 
 bool ApiBridge::running() const { return impl_->server && impl_->server->running(); }
 std::string ApiBridge::describe() const { return impl_->description; }
+std::uint16_t ApiBridge::port() const { return impl_->server && impl_->server->running() ? impl_->server->port() : 0; }
 void ApiBridge::engine_event(const EngineEvent& e) { impl_->engine_event(e); }
 
 }  // namespace deckhand
@@ -4162,6 +5084,7 @@ ApiBridge::ApiBridge(ApiHost&, const std::string&) : impl_(std::make_unique<Impl
 ApiBridge::~ApiBridge() = default;
 bool ApiBridge::running() const { return false; }
 std::string ApiBridge::describe() const { return "API off"; }
+std::uint16_t ApiBridge::port() const { return 0; }
 void ApiBridge::engine_event(const EngineEvent&) {}
 }  // namespace deckhand
 

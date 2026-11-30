@@ -70,6 +70,26 @@ typedef struct {
      ('\n'-separated, UTF-8, NUL-terminated), into out[cap]; return true if the list is authoritative (it may
      be empty) or false to let the core fall back to its own scan of /Volumes, /media, /run/media and /mnt. */
   bool (*list_export_targets)(void* user, char* out, uint32_t cap);
+
+  /* The user answered "Quit anyway" to the question dh_app_may_quit() raised (a recording is running). Called on the UI
+     thread from within dh_app_frame: quit now, without asking again. NULL = poll dh_app_quit_confirmed() each frame. */
+  void (*request_quit)(void* user);
+
+  /* Let the user pick one file (modal is fine; called on the UI thread from within dh_app_frame). Same contract as choose_folder.
+     NULL = the core shows no "Choose..." button for files and the user types the path. */
+  bool (*choose_file)(void* user, const char* title, char* out_path, uint32_t cap);
+
+  /* The video output window (docs/VIDEO.md). All NULL = this shell has none: the core reports "not available yet" and never
+     opens anything. The functions may be called from any thread (the shell does the work on its UI thread). Nothing is called
+     until the user turns video on and asks for the window. */
+  int (*video_display_count)(void* user);                                  /* >= 1 */
+  int (*video_output_open)(void* user, int display_index);                 /* 1 on success; opens or moves the window */
+  void (*video_output_close)(void* user);
+  int (*video_output_is_open)(void* user);
+  void (*video_output_set_fullscreen)(void* user, int on);
+  int (*video_output_is_fullscreen)(void* user);
+  /* One picture: B,G,R,A bytes, `stride_bytes` per row; copied before the call returns. */
+  void (*video_output_present)(void* user, const uint8_t* bgra, int width, int height, int stride_bytes);
 } dh_platform;
 
 typedef struct {
@@ -109,6 +129,13 @@ void    dh_app_text(dh_app* app, const char* utf8);
 void    dh_app_open_file(dh_app* app, const char* path, float x_px, float y_px);
 /* The audio route changed (device plugged, session interruption ended): reopen the output. */
 void    dh_app_audio_route(dh_app* app);
+/* Before the shell quits or closes the main window (menu Quit, the close button, Alt+F4): true = nothing would be lost,
+   go ahead. False = a recording is running; the core now shows a question and the shell must NOT quit yet. It quits when
+   request_quit (dh_platform) is called, or when dh_app_quit_confirmed() turns true. Asking again while the question is
+   up is harmless. */
+bool    dh_app_may_quit(dh_app* app);
+/* True once the user has answered "Quit anyway" (and after it dh_app_may_quit() returns true). */
+bool    dh_app_quit_confirmed(dh_app* app);
 
 /* Build the next frame. The returned pointers stay valid until the next call. */
 const dh_frame* dh_app_frame(dh_app* app, double dt_seconds);
