@@ -19,6 +19,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <crtdbg.h>
+#include <stdlib.h>
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -84,6 +86,7 @@ ProbeResult probe_plugin(const PluginInfo& info, double sr, int block) {
 std::string run_helper(const std::string& exe, const std::vector<std::string>& args, int timeout_ms, std::string* out, int* code) {
   if (out) out->clear();
   if (code) *code = -1;
+  if (timeout_ms <= 0) timeout_ms = 8000;  // every wait on the helper has a deadline
 #if !defined(_WIN32)
   int fds[2];
   if (pipe(fds) != 0) return "pipe failed";
@@ -156,14 +159,38 @@ std::string run_helper(const std::string& exe, const std::vector<std::string>& a
     return w;
   };
   std::wstring wcmd = wide(cmd);
-  STARTUPINFOW si{};
-  si.cb = sizeof si;
-  si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdOutput = wr;
-  si.hStdError = nul != INVALID_HANDLE_VALUE ? nul : wr;
-  si.hStdInput = nullptr;
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof si.StartupInfo;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdOutput = wr;
+  si.StartupInfo.hStdError = nul != INVALID_HANDLE_VALUE ? nul : wr;
+  si.StartupInfo.hStdInput = nullptr;
+  // The child inherits exactly the two handles it writes to, not every inheritable handle of this process (the test runner's
+  // own pipes among them: a stray copy keeps the runner waiting for end of output after this process is gone).
+  HANDLE inherit[2] = {wr, nul != INVALID_HANDLE_VALUE ? nul : wr};
+  const DWORD n_inherit = (nul != INVALID_HANDLE_VALUE) ? 2 : 1;
+  std::vector<char> attr_mem;
+  LPPROC_THREAD_ATTRIBUTE_LIST attrs = nullptr;
+  DWORD flags = CREATE_NO_WINDOW;
+  {
+    SIZE_T sz = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &sz);
+    if (sz > 0) {
+      attr_mem.assign(sz, 0);
+      attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_mem.data());
+      if (InitializeProcThreadAttributeList(attrs, 1, 0, &sz) &&
+          UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, n_inherit * sizeof(HANDLE), nullptr, nullptr)) {
+        si.lpAttributeList = attrs;
+        si.StartupInfo.cb = sizeof si;
+        flags |= EXTENDED_STARTUPINFO_PRESENT;
+      } else {
+        attrs = nullptr;  // fall back to plain inheritance
+      }
+    }
+  }
   PROCESS_INFORMATION pi{};
-  const BOOL ok = CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  const BOOL ok = CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si.StartupInfo, &pi);
+  if (attrs) DeleteProcThreadAttributeList(attrs);
   CloseHandle(wr);
   if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
   if (!ok) {
@@ -258,6 +285,19 @@ int probe_catalog(PluginCatalog& cat, const std::string& exe, int timeout_ms) {
 }
 
 int probe_main(int argc, char** argv) {
+#if defined(_WIN32)
+  // A helper that faults, aborts or cannot load a module must end at once with an exit code: no error-reporting dialog, no
+  // "bad image" / "missing DLL" box, no CRT assertion window. The parent kills it at its deadline in any case.
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  _set_error_mode(_OUT_TO_STDERR);
+#if defined(_DEBUG)
+  for (int t : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+    _CrtSetReportMode(t, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(t, _CRTDBG_FILE_STDERR);
+  }
+#endif
+#endif
   if (argc < 2) {
     std::fputs("fail usage: deckhand-plugin-probe <plugin id> [sample rate] [block]\n", stdout);
     return 2;

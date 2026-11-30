@@ -30,7 +30,7 @@ jobs:
       - name: Build (core, tests, deckhand-engine, deckhandctl)
         run: cmake --build build -j "$(sysctl -n hw.ncpu)"
       - name: Test
-        run: cd build && ctest --output-on-failure -j 2 --timeout 600
+        run: cd build && ctest --output-on-failure -j 2 --timeout 180
       - name: Build the Swift shell (unsigned)
         run: DECKHAND_SKIP_SIGN=1 scripts/build-macos.sh
       - name: Smoke test (deckhandctl launches and lists devices)
@@ -93,7 +93,7 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 LD_LIBRARY_PATH="$HOME/sdl3/lib:${LD_LIBRARY_PATH:-}"
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"; mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           cd build-linux
-          xvfb-run -a -s "-screen 0 1600x1000x24" ctest --output-on-failure -j 2 --timeout 600
+          xvfb-run -a -s "-screen 0 1600x1000x24" ctest --output-on-failure -j 2 --timeout 180
       - name: Screenshot (shell under Xvfb with software GL)
         run: |
           : > "$RUNNER_TEMP/empty-alsa.conf"
@@ -152,7 +152,7 @@ jobs:
         shell: pwsh
         run: |
           cd build-windows
-          ctest -C Release --output-on-failure --timeout 600
+          ctest -C Release --output-on-failure --timeout 180
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Screenshot (WARP software rasteriser)
         shell: pwsh

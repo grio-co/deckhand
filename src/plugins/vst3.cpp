@@ -450,7 +450,12 @@ bool Module::open(const std::string& p, std::string* err) {
   path = p;
   const fs::path bin = binary_of(from_u8(p));
   if (bin.empty()) return set_err(err, "no module binary for this platform");
+  // A file that is not a loadable image (or a missing dependency) must fail with an error code, never with a modal "bad image" or
+  // "missing DLL" box that nobody can answer (a headless CI machine, a scan running behind the UI).
+  DWORD old_mode = 0;
+  const BOOL have_mode = SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old_mode);
   lib = LoadLibraryW(bin.wstring().c_str());
+  if (have_mode) SetThreadErrorMode(old_mode, nullptr);
   if (!lib) return set_err(err, "the module's code did not load");
   auto entry = (bool (*)())GetProcAddress(lib, "InitDll");
   exit_fn = (bool (*)())GetProcAddress(lib, "ExitDll");

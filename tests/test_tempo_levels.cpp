@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
     steady_case(static_cast<Feel>(std::atoi(argv[1])), std::atof(argv[2]), argc > 3, false);
     return 0;
   }
-  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: MSVC rejects a zero-size line buffer (invalid parameter, fast-fail 0xc0000409)
   std::printf("tempo levels (synthetic drum patterns)\n");
   const double tempi[] = {70, 87, 100, 120, 128, 140, 150, 160, 174, 180, 200};
   for (double bpm : tempi) {

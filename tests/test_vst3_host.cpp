@@ -273,6 +273,21 @@ int main() {
   set_env("DECKHAND_PLUGIN_PROBE", DH_PLUGIN_PROBE_EXE);
 
   CHECK(hosting_supported());
+  // The pieces the test depends on must exist; report a missing one by name at once instead of waiting on a helper that is not there.
+  {
+    std::error_code fe;
+    const fs::path fx = fs::path(DH_VST3_FIXTURE_DIR);
+    if (!fs::is_regular_file(DH_PLUGIN_PROBE_EXE, fe)) {
+      std::fprintf(stderr, "test_vst3_host: probe helper not found: %s\n", DH_PLUGIN_PROBE_EXE);
+      return 1;
+    }
+    for (const char* b : {"DhTestPlug", "DhTestCrash"}) {
+      if (!fs::is_directory(fx / (std::string(b) + ".vst3") / "Contents", fe)) {
+        std::fprintf(stderr, "test_vst3_host: fixture bundle missing: %s\n", (fx / (std::string(b) + ".vst3")).string().c_str());
+        return 1;
+      }
+    }
+  }
   std::vector<PluginInfo> listed;
   test_discovery(tmp, listed);
   test_instance(*find(listed, kGainId));
