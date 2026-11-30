@@ -3434,8 +3434,8 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
   cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = &Impl::data_callback;
   cfg.pUserData = &s;
-  if (ma_device_init(&s.ctx, &cfg, &s.dev) != MA_SUCCESS) {
-    error = "could not open audio device: " + s.dev_name;
+  if (const ma_result r = ma_device_init(&s.ctx, &cfg, &s.dev); r != MA_SUCCESS) {
+    error = "could not open audio device: " + s.dev_name + " (" + ma_result_description(r) + ")";
     ma_context_uninit(&s.ctx);
     s.ctx_ok = false;
     return false;
