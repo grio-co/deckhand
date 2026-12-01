@@ -12,10 +12,12 @@
 #include "deckhand/app/sync_settings.hpp"
 #include "deckhand/app/plugin_service.hpp"
 #include "deckhand/audio/plugin_host.hpp"
+#include "deckhand/audio/track_storage.hpp"
 #include "deckhand/export/export.hpp"
 #include "deckhand/export/export_device.hpp"
 
 #include <cctype>
+#include <cstdlib>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -80,6 +82,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   if (!resource_dir_.empty()) folders.push_back(resource_dir_ + "/controllers");
   folders.push_back(data_dir_ + "/controllers");
   mapping_folders_ = folders;
+  apply_track_storage();  // before the engine: a helper process inherits it
   setup_engine(folders);
 
   scan_skins();
@@ -164,10 +167,12 @@ App::App(const dh_platform& platform, const dh_config& config)
     j.kind = Job::Import;
     post(j);
   }
+  start_analyser();
 }
 
 App::~App() {
   loc_cancel_ = true;  // a running search for moved files stops
+  analyser_.reset();   // its hooks reach the API bridge and the job queue: first
   api_.reset();  // stop outside callers first
   if (lighting_) lighting_->close();  // one dark frame, outputs closed
   stems_.reset();
@@ -195,6 +200,25 @@ App::~App() {
     plugin_host_editor_set_notify(nullptr);
     engine_->stop();
   }
+}
+
+// audio.track_storage (memory | disk): configures this process and the environment the engine helper is started with, so
+// both agree. A helper that is already running keeps what it was started with; the setting reaches it when it restarts.
+void App::apply_track_storage() {
+  namespace ts = track_storage;
+  ts::Config c = ts::config();
+  if (!ts::parse_mode(lib_->setting("audio.track_storage", "memory"), c.mode)) c.mode = ts::Mode::Memory;
+  c.cache_dir = data_dir_ + "/cache/tracks";  // data_dir_ is already the portable folder in portable mode
+  ts::configure(c);
+  const auto put = [](const char* name, const std::string& value) {
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    ::setenv(name, value.c_str(), 1);
+#endif
+  };
+  put("DECKHAND_TRACK_STORAGE", ts::mode_name(c.mode));
+  put("DECKHAND_TRACK_CACHE_DIR", c.cache_dir);
 }
 
 // Chooses where the engine runs: its own process (engine.process = separate, the default on desktop macOS) or
@@ -637,7 +661,12 @@ void App::run_job(Library& lib, const Job& j) {
       const auto existing = lib.track_id_for_path(j.path);
       const std::int64_t id = existing ? *existing : lib.upsert_track(t);
       rows_dirty_ = true;
-      set_status(T("status.added", {{"title", t.title}}));
+      const int burst = add_burst_.note(now_seconds(), !existing);
+      if (burst > 1) set_status(T("status.added_many", {{"count", burst}}));
+      else set_status(T("status.added", {{"title", t.title}}));
+      reveal_id_ = id;  // the table shows it at its next refresh (when it can contain it)
+      rows_dirty_ = true;
+      if (analyser_) analyser_->enqueue(id);
       if (j.deck >= 0) load_track(lib, j.deck, id);
       break;
     }
@@ -669,6 +698,7 @@ void App::run_job(Library& lib, const Job& j) {
         importing_ = false;
       }
       rows_dirty_ = true;
+      if (analyser_) analyser_->enqueue_unanalysed();
       set_status(T("status.imported", {{"added", s.tracks_added}, {"updated", s.tracks_updated}, {"playlists", s.playlists}}));
       break;
     }
@@ -965,6 +995,7 @@ void App::sync_job(Library& lib, bool run) {
     set_status(T("status.sync_failed", {{"message", r.error}}));
   } else if (r.records_written > 0 || r.records_applied > 0 || ar.imported > 0 || ar.relinked > 0) {
     rows_dirty_ = true;
+    if (analyser_) analyser_->enqueue_unanalysed();
     if (r.records_applied > 0) settings_synced_ = true;
     set_status(T("status.synced", {{"sent", r.records_written}, {"files", r.records_applied}}));
   }
@@ -1031,35 +1062,17 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   const bool grid_locked = lib.grid_locked(track_id);
   std::string key_text = row->key;
   std::optional<double> gain = lib.gain_db(track_id);
-  if (grid.empty() || !gain) {  // not analysed yet: do it once and keep the result
+  if (grid.empty() || !gain) {  // not analysed yet: do it once and keep the result (the same code the background queue runs)
+    if (analyser_) analyser_->deck_took(track_id);  // the queue will not decode it again
     const TrackAnalysis a = analyse_track(*audio);
-    EditScope analysis_scope("analysis");  // what is stored below is DeckHand's own result, not a user edit
-    if (a.has_audible) {
-      lib.set_analysis_cues(track_id, a.suggested_cue_ms, a.first_audible_ms);
-      if (a.last_audible_ms > 0) lib.set_last_sound_ms(track_id, a.last_audible_ms);
-    }
-    if (grid.empty() && a.has_grid && !grid_locked) {  // a locked grid is never replaced by analysis
-      grid = a.grid;
-      lib.replace_beatgrid(track_id, grid);
-      lib.set_bpm(track_id, a.bpm);
-      loaded->bpm = a.bpm;
-    }
-    if (key_text.empty() && a.has_key) {
-      key_text = a.key;
-      lib.set_key(track_id, key_text);
-    }
-    if (a.has_phrases) lib.set_phrases(track_id, a.phrases);
-    if (a.has_gain) {
-      gain = a.gain_db;
-      lib.set_gain_db(track_id, a.gain_db);
-    }
+    const AnalysisState st = store_analysis(lib, track_id, a, false);
+    grid = st.grid;
+    key_text = st.key;
+    gain = st.gain;
+    if (st.grid_written) loaded->bpm = st.bpm;
     rows_dirty_ = true;
-    DH_LOG(Info, "analysed %s: %.2f BPM, key %s, gain %+.1f dB", row->title.c_str(), a.bpm, a.key.c_str(), a.gain_db);
   }
-  if (!lib.track_cues(track_id).last_sound_ms && !audio->pcm.empty()) {  // automix's default mix-out needs the end of the last sound
-    const AudibleRange range = find_audible_range(audio->pcm.data(), audio->frames, audio->sample_rate);
-    if (range.ok) lib.set_last_sound_ms(track_id, range.last_ms);
-  }
+  ensure_last_sound(lib, track_id, *audio);  // automix's default mix-out needs the end of the last sound
   loaded->key_index = keymath::parse(key_text);  // key sync needs the analysed key; -1 reports "no key"
   loaded->cue_point = initial_cue_ms(lib, track_id, *audio) / 1000.0 * sr;
   for (const BeatSection& b : grid) {
@@ -1451,6 +1464,7 @@ void App::refresh_rows() {
     swap_pane();
   }
   refresh_pane_rows();
+  apply_reveal();
 }
 
 void App::refresh_pane_rows() {

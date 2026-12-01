@@ -1,7 +1,7 @@
 // Linux video decoder and still-picture reader on the FFmpeg libraries the audio decoder already links (libavformat,
 // libavcodec, libavutil) plus libswscale for the BGRA conversion. Seek plus sequential decode on the shared decoder
 // thread (threaded_source.hpp): reverse play re-decodes from the key frame before the wanted time into the cache.
-// Rotation metadata (display matrix) is ignored, like the macOS decoder. Pictures larger than 1280 on the long side are
+// The stream's display matrix (phone rotation) is applied through orientation.hpp. Pictures larger than 1280 on the long side are
 // scaled down while converting.
 #if defined(DECKHAND_VIDEO_FFMPEG)
 extern "C" {
@@ -9,14 +9,19 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/frame.h>
+#include <libavutil/version.h>
 #include <libswscale/swscale.h>
 }
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <memory>
 
 #include "deckhand/video/source.hpp"
+#include "deckhand/video/orientation.hpp"
 #include "image_internal.hpp"
 #include "threaded_source.hpp"
 
@@ -29,6 +34,29 @@ std::string av_err(int e) {
   char buf[128] = {0};
   av_strerror(e, buf, sizeof buf);
   return buf;
+}
+
+// The display matrix of a stream (nullptr when it has none). FFmpeg 6.1+ keeps it in the codec parameters' coded side data;
+// older versions in the stream's own side data (removed again in FFmpeg 7, hence the version split).
+const std::int32_t* stream_display_matrix(const AVStream* st) {
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 102)
+  const AVPacketSideData* sd = av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data,
+                                                       AV_PKT_DATA_DISPLAYMATRIX);
+  if (sd && sd->size >= 9 * sizeof(std::int32_t)) return reinterpret_cast<const std::int32_t*>(sd->data);
+  return nullptr;
+#else
+  std::size_t size = 0;
+  const std::uint8_t* d = av_stream_get_side_data(st, AV_PKT_DATA_DISPLAYMATRIX, &size);
+  if (d && size >= 9 * sizeof(std::int32_t)) return reinterpret_cast<const std::int32_t*>(d);
+  return nullptr;
+#endif
+}
+
+// 3x3 display matrix (16.16 fixed point, row-major, as in the MP4 track header) to an Orientation.
+Orientation orientation_of_matrix(const std::int32_t* m) {
+  if (!m) return {};
+  constexpr double k = 1.0 / 65536.0;
+  return orientation_from_matrix(m[0] * k, m[1] * k, m[3] * k, m[4] * k);
 }
 
 // Everything FFmpeg owns for one file; only the decoder thread touches it after open().
@@ -68,8 +96,8 @@ class FfmpegBackend {
     info->path = path;
     info->duration = std::isfinite(dur) && dur > 0 ? dur : 0;
     info->fps = fps > 0 ? fps : 30.0;
-    info->width = ctx_->width;
-    info->height = ctx_->height;
+    orient_ = orientation_of_matrix(stream_display_matrix(st));
+    oriented_size(orient_, ctx_->width, ctx_->height, &info->width, &info->height);
     if (info->width <= 0 || info->height <= 0 || info->duration <= 0) return fail(err, "the video file has no usable size or duration");
     fps_ = info->fps;
     return true;
@@ -166,6 +194,12 @@ class FfmpegBackend {
     int dstride[4] = {ow * 4, 0, 0, 0};
     sws_scale(sws_, frame_->data, frame_->linesize, 0, h, dst, dstride);
     for (std::size_t i = 3; i < f->bgra.size(); i += 4) f->bgra[i] = 255;
+    if (!orient_.identity()) {
+      auto up = std::make_shared<Frame>();
+      up->time = f->time;
+      orient_pixels(f->bgra.data(), ow, oh, static_cast<std::size_t>(ow) * 4, orient_, up.get());
+      return up;
+    }
     return f;
   }
 
@@ -177,6 +211,7 @@ class FfmpegBackend {
   int stream_ = -1;
   double tb_ = 1, start_s_ = 0, fps_ = 30, last_time_ = 0;
   bool draining_ = false, eof_ = false;
+  Orientation orient_;
 };
 
 }  // namespace
@@ -227,6 +262,12 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
       got = avcodec_receive_frame(ctx, fr) == 0;
     }
     const int w = fr->width, h = fr->height;
+    // Orientation of a picture: the stream's matrix, or the one the decoder exported on the frame (EXIF in JPEG/WebP/PNG)
+    Orientation orient = orientation_of_matrix(stream_display_matrix(fmt->streams[si]));
+    if (got) {
+      if (const AVFrameSideData* fsd = av_frame_get_side_data(fr, AV_FRAME_DATA_DISPLAYMATRIX))
+        if (fsd->size >= 9 * sizeof(std::int32_t)) orient = orientation_of_matrix(reinterpret_cast<const std::int32_t*>(fsd->data));
+    }
     if (!got || w <= 0 || h <= 0 || w > 16384 || h > 16384) break;
     sws = sws_getContext(w, h, static_cast<AVPixelFormat>(fr->format), w, h, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!sws) break;
@@ -237,6 +278,13 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
     int dstride[4] = {w * 4, 0, 0, 0};
     sws_scale(sws, fr->data, fr->linesize, 0, h, dst, dstride);
     for (std::size_t i = 3; i < out->bgra.size(); i += 4) out->bgra[i] = 255;
+    if (!orient.identity()) {
+      Frame upright;
+      orient_pixels(out->bgra.data(), w, h, static_cast<std::size_t>(w) * 4, orient, &upright);
+      out->width = upright.width;
+      out->height = upright.height;
+      out->bgra = std::move(upright.bgra);
+    }
     ok = true;
   } while (false);
   sws_freeContext(sws);

@@ -58,7 +58,7 @@ Send `Authorization: Bearer <token>`. Bodies and replies are JSON.
 
 | Method and path | Scope | Purpose |
 |---|---|---|
-| `GET /v1/status` | `read` | Application, audio device, track count |
+| `GET /v1/status` | `read` | Application, audio device, track count, and `analysis` (the background analysis queue: `active`, `done`, `total`, `queued`, `failed`, `current`) |
 | `GET /v1/decks`, `GET /v1/decks/{n}` | `read` | Deck state, loaded track, cues, loop |
 | `POST /v1/decks/{n}/load` | `control:deck:{n}` | `{"track_id": 12}` or `{"path": "/abs/file"}` |
 | `POST /v1/decks/{n}/{control}` | `control:deck:{n}` | Any deck control, e.g. `play`, `cue`, `sync`, `seek`, `hotcue.3` (slots 1..16), `beatloop`, `eq_low`, `key_sync`, `key_sync_mode` |
@@ -278,3 +278,6 @@ The engine's raw input tap feeds a recording; see docs/CAPTURE.md. All routes an
 | `POST /v1/metadata/lookup` | `library:write` | `{"ids": [..], "overwrite": false, "min_confidence": 0.8}`: 202, runs on a worker thread (one request per second), poll `GET /v1/metadata`. 403 while the opt-in is off, 409 while a lookup runs. Nothing is written to the library |
 | `POST /v1/metadata/cancel`, `POST /v1/metadata/review` | `library:write` | Stop the lookup; `{"accepted": true, "track_id": 12, "field": "album"}` (or without track to take all) |
 | `POST /v1/metadata/apply`, `POST /v1/metadata/undo` | `library:write` | Apply the accepted proposals as one journal batch (source `metadata`, shown by `GET /v1/library/edits`); undo the last batch |
+
+## Background analysis of added tracks
+Every track that enters the library (a dropped or added file, `POST /v1/library/tracks`, the importer, XML / M3U8 import, sync) is analysed at once on a worker thread of its own, off the decks: tempo and grid, key, loudness, load cue, first and last sound, phrases, then hot cues in free slots (the `cue.suggest` rules; one undoable journal batch per track). A locked grid, an existing analysis and existing cues are never replaced. At start-up, tracks that have neither grid nor loudness are queued, newest first. Progress is in `GET /v1/status` (`analysis`) and as the `events` message `track.analysed` (`track_id`, `ok`, `cues`). Setting `library.analyse_on_add` (default `1`) turns it off; a track that is loaded on a deck is still analysed by the load, as before.

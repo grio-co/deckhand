@@ -4,8 +4,8 @@
 // Threading follows the other decoders (threaded_source.hpp): the decoder thread owns the reader. open() runs on the calling
 // thread only to probe size, rate and length; the reader that decodes is created lazily on the decoder thread inside the
 // first seek(), together with that thread's COM/Media Foundation start-up, and released there.
-// RGB32 is B,G,R,X in memory, the layout of Frame; the unused byte is forced to 255. Rotation metadata is ignored, like on
-// macOS. Pictures larger than 1280 on the long side are scaled down on the CPU after conversion.
+// RGB32 is B,G,R,X in memory, the layout of Frame; the unused byte is forced to 255. The native type's MF_MT_VIDEO_ROTATION
+// (read as the clockwise turn that makes the picture upright) is applied on the CPU through orientation.hpp. Pictures larger than 1280 on the long side are scaled down on the CPU after conversion.
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -32,6 +32,7 @@
 #include <string>
 
 #include "deckhand/video/compositor.hpp"
+#include "deckhand/video/orientation.hpp"
 #include "deckhand/video/source.hpp"
 #include "deckhand/video/testing.hpp"
 #include "image_internal.hpp"
@@ -168,6 +169,11 @@ class MfBackend {
         pv.vt == VT_UI8)
       dur = static_cast<double>(pv.uhVal.QuadPart) / 1e7;
     PropVariantClear(&pv);
+    // Rotation of phone video: MF_MT_VIDEO_ROTATION on the native type (0, 90, 180, 270; absent = 0). MF describes how far the
+    // stored content is turned counter-clockwise, so the upright picture needs that many degrees clockwise.
+    UINT32 rot = 0;
+    if (nat && SUCCEEDED(nat->GetUINT32(MF_MT_VIDEO_ROTATION, &rot))) orient_ = make_orientation(static_cast<double>(rot), false);
+    if (w > 0 && h > 0) oriented_size(orient_, w, h, &w, &h);
     info->path = path;
     info->width = w;
     info->height = h;
@@ -291,8 +297,9 @@ class MfBackend {
       const int ow = std::max(2, static_cast<int>(width_ * k) & ~1);
       const int oh = std::max(2, static_cast<int>(height_ * k) & ~1);
       FramePtr scaled = fit_frame(f, ow, oh);
-      if (scaled) return scaled;
+      if (scaled) f = std::const_pointer_cast<Frame>(scaled);
     }
+    if (!orient_.identity()) return std::make_shared<Frame>(orient_frame(*f, orient_));
     return f;
   }
 
@@ -302,6 +309,7 @@ class MfBackend {
   Com<IMFSourceReader> reader_;
   int width_ = 0, height_ = 0;
   std::int32_t stride_ = 0;
+  Orientation orient_;
 };
 
 }  // namespace
@@ -366,7 +374,9 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
 
 // Test movie: H.264 in an MP4 or MOV file through the Sink Writer (frame i is grey 10 + 8*i). False when the system has no
 // H.264 encoder or the writer refuses; the test then skips.
-bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+namespace {
+bool write_movie(const std::string& path, int width, int height, int frames, double fps, bool quadrants, int rotation_cw,
+                 std::string* error) {
   auto fail = [&](const char* m) {
     if (error) *error = m;
     return false;
@@ -394,6 +404,7 @@ bool write_test_video(const std::string& path, int width, int height, int frames
     out_t->SetUINT64(MF_MT_FRAME_SIZE, (static_cast<UINT64>(width) << 32) | static_cast<UINT32>(height));
     out_t->SetUINT64(MF_MT_FRAME_RATE, (rate_num << 32) | rate_den);
     out_t->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO, (static_cast<UINT64>(1) << 32) | 1u);
+    if (rotation_cw != 0) out_t->SetUINT32(MF_MT_VIDEO_ROTATION, static_cast<UINT32>(rotation_cw));
     if (FAILED(writer->AddStream(out_t.get(), &stream))) return fail("no H.264 encoder");
   }
   {
@@ -405,6 +416,7 @@ bool write_test_video(const std::string& path, int width, int height, int frames
     in_t->SetUINT64(MF_MT_FRAME_SIZE, (static_cast<UINT64>(width) << 32) | static_cast<UINT32>(height));
     in_t->SetUINT64(MF_MT_FRAME_RATE, (rate_num << 32) | rate_den);
     in_t->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO, (static_cast<UINT64>(1) << 32) | 1u);
+    if (quadrants) in_t->SetUINT32(MF_MT_DEFAULT_STRIDE, static_cast<UINT32>(width * 4));  // top-down rows
     if (FAILED(writer->SetInputMediaType(stream, in_t.get(), nullptr))) return fail("the encoder rejects RGB input");
   }
   if (FAILED(writer->BeginWriting())) return fail("cannot start writing");
@@ -421,6 +433,18 @@ bool write_test_video(const std::string& path, int width, int height, int frames
       p[k] = p[k + 1] = p[k + 2] = g;
       p[k + 3] = 255;
     }
+    if (quadrants) {
+      // top left red, top right green, bottom left blue, bottom right white (B,G,R,X in memory)
+      for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+          BYTE* q = p + (static_cast<std::size_t>(y) * width + x) * 4;
+          const bool right = x >= width / 2, bottom = y >= height / 2;
+          const bool white = right && bottom;
+          q[0] = (white || (bottom && !right)) ? 255 : 0;
+          q[1] = (white || (right && !bottom)) ? 255 : 0;
+          q[2] = (white || (!right && !bottom)) ? 255 : 0;
+        }
+    }
     buf->Unlock();
     buf->SetCurrentLength(bytes);
     if (FAILED(MFCreateSample(sample.put()))) return fail("no sample");
@@ -431,6 +455,23 @@ bool write_test_video(const std::string& path, int width, int height, int frames
   }
   if (FAILED(writer->Finalize())) return fail("cannot finish the movie");
   return true;
+}
+
+}  // namespace
+
+bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+  return write_movie(path, width, height, frames, fps, false, 0, error);
+}
+
+// The Sink Writer can store a rotation (MF_MT_VIDEO_ROTATION) but no mirroring: those requests report false and the test skips.
+bool write_test_video_oriented(const std::string& path, int width, int height, int frames, double fps, int clockwise_degrees,
+                               bool mirror, std::string* error) {
+  if (mirror) {
+    if (error) *error = "mirroring cannot be stored through Media Foundation";
+    return false;
+  }
+  const int q = ((clockwise_degrees % 360) + 360) % 360;
+  return write_movie(path, width, height, frames, fps, true, q, error);
 }
 
 }  // namespace deckhand::video

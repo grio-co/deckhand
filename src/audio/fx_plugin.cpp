@@ -2,11 +2,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <mutex>
 
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 #include "fx.hpp"
 
 namespace deckhand {
@@ -159,6 +162,85 @@ bool fx_plugin_set_state(FxUnit& u, const std::string& blob, std::string& error)
 bool fx_plugin_set_param(FxUnit& u, int index, double norm) {
   if (!u.plug || !u.plug->loaded || index < 0 || index >= u.plug->eff.param_count() || !std::isfinite(norm)) return false;
   u.plug->eff.set_param(index, static_cast<float>(norm < 0 ? 0 : norm > 1 ? 1 : norm));
+  return true;
+}
+
+// ---- programs and preset files ---------------------------------------------------------------------------------------
+bool fx_plugin_programs_json(FxUnit& u, std::string& out, std::string& error) {
+  out.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  plugins::PluginInstance* in = u.plug->eff.instance();
+  const std::vector<plugins::PresetInfo> ps = in->presets();
+  out = std::string("{\"supported\":") + (ps.empty() ? "false" : "true") + ",\"current\":" + std::to_string(ps.empty() ? -1 : in->current_preset()) +
+        ",\"programs\":[";
+  for (std::size_t i = 0; i < ps.size() && i < 4096; ++i) {
+    if (i) out += ',';
+    out += "{\"number\":" + std::to_string(ps[i].number) + ",\"name\":";
+    esc(out, ps[i].name);
+    out += '}';
+  }
+  out += "]}";
+  return true;
+}
+
+bool fx_plugin_program_select(FxUnit& u, const std::string& number_text, std::string& error) {
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  char* end = nullptr;
+  const long n = std::strtol(number_text.c_str(), &end, 10);
+  if (number_text.empty() || !end || *end != '\0' || n < -1000000 || n > 1000000) return error = "bad program number", false;
+  if (!u.plug->eff.instance()->load_preset(static_cast<int>(n))) return error = "the plug-in has no such program", false;
+  return true;
+}
+
+bool fx_plugin_presets_json(FxUnit& u, std::string& out, std::string& error) {
+  out.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  const plugins::PluginInfo& info = u.plug->info;
+  out = "{\"extension\":";
+  esc(out, plugins::preset_extension(info.format));
+  out += ",\"folders\":[";
+  bool first = true;
+  for (const auto& f : plugins::preset_folders(info)) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"path\":";
+    esc(out, f.first);
+    out += ",\"scope\":";
+    esc(out, f.second);
+    out += '}';
+  }
+  out += "],\"presets\":[";
+  first = true;
+  for (const auto& p : plugins::list_preset_files(info)) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"name\":";
+    esc(out, p.name);
+    out += ",\"path\":";
+    esc(out, p.path);
+    out += ",\"scope\":";
+    esc(out, p.scope);
+    out += '}';
+  }
+  out += "]}";
+  return true;
+}
+
+bool fx_plugin_preset_load(FxUnit& u, const std::string& path, std::string& error) {
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  if (path.empty() || path.size() > 1024 || path.find('\0') != std::string::npos) return error = "bad preset path", false;
+  return u.plug->eff.instance()->load_preset_file(path, &error);
+}
+
+bool fx_plugin_preset_save(FxUnit& u, const std::string& name_or_path, std::string& written, std::string& error) {
+  written.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  const std::string path = plugins::preset_save_path(u.plug->info, name_or_path, &error);
+  if (path.empty()) return false;
+  const auto stem = std::filesystem::u8path(path).stem().u8string();
+  const std::string name(stem.begin(), stem.end());
+  if (!u.plug->eff.instance()->save_preset_file(path, name, &error)) return false;
+  written = path;
   return true;
 }
 

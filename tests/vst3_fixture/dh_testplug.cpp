@@ -45,15 +45,25 @@ constexpr std::uint32_t kLast = 0x00;
 const Steinberg_TUID kCidComp = DH_CID(1 + kLast), kCidCtrl = DH_CID(2 + kLast), kCidSingle = DH_CID(3 + kLast);
 
 enum Kind { kComponent = 0, kController = 1, kSingle = 2 };
-enum ParamIds : std::uint32_t { kGain = 0, kTempoEcho = 1, kLink = 2, kMode = 3, kPlayingEcho = 4, kBeatEcho = 5, kSecret = 9, kBypass = 10 };
-constexpr int kNumParams = 8;
-const std::uint32_t kIds[kNumParams] = {kGain, kTempoEcho, kLink, kMode, kPlayingEcho, kBeatEcho, kSecret, kBypass};
+enum ParamIds : std::uint32_t { kGain = 0, kTempoEcho = 1, kLink = 2, kMode = 3, kPlayingEcho = 4, kBeatEcho = 5, kSecret = 9, kBypass = 10, kProgram = 11 };
+constexpr int kNumParams = 9;
+const std::uint32_t kIds[kNumParams] = {kGain, kTempoEcho, kLink, kMode, kPlayingEcho, kBeatEcho, kSecret, kBypass, kProgram};
+// Programs (IUnitInfo): unit 1 "Programs" owns program list 100; the program-change parameter has three steps' worth of values.
+constexpr int kProgramListId = 100, kNumPrograms = 3;
+const char* const kProgramNames[kNumPrograms] = {"Flat", "Boost", "Cut"};
+const double kProgramGain[kNumPrograms] = {24.0 / 36.0, 30.0 / 36.0, 12.0 / 36.0};  // normalised gain: 0 dB, +6 dB, -12 dB
+const double kProgramMode[kNumPrograms] = {0.0, 1.0, 0.5};
+int program_of(double norm) {
+  const int i = (int)std::floor(norm * (kNumPrograms - 1) + 0.5);
+  return i < 0 ? 0 : i >= kNumPrograms ? kNumPrograms - 1 : i;
+}
 
 struct Plug {
   Steinberg_Vst_IComponent comp;
   Steinberg_Vst_IAudioProcessor proc;
   Steinberg_Vst_IEditController ctrl;
   Steinberg_Vst_IConnectionPoint cp;
+  Steinberg_Vst_IUnitInfo unit;
   std::atomic<int> rc;
   int kind;
   Steinberg_Vst_IHostApplication* host;
@@ -73,6 +83,7 @@ Plug* from_comp(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) 
 Plug* from_proc(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) - offsetof(Plug, proc)); }
 Plug* from_ctrl(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) - offsetof(Plug, ctrl)); }
 Plug* from_cp(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) - offsetof(Plug, cp)); }
+Plug* from_unit(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) - offsetof(Plug, unit)); }
 Plug* from_view(void* p) { return reinterpret_cast<Plug*>(static_cast<char*>(p) - offsetof(Plug, view)); }
 
 bool same(const char* a, const Steinberg_TUID b) { return std::memcmp(a, b, 16) == 0; }
@@ -85,6 +96,7 @@ Steinberg_tresult plug_qi(Plug* s, const Steinberg_TUID iid, void** obj) {
   else if (same(iid, Steinberg_Vst_IAudioProcessor_iid) && has_comp) r = &s->proc;
   else if (same(iid, Steinberg_Vst_IEditController_iid) && has_ctrl) r = &s->ctrl;
   else if (same(iid, Steinberg_Vst_IConnectionPoint_iid) && has_cp) r = &s->cp;
+  else if (same(iid, Steinberg_Vst_IUnitInfo_iid) && has_ctrl) r = &s->unit;
   if (!r) {
     *obj = nullptr;
     return Steinberg_kNoInterface;
@@ -165,6 +177,7 @@ Steinberg_tresult SMTG_STDMETHODCALLTYPE c_set_state(void* p, Steinberg_IBStream
   char magic[4];
   double g, m;
   if (!st || !read_all(st, magic, 4) || std::memcmp(magic, "DHT1", 4) != 0 || !read_all(st, &g, 8) || !read_all(st, &m, 8)) return Steinberg_kResultFalse;
+  if (g == 0.4242) *static_cast<volatile int*>(nullptr) = 1;  // test hook: a state that crashes the plug-in (preset load containment)
   s->gain_norm = g;
   s->mode_norm = m;
   if (s->kind == kSingle) {
@@ -227,7 +240,15 @@ Steinberg_tresult SMTG_STDMETHODCALLTYPE a_process(void* p, Steinberg_Vst_Proces
       const Steinberg_Vst_ParamID id = q->lpVtbl->getParameterId(q);
       if (id == kGain) s->gain_norm = v;
       else if (id == kMode) s->mode_norm = v;
+      else if (id == kProgram) {
+        s->gain_norm = kProgramGain[program_of(v)];
+        s->mode_norm = kProgramMode[program_of(v)];
+      }
       if (s->kind == kSingle && id < 16) s->vals[id] = v;
+      if (s->kind == kSingle && id == kProgram) {
+        s->vals[kGain] = s->gain_norm;
+        s->vals[kMode] = s->mode_norm;
+      }
     }
   }
   if (d->numSamples <= 0) return Steinberg_kResultOk;
@@ -325,6 +346,12 @@ Steinberg_tresult SMTG_STDMETHODCALLTYPE e_info(void*, Steinberg_int32 i, Steinb
     case kMode: put16(pi->title, "Mode"); pi->stepCount = 2; pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kCanAutomate | Steinberg_Vst_ParameterInfo_ParameterFlags_kIsList; break;
     case kPlayingEcho: put16(pi->title, "Playing echo"); pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsReadOnly; break;
     case kBeatEcho: put16(pi->title, "Beat echo"); pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsReadOnly; break;
+    case kProgram:
+      put16(pi->title, "Program");
+      pi->unitId = 1;
+      pi->stepCount = kNumPrograms - 1;
+      pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange | Steinberg_Vst_ParameterInfo_ParameterFlags_kIsList | Steinberg_Vst_ParameterInfo_ParameterFlags_kCanAutomate;
+      break;
     case kSecret: put16(pi->title, "Secret"); pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden; break;
     default: put16(pi->title, "Bypass"); pi->stepCount = 1; pi->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsBypass | Steinberg_Vst_ParameterInfo_ParameterFlags_kCanAutomate; break;
   }
@@ -344,23 +371,65 @@ Steinberg_tresult SMTG_STDMETHODCALLTYPE e_value(void*, Steinberg_Vst_ParamID, S
 Steinberg_Vst_ParamValue SMTG_STDMETHODCALLTYPE e_n2p(void*, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
   if (id == kGain) return gain_plain(v);
   if (id == kMode) return std::floor(v * 2.0 + 0.5);
+  if (id == kProgram) return std::floor(v * (kNumPrograms - 1) + 0.5);
   return v;
 }
 Steinberg_Vst_ParamValue SMTG_STDMETHODCALLTYPE e_p2n(void*, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
   if (id == kGain) return (v + 24.0) / 36.0;
   if (id == kMode) return v / 2.0;
+  if (id == kProgram) return v / (kNumPrograms - 1);
   return v;
 }
 Steinberg_Vst_ParamValue SMTG_STDMETHODCALLTYPE e_get(void* p, Steinberg_Vst_ParamID id) { return id < 16 ? from_ctrl(p)->vals[id] : 0.0; }
 Steinberg_tresult SMTG_STDMETHODCALLTYPE e_set(void* p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
   if (id >= 16) return Steinberg_kInvalidArgument;
-  from_ctrl(p)->vals[id] = v;
+  Plug* s = from_ctrl(p);
+  s->vals[id] = v;
+  if (id == kProgram) {  // the controller knows what a program sets
+    s->vals[kGain] = kProgramGain[program_of(v)];
+    s->vals[kMode] = kProgramMode[program_of(v)];
+  }
   return Steinberg_kResultOk;
 }
 Steinberg_tresult SMTG_STDMETHODCALLTYPE e_handler(void* p, Steinberg_Vst_IComponentHandler* h) {
   from_ctrl(p)->handler = h;
   return Steinberg_kResultOk;
 }
+// ---- IUnitInfo -------------------------------------------------------------------------------------------------------
+Steinberg_int32 SMTG_STDMETHODCALLTYPE u_unit_count(void*) { return 2; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_unit_info(void*, Steinberg_int32 i, Steinberg_Vst_UnitInfo* u) {
+  if (i < 0 || i > 1) return Steinberg_kInvalidArgument;
+  std::memset(u, 0, sizeof *u);
+  u->id = i == 0 ? Steinberg_Vst_kRootUnitId : 1;
+  u->parentUnitId = i == 0 ? Steinberg_Vst_kNoParentUnitId : Steinberg_Vst_kRootUnitId;
+  put16(u->name, i == 0 ? "Root" : "Programs");
+  u->programListId = i == 0 ? Steinberg_Vst_kNoProgramListId : kProgramListId;
+  return Steinberg_kResultOk;
+}
+Steinberg_int32 SMTG_STDMETHODCALLTYPE u_list_count(void*) { return 1; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_list_info(void*, Steinberg_int32 i, Steinberg_Vst_ProgramListInfo* l) {
+  if (i != 0) return Steinberg_kInvalidArgument;
+  std::memset(l, 0, sizeof *l);
+  l->id = kProgramListId;
+  put16(l->name, "Factory");
+  l->programCount = kNumPrograms;
+  return Steinberg_kResultOk;
+}
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_prog_name(void*, Steinberg_Vst_ProgramListID l, Steinberg_int32 i, Steinberg_Vst_String128 n) {
+  if (l != kProgramListId || i < 0 || i >= kNumPrograms) return Steinberg_kInvalidArgument;
+  put16(n, kProgramNames[i]);
+  return Steinberg_kResultOk;
+}
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_prog_info(void*, Steinberg_Vst_ProgramListID, Steinberg_int32, Steinberg_Vst_CString, Steinberg_Vst_String128) { return Steinberg_kNotImplemented; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_has_pitch(void*, Steinberg_Vst_ProgramListID, Steinberg_int32) { return Steinberg_kResultFalse; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_pitch_name(void*, Steinberg_Vst_ProgramListID, Steinberg_int32, Steinberg_int16, Steinberg_Vst_String128) { return Steinberg_kResultFalse; }
+Steinberg_Vst_UnitID SMTG_STDMETHODCALLTYPE u_selected(void*) { return Steinberg_Vst_kRootUnitId; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_select(void*, Steinberg_Vst_UnitID) { return Steinberg_kResultFalse; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_by_bus(void*, Steinberg_Vst_MediaType, Steinberg_Vst_BusDirection, Steinberg_int32, Steinberg_int32, Steinberg_Vst_UnitID*) { return Steinberg_kResultFalse; }
+Steinberg_tresult SMTG_STDMETHODCALLTYPE u_set_data(void*, Steinberg_int32, Steinberg_int32, Steinberg_IBStream*) { return Steinberg_kNotImplemented; }
+Steinberg_Vst_IUnitInfoVtbl g_unit_vt = {&qi<from_unit>, &addref<from_unit>, &release<from_unit>, &u_unit_count, &u_unit_info, &u_list_count, &u_list_info, &u_prog_name,
+                                         &u_prog_info, &u_has_pitch, &u_pitch_name, &u_selected, &u_select, &u_by_bus, &u_set_data};
+
 // ---- the editor view -------------------------------------------------------------------------------------------------
 enum Stat { kCreated, kAttached, kRemoved, kOnSize, kFrameSet, kFrameCleared, kLastW, kLastH, kResizeAccepted, kEdits, kViewReleased, kStatCount };
 std::atomic<long long> g_stats[kStatCount];
@@ -483,6 +552,7 @@ Plug* make_plug(int kind) {
   s->proc.lpVtbl = &g_proc_vt;
   s->ctrl.lpVtbl = &g_ctrl_vt;
   s->cp.lpVtbl = &g_cp_vt;
+  s->unit.lpVtbl = &g_unit_vt;
   s->rc = 1;
   s->kind = kind;
   s->host = nullptr;

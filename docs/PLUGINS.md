@@ -52,7 +52,7 @@ probe every plug-in out of process (`probe_catalog` with the `deckhand-plugin-pr
 first seen, block failures, and re-probe on a version change.
 
 ## Not done this round
-VST3 presets (program lists); MIDI input for `aumf`; sidechain / more than stereo; transport position jumps and loop ranges (host tempo and beat are given, see below); delay compensation; latency-hiding; a
+MIDI input for `aumf`; sidechain / more than stereo; transport position jumps and loop ranges (host tempo and beat are given, see below); delay compensation; latency-hiding; a
 parameter-change listener outside the plug-in's own window (see "Plug-in windows"). Plug-in windows exist on macOS; elsewhere the chain panel's generic parameter list is the only editor.
 
 ## Verification status
@@ -122,7 +122,7 @@ class id); `PluginInfo::path` is the module, `type` the class sub-categories (`F
 - **Probe**: `probe_out_of_process` now also runs on Windows; pass `PluginInfo::path` so the helper opens that module only.
 - **Tests**: `tests/test_vst3_host.cpp` with the modules in `tests/vst3_fixture` (built as bundles in the build directory). Set
   `DECKHAND_VST3_NO_STANDARD=1` to keep a test from scanning the machine's own plug-in folders.
-- **Not done**: presets (`IUnitInfo` program lists), sample-accurate automation, MIDI / event buses, side-chain, mono or surround
+- **Not done**: sample-accurate automation, MIDI / event buses, side-chain, mono or surround
   arrangements (a plug-in that refuses stereo in / out is rejected), 64-bit processing, editor windows on Windows and Linux, `IComponentHandler`
   restart requests other than parameter values. Windows and Linux paths are written but not compiled or run here.
 
@@ -190,3 +190,61 @@ begin / perform / end edit, `dh_fixture_request_resize`: `resizeView`). Never ru
 into a plug-in's text field in a non-activating panel, click-through, window level over a full-screen DeckHand window); the AUv3 view controller path and
 `kAudioUnitProperty_RequestViewController` with a real extension; VST3 `IPlugViewContentScaleSupport` (Retina scale is handled by the NSView itself); IRunLoop
 on Linux; the user-closing path in the helper process (tested in process only); the 5 s main-thread timeout path.
+
+## Presets (programs and preset files)
+
+Two kinds, both for VST3 (all platforms) and Audio Units (macOS), both only through the plug-in operations of the engine process
+(`PluginOpKind`, protocol 14, no new request), so a plug-in that crashes while a preset loads costs the helper and is restored like any
+other plug-in crash (the chain snapshot is marked dirty after a program or preset load, so the restart path carries it).
+
+**Programs (factory presets).** `PluginInstance::presets()` lists them, `load_preset(number)` selects one, `current_preset()` says which
+(-1 unknown). VST3: the controller's parameter flagged `kIsProgramChange` (it is not in `params()`), its unit's program list read through
+`IUnitInfo` (`getUnitInfo` -> `programListId` -> `getProgramListInfo` / `getProgramName`; the interface is asked of the controller, then of
+the component). Selecting sets that parameter on the controller and sends one parameter-change point to the processor (a zero-sample flush),
+then re-reads the controller's values. A plug-in with program lists but no program-change parameter lists nothing (it could not be selected).
+Audio Unit: `kAudioUnitProperty_FactoryPresets` and `kAudioUnitProperty_PresentPreset`. After either, `save_state` returns the state an
+edit of the same values would (tested byte for byte), so the chain's saved state, the chain presets and the restart snapshot need no new field.
+
+**Preset files** (`preset.hpp`, `preset.cpp`). `PluginInstance::save_preset_file(path, name, &err)` / `load_preset_file(path, &err)`.
+- `.vstpreset`: header (`VST3`, int32 version 1, 32 ASCII hex digits of the class id, int64 offset of the chunk list), chunks, then the list
+  (`List`, int32 count, per chunk a 4 character id, int64 offset and size); little endian. Written: `Comp` (component state), `Cont`
+  (controller state, only for a separate controller), `Info` (XML meta data: plug-in name and preset name). Read: `Comp` (required), `Cont`,
+  `Info`; other chunks (`Prog`) are ignored. The class id must match the plug-in (case-insensitive). A load goes through the same
+  `restore_state` a chain restore uses, so the result is the state the chain stores. `vst3_preset_decode` checks every offset and size against
+  the buffer, caps the file at 16 MiB and 64 chunks, and refuses truncated, damaged and foreign files with a reason; it never reads out of range.
+  The format description was taken from the format's public documentation (it is not part of the C API header); the codec is original code.
+- `.aupreset`: the unit's `ClassInfo` dictionary as an XML property list, `name` set to the preset name. A load checks that `type`,
+  `subtype` and `manufacturer` are the unit's own, then sets `kAudioUnitProperty_ClassInfo`.
+- Writes go through a temporary file and a rename; folders are created on demand.
+
+**Where preset files are.** `preset_folders(info)`: `$DECKHAND_PRESET_PATH` first (scope `override`: the test hook, and writes go to its first
+folder), then unless `$DECKHAND_VST3_NO_STANDARD` is set: macOS `~/Library/Audio/Presets/<maker>/<plug-in>` (user) and `/Library/Audio/Presets/...`
+(system); Windows `Documents\VST3 Presets\<maker>\<plug-in>` and `%PROGRAMDATA%\VST3 Presets\...`; Linux `~/.vst3/presets/...`,
+`/usr/local/share/vst3/presets/...`, `/usr/share/vst3/presets/...`. `list_preset_files` scans them read-only (three levels, 2000 files, the
+format's extension), `preset_save_path` turns a bare name (sanitised: no separators, no leading dots) into `<first override or user folder>/<name><ext>`
+or accepts a path with separators (extension added when missing).
+
+**Engine operations** (`IEngine::plugin_op`, `target` / `id` name the plug-in unit; `data` is the request argument):
+| kind | request `data` | reply `data` |
+|---|---|---|
+| `ProgramList` | | `{"supported":bool,"current":n,"programs":[{"number":0,"name":"Flat"},...]}` |
+| `ProgramSelect` | program number, decimal | |
+| `PresetList` | | `{"extension":".vstpreset","folders":[{"path","scope"}],"presets":[{"name","path","scope"}]}` |
+| `PresetLoad` | file path | |
+| `PresetSave` | bare name or file path | path written |
+Failures come back as `ok = false` with a reason (`bad program number`, `this preset was made for a different plug-in`, `the preset file is
+truncated ...`). In `RemoteEngine`, a successful `ProgramSelect` / `PresetLoad` marks the chain for a fresh snapshot.
+
+**Tests.** `test_plugin_presets`: the codec (round trip, a file built byte by byte, every truncation, field damage, 4000 random mutations,
+noise), folders and names, the fixture module's programs (list, select, sound, state equal to the same edit, single-component class), preset
+files (save, load, state equal, hand-built and lower-case-id files, refusals leave the state untouched), the same through the in-process engine
+and the engine helper process (including a preset whose state crashes the fixture while loading: the helper restarts, the chain and the
+program selected before come back), and Apple's delay / low-pass for `.aupreset` (macOS). The fixture (`tests/vst3_fixture`) has `IUnitInfo`
+with a "Programs" unit holding three programs (Flat, Boost, Cut) and a program-change parameter; a component state with gain 0.4242 crashes
+it on `setState` (test hook). No machine folder or plug-in is read: `DECKHAND_VST3_NO_STANDARD=1`, `DECKHAND_PRESET_PATH` points into the
+test's temporary folder.
+
+**Not done / not verified.** Programs of a plug-in with several program lists (only the list of the program-change parameter's unit is used);
+`IProgramListData` (program data as files), `Prog` chunks; user presets that live inside a plug-in (its own browser); `.fxp` / `.fxb`; no
+third-party plug-in's presets were read or written (none is ever loaded by a test); Windows and Linux paths are written but not compiled here;
+macOS system folders were never scanned by a test.

@@ -538,6 +538,12 @@ bool RemoteEngine::plugin_op(const PluginOp& op, PluginOpResult& result) {
     return false;
   }
   result.ok = ok;
+  if (ok && (op.kind == PluginOpKind::ProgramSelect || op.kind == PluginOpKind::PresetLoad) && fx_target_valid(op.target)) {
+    // the plug-in's state changed: the next chain snapshot (restart path) must carry it
+    std::lock_guard<std::mutex> lock(snap_mutex_);
+    snap_dirty_[op.target] = true;
+    snap_edit_[op.target] = std::chrono::steady_clock::now();
+  }
   return ok;
 }
 

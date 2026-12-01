@@ -36,6 +36,17 @@ bool fx_plugin_get_state(FxUnit& u, std::string& out, std::string& error);
 bool fx_plugin_set_state(FxUnit& u, const std::string& blob, std::string& error);
 bool fx_plugin_set_param(FxUnit& u, int index, double norm);
 
+// ---- programs and preset files (docs/PLUGINS.md "Presets"); non-real-time, any thread ----
+// ProgramList JSON {"supported":bool,"current":n,"programs":[{"number":0,"name":"..."}]}; supported = the plug-in lists programs
+// it can select. All of these fail with a reason when the plug-in is not loaded.
+bool fx_plugin_programs_json(FxUnit& u, std::string& out, std::string& error);
+bool fx_plugin_program_select(FxUnit& u, const std::string& number_text, std::string& error);
+// PresetList JSON {"extension":".vstpreset","folders":[{"path","scope"}],"presets":[{"name","path","scope"}]}: read-only scan.
+bool fx_plugin_presets_json(FxUnit& u, std::string& out, std::string& error);
+bool fx_plugin_preset_load(FxUnit& u, const std::string& path, std::string& error);
+// `name_or_path` is a bare name (saved in the first writable preset folder) or a file path; `written` gets the path.
+bool fx_plugin_preset_save(FxUnit& u, const std::string& name_or_path, std::string& written, std::string& error);
+
 // ---- plug-in windows (docs/PLUGINS.md "Plug-in windows"); all non-real-time, any thread ----
 // Opens the unit's plug-in window in this process (hands the work to the main thread and waits, see plugins/editor.hpp).
 // `target` / `unit_id` are remembered so window events can name the unit. Refused for plug-ins whose window crashed the

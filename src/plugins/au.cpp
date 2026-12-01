@@ -2,6 +2,7 @@
 // through AudioComponentInstanceNew). Effects only: aufx and aumf.
 #include "backend.hpp"
 #include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 
 #if DH_PLUGINS_AU
 
@@ -389,6 +390,80 @@ class AuInstance final : public PluginInstance {
     }
     CFRelease(arr);
     for (std::size_t i = 0; i < params_.size(); ++i) pend_flag_[i].store(0);
+    return ok;
+  }
+  int current_preset() override {
+    AUPreset p{};
+    UInt32 sz = sizeof p;
+    if (AudioUnitGetProperty(unit_, kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0, &p, &sz) != noErr) return -1;
+    if (p.presetName) CFRelease(p.presetName);
+    return p.presetNumber >= 0 ? (int)p.presetNumber : -1;  // user presets have negative numbers
+  }
+
+  // ---- .aupreset: the unit's ClassInfo dictionary as an XML property list -----------------------------------------------
+  bool save_preset_file(const std::string& path, const std::string& name, std::string* err) override {
+    flush_params();
+    CFPropertyListRef cls = nullptr;
+    UInt32 sz = sizeof cls;
+    if (AudioUnitGetProperty(unit_, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &cls, &sz) != noErr || !cls) {
+      if (err) *err = "the plug-in could not save its state";
+      return false;
+    }
+    bool ok = false;
+    if (CFGetTypeID(cls) == CFDictionaryGetTypeID()) {
+      CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(nullptr, 0, (CFDictionaryRef)cls);
+      if (d) {
+        CFStringRef nm = CFStringCreateWithBytes(nullptr, (const UInt8*)name.data(), (CFIndex)name.size(), kCFStringEncodingUTF8, false);
+        if (nm) {
+          CFDictionarySetValue(d, CFSTR("name"), nm);
+          CFRelease(nm);
+        }
+        CFDataRef xml = CFPropertyListCreateData(nullptr, d, kCFPropertyListXMLFormat_v1_0, 0, nullptr);
+        CFRelease(d);
+        if (xml) {
+          ok = preset_write_file(path, CFDataGetBytePtr(xml), (std::size_t)CFDataGetLength(xml), err);
+          CFRelease(xml);
+        }
+      }
+    }
+    CFRelease(cls);
+    if (!ok && err && err->empty()) *err = "the plug-in could not save its state";
+    return ok;
+  }
+  bool load_preset_file(const std::string& path, std::string* err) override {
+    std::vector<std::uint8_t> bytes;
+    if (!preset_read_file(path, bytes, err)) return false;
+    CFDataRef data = CFDataCreate(nullptr, bytes.data(), (CFIndex)bytes.size());
+    if (!data) return false;
+    CFPropertyListRef pl = CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr, nullptr);
+    CFRelease(data);
+    if (!pl) {
+      if (err) *err = "this is not a preset file";
+      return false;
+    }
+    bool ok = false;
+    if (CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
+      if (err) *err = "this is not a preset file";
+    } else {
+      auto num = [&](CFStringRef key, SInt64& v) {
+        const void* x = CFDictionaryGetValue((CFDictionaryRef)pl, key);
+        return x && CFGetTypeID(x) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)x, kCFNumberSInt64Type, &v);
+      };
+      SInt64 t = 0, st = 0, m = 0;
+      if (!num(CFSTR("type"), t) || !num(CFSTR("subtype"), st) || !num(CFSTR("manufacturer"), m)) {
+        if (err) *err = "this is not an Audio Unit preset";
+      } else if ((std::uint32_t)t != info_.type_code || (std::uint32_t)st != info_.subtype_code || (std::uint32_t)m != info_.manufacturer_code) {
+        if (err) *err = "this preset was made for a different plug-in";
+      } else {
+        ok = AudioUnitSetProperty(unit_, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &pl, sizeof pl) == noErr;
+        if (!ok && err) *err = "the plug-in refused the preset";
+      }
+    }
+    CFRelease(pl);
+    if (ok) {
+      for (std::size_t i = 0; i < params_.size(); ++i) pend_flag_[i].store(0);
+      any_pending_.store(false);
+    }
     return ok;
   }
 

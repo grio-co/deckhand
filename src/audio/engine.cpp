@@ -25,6 +25,9 @@
 #include "mic.hpp"
 #include "recorder.hpp"
 #include "stemset.hpp"
+#include "disk_store.hpp"
+#include "track_disk.hpp"
+#include "deckhand/audio/track_storage.hpp"
 #include "stretch.hpp"
 #include "deckhand/audio/mixer_laws.hpp"
 
@@ -1797,6 +1800,78 @@ struct Engine::Impl {
     clock_snap.write(cs);
   }
 
+  // A stem set handed over in memory (tests, tools) moves to the store when disk mode is on and it is big enough.
+  static void stems_to_disk_if_wanted(StemSet& s) {
+    const track_storage::Config cfg = track_storage::config();
+    if (cfg.mode != track_storage::Mode::Disk || s.disk || s.bytes() < cfg.min_track_bytes) return;
+    std::string err;
+    if (!stemset_to_disk(s, err)) DH_LOG(Warn, "track storage: stems stay in memory (%s)", err.c_str());
+  }
+
+  // ---- disk-backed audio (audio.track_storage = disk): the audio thread reads only blocks it has claimed ----
+  struct DiskClaim {
+    DiskArray* a = nullptr;
+    DiskArray* b = nullptr;
+    int slot = 0;
+    ~DiskClaim() {
+      if (a) a->release(slot);
+      if (b) b->release(slot);
+    }
+  };
+  // Publishes what the prefetch thread should keep resident around this deck's play head, loop, cues and slip position
+  // and, when `reading`, claims the windows this block can read (play head +- the block's travel and the stretcher's
+  // look-ahead, loop landing spots, the crossfade source). False: some of it is not resident; the caller plays silence.
+  bool disk_guard(Deck& d, int di, int n, bool reading, DiskClaim& cl) {
+    const TrackAudio& a = *d.trk->audio;
+    DiskArray* pa = a.disk.get();
+    DiskArray* pb = d.stems ? d.stems->disk.get() : nullptr;
+    if (!pa && !pb) return true;
+    constexpr double kB = DiskArray::kBlockFrames;
+    const double ratio = static_cast<double>(a.sample_rate) / sr;
+    const double look = std::max(16384.0, 0.3 * static_cast<double>(a.sample_rate));  // key lock reads up to ~0.25 s of source ahead
+    const double reach = look + std::max(16.0, 2.0 * std::fabs(d.speed)) * n * ratio;
+    DiskArray::Want w[32];
+    int nw = 0;
+    const auto add = [&](double lo, double hi, bool must) {
+      if (nw < 32) w[nw++] = DiskArray::Want{static_cast<std::int64_t>(std::floor(lo)), static_cast<std::int64_t>(std::ceil(hi)), must};
+    };
+    if (reading) {
+      add(d.pos - reach, d.pos + reach, true);
+      if (d.loop_active) {
+        add(d.loop_in - look, d.loop_in + reach, true);
+        add(d.loop_out - reach, d.loop_out + look, true);
+      }
+      if (d.xf_left > 0) add(d.xf_pos - reach, d.xf_pos + reach, true);
+      else if (d.pos != d.pos_prev && d.playing && !d.touching && d.amp > 0.01f) add(d.pos_prev - reach, d.pos_prev + reach, true);
+    }
+    double behind = 2 * kB, ahead = 8 * kB;
+    if (d.touching) behind = ahead = 5 * kB;
+    else if (d.reverse || d.speed < -0.01) std::swap(behind, ahead);
+    add(d.pos - behind, d.pos + ahead, false);
+    if (d.cue >= 0) add(d.cue - kB / 4, d.cue + 2 * kB, false);
+    for (int i = 0; i < kHotCues; ++i)
+      if (d.hot[i] >= 0) add(d.hot[i] - kB / 4, d.hot[i] + 2 * kB, false);
+    if (d.loop_in >= 0 && d.loop_out > d.loop_in) {
+      add(d.loop_in - kB / 4, d.loop_in + 2 * kB, false);
+      add(d.loop_out - 2 * kB, d.loop_out + kB / 4, false);
+    }
+    if (d.slip_on) add(d.slip_pos - kB / 4, d.slip_pos + 4 * kB, false);
+    bool ok = true;
+    if (pa) {
+      if (pa->claim(di, w, nw)) cl.a = pa;
+      else ok = false;
+    }
+    if (pb) {
+      const bool stems_read = d.st_wmix > 0 || (d.stems_on && !d.stems_drop);
+      if (!stems_read)
+        for (int i = 0; i < nw; ++i) w[i].must = false;
+      if (pb->claim(di, w, nw)) cl.b = pb;
+      else ok = false;
+    }
+    cl.slot = di;
+    return ok;
+  }
+
   // Raw deck audio (after the play/scratch transport, before the mixer) into buf.
   void render_deck(Deck& d, int di, float* buf, int n) {
     const TrackAudio& a = *d.trk->audio;
@@ -1828,6 +1903,22 @@ struct Engine::Impl {
       d.kl_w = 0;
       d.st_live = false;
       d.xf_left = 0;
+      std::memset(buf, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
+      if (d.stems) stems_idle(d, di, n);
+      if (a.disk || (d.stems && d.stems->disk)) {
+        DiskClaim idle;
+        disk_guard(d, di, n, false, idle);  // keeps the windows around the paused play head and cues resident
+      }
+      return;
+    }
+    DiskClaim dclaim;
+    if ((a.disk || (d.stems && d.stems->disk)) && !disk_guard(d, di, n, true, dclaim)) {
+      // Some of the audio this block would read is not in memory yet: play silence (counted) rather than wait for the disk.
+      d.amp = 0;
+      d.pos_prev = d.pos;
+      d.xf_left = 0;
+      d.st_live = false;
+      for (int k = 0; k < kStems; ++k) d.stk_live[k] = false;
       std::memset(buf, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
       if (d.stems) stems_idle(d, di, n);
       return;
@@ -2016,12 +2107,12 @@ struct Engine::Impl {
       if (k < 0 || k >= ss.frames) continue;
       for (int s = 0; s < kStems; ++s) {
         float a, b;
-        if (!ss.s16.empty()) {
-          a = ss.s16[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2];
-          b = ss.s16[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1];
+        if (ss.is16()) {
+          a = ss.d16()[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2];
+          b = ss.d16()[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1];
         } else {
-          a = static_cast<float>(ss.s32[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2]);
-          b = static_cast<float>(ss.s32[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1]);
+          a = static_cast<float>(ss.d32()[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2]);
+          b = static_cast<float>(ss.d32()[static_cast<std::size_t>(k) * 8 + static_cast<std::size_t>(s) * 2 + 1]);
         }
         pk[s] = std::max(pk[s], std::max(std::fabs(a), std::fabs(b)) * ss.lsb * d.st_g[s]);
       }
@@ -3096,6 +3187,11 @@ struct Engine::Impl {
         if (!r.ok) r.error = "the plug-in window did not close in time";
         return r.ok;
       case PluginOpKind::EditorQuery: r.data = fx_plugin_editor_json(*u); r.ok = true; return true;
+      case PluginOpKind::ProgramList: r.ok = fx_plugin_programs_json(*u, r.data, r.error); return r.ok;
+      case PluginOpKind::ProgramSelect: r.ok = fx_plugin_program_select(*u, op.data, r.error); return r.ok;
+      case PluginOpKind::PresetList: r.ok = fx_plugin_presets_json(*u, r.data, r.error); return r.ok;
+      case PluginOpKind::PresetLoad: r.ok = fx_plugin_preset_load(*u, op.data, r.error); return r.ok;
+      case PluginOpKind::PresetSave: r.ok = fx_plugin_preset_save(*u, op.data, r.data, r.error); return r.ok;
       default: return r.error = "unknown plug-in operation", false;
     }
   }
@@ -3530,6 +3626,12 @@ void Engine::send(const Command& c) {
 
 bool Engine::stems_attach_set(int deck, std::unique_ptr<StemSet> set) {
   if (deck < 0 || deck >= kMaxDecks || !set) return false;
+  Impl::stems_to_disk_if_wanted(*set);
+  if (set->disk) {
+    const DeckView dv = impl_->deck_views[deck].read();
+    const std::int64_t at[2] = {static_cast<std::int64_t>(dv.position), static_cast<std::int64_t>(dv.cue)};
+    set->disk->warm(at, 2);
+  }
   Command c;
   c.op = Op::StemAttach;
   c.deck = static_cast<std::uint8_t>(deck);
@@ -3569,6 +3671,11 @@ bool Engine::stems_attach(int deck, std::int64_t track_id, const std::string& pa
             continue;
           }
           set->track_id = job.track_id;
+          if (set->disk) {  // streamed straight into the store: make the windows around the deck's position resident
+            const DeckView dv0 = im.deck_views[job.deck].read();
+            const std::int64_t at0[2] = {static_cast<std::int64_t>(dv0.position), static_cast<std::int64_t>(dv0.cue)};
+            set->disk->warm(at0, 2);
+          }
           // The track may still be on its way (load and attach race): wait until the deck shows it, at most a few seconds.
           for (int k = 0; k < 300 && job.track_id != 0; ++k) {
             {
@@ -3593,6 +3700,21 @@ bool Engine::stems_attach(int deck, std::int64_t track_id, const std::string& pa
 }
 
 void Engine::load(int deck, std::unique_ptr<LoadedTrack> track) {
+  if (track && track->audio) {
+    // audio.track_storage = disk: the samples move to a disk-backed store (the decoded copy is freed with the old
+    // LoadedTrack audio once nobody else holds it); the windows around the load position and the cues are made resident now.
+    std::shared_ptr<const TrackAudio> disk_audio = track_audio_to_disk(track->audio);
+    if (disk_audio != track->audio) {
+      track->audio = disk_audio;
+      std::int64_t at[kHotCues + 2];
+      int n = 0;
+      at[n++] = static_cast<std::int64_t>(track->cue_point);
+      at[n++] = 0;
+      for (int i = 0; i < kHotCues; ++i)
+        if (track->hot_cue[i] >= 0) at[n++] = static_cast<std::int64_t>(track->hot_cue[i]);
+      track->audio->disk->warm(at, n);
+    }
+  }
   Command c;
   c.op = Op::Load;
   c.deck = static_cast<std::uint8_t>(deck);

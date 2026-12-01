@@ -177,7 +177,8 @@ info:
       `deck.loaded` and `deck.unloaded` (track changed), `deck.play` and `deck.pause`, each with
       `deck` set to a full `Deck` object; and `scheduled` with `scheduled_id`, `control`, `ok` and, on failure,
       `error`, emitted when a scheduled command fires; `stems.install` (`model`, `state` running / done / failed /
-      cancelled, `progress` 0..1, `error`) and `stems.job` (`job`, `state`, `progress`, `error`) for stem separation.
+      cancelled, `progress` 0..1, `error`) and `stems.job` (`job`, `state`, `progress`, `error`) for stem separation; `track.analysed` (`track_id`, `ok`, `cues`:
+      hot cues suggested) when the background analysis of a track that entered the library has finished.
 servers:
   - url: http://127.0.0.1:7373
     description: Default local server (plain HTTP, loopback only)
@@ -901,6 +902,118 @@ paths:
             example: {open: true}
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/fx/chains/{target}/units/{id}/plugin/programs:
+    get:
+      tags: [Effect chains]
+      operationId: listFxPluginPrograms
+      summary: Programs (factory presets) of a plug-in unit
+      description: "Required scope: `read`. `supported` is false when the plug-in has no program list; `current` is the selected program number (-1 when unknown); `programs` is a list of `{number, name}`. 409 when the unit is not a loaded plug-in."
+      x-scope: "read"
+      parameters:
+      - {$ref: "#/components/parameters/FxTarget"}
+      - {name: id, in: path, required: true, description: "Unit id from the chain", schema: {type: integer}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/fx/chains/{target}/units/{id}/plugin/program:
+    post:
+      tags: [Effect chains]
+      operationId: selectFxPluginProgram
+      summary: Select a program of a plug-in unit
+      description: "Required scope: `control:fx` (or `control:fx:{target}`). Body `{number}` from the program list. The plug-in's parameters change as the program says (read the unit again to see them). 409 with the reason when the number is not a program or the plug-in refuses."
+      x-scope: "control:fx:{target}"
+      parameters:
+      - {$ref: "#/components/parameters/FxTarget"}
+      - {name: id, in: path, required: true, description: "Unit id from the chain", schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [number]
+              properties:
+                number: {type: integer}
+            example: {number: 1}
+      responses:
+        "204": {description: Selected. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/fx/chains/{target}/units/{id}/plugin/presets:
+    get:
+      tags: [Effect chains]
+      operationId: listFxPluginPresets
+      summary: Preset files for a plug-in unit
+      description: "Required scope: `read`. `extension` is the file type the plug-in format uses, `folders` the folders searched (`{path, scope}`), `presets` the files found (`{name, path, scope}`; scope is `user`, `system` or `override`; system presets are read-only). 409 when the unit is not a loaded plug-in."
+      x-scope: "read"
+      parameters:
+      - {$ref: "#/components/parameters/FxTarget"}
+      - {name: id, in: path, required: true, description: "Unit id from the chain", schema: {type: integer}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/fx/chains/{target}/units/{id}/plugin/preset/load:
+    post:
+      tags: [Effect chains]
+      operationId: loadFxPluginPreset
+      summary: Load a preset file into a plug-in unit
+      description: "Required scope: `control:fx` (or `control:fx:{target}`). Body `{path}` of a file from the preset list (or any preset file the engine machine can read). 409 with the reason when the file is damaged or was made for a different plug-in."
+      x-scope: "control:fx:{target}"
+      parameters:
+      - {$ref: "#/components/parameters/FxTarget"}
+      - {name: id, in: path, required: true, description: "Unit id from the chain", schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: {type: string}
+            example: {path: "/Users/me/Library/Audio/Presets/Maker/Plug/Warm.aupreset"}
+      responses:
+        "204": {description: Loaded. Empty body.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/fx/chains/{target}/units/{id}/plugin/preset/save:
+    post:
+      tags: [Effect chains]
+      operationId: saveFxPluginPreset
+      summary: Save a plug-in unit's state as a preset file
+      description: "Required scope: `control:fx` (or `control:fx:{target}`). Body `{name}`: a plain name without path separators, saved in the plug-in's user preset folder with the extension added. Replies `{path}` of the file written. 409 with the reason on failure."
+      x-scope: "control:fx:{target}"
+      parameters:
+      - {$ref: "#/components/parameters/FxTarget"}
+      - {name: id, in: path, required: true, description: "Unit id from the chain", schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+            example: {name: "Warm"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {path: {type: string}}}}}}
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Error"}
@@ -4612,6 +4725,16 @@ components:
         status: {type: string, description: Human-readable application status.}
         audio_device: {type: string}
         tracks: {type: integer, description: Number of tracks in the library.}
+        analysis:
+          type: object
+          description: "The background analysis queue (tracks that entered the library are analysed off the decks; setting `library.analyse_on_add`)."
+          properties:
+            active: {type: boolean, description: A run is in progress.}
+            done: {type: integer, description: Tracks finished in this run.}
+            total: {type: integer, description: Tracks queued in this run, finished ones included.}
+            queued: {type: integer, description: Tracks still waiting.}
+            failed: {type: integer, description: Of `done`, files that could not be read.}
+            current: {type: object, description: The track being analysed (absent when idle)., properties: {id: {type: integer}, title: {type: string}}}
     Track:
       type: object
       required: [id, title, artist, album, genre, key, bpm, duration_ms, rating, format, path]

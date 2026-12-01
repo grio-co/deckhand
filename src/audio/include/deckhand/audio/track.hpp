@@ -7,6 +7,8 @@
 
 namespace deckhand {
 
+class DiskArray;  // src/audio/disk_store.hpp: disk-backed block store (audio.track_storage = disk)
+
 struct WavePoint {
   std::uint8_t low = 0, mid = 0, high = 0;  // band peaks, 0..255
 };
@@ -21,6 +23,9 @@ struct TrackAudio {
   // `ext_hold` keeps the mapping alive. Read samples through data().
   const float* ext_pcm = nullptr;
   std::shared_ptr<const void> ext_hold;
+  // Set when the samples live in a disk-backed store (ext_pcm points into it, ext_hold keeps it alive). Only blocks the
+  // store reports resident may be read from the audio thread (DiskArray::claim).
+  std::shared_ptr<DiskArray> disk;
   const float* data() const { return ext_pcm ? ext_pcm : pcm.data(); }
 };
 

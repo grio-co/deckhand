@@ -7,6 +7,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/version.h>
 #include <libswscale/swscale.h>
 }
 
@@ -15,6 +16,7 @@ extern "C" {
 #include <string>
 #include <vector>
 
+#include "deckhand/video/orientation.hpp"
 #include "deckhand/video/testing.hpp"
 
 namespace deckhand::video {
@@ -62,7 +64,7 @@ bool drain(Writer& w, AVStream* st, AVFrame* frame, std::string* err) {
 }
 
 bool try_write(const char* codec_name, AVPixelFormat pix, const std::string& path, int width, int height, int frames,
-               double fps, std::string* err) {
+               double fps, const Orientation* orient, std::string* err) {
   const AVCodec* enc = avcodec_find_encoder_by_name(codec_name);
   if (!enc) {
     *err = std::string("no ") + codec_name + " encoder";
@@ -99,6 +101,22 @@ bool try_write(const char* codec_name, AVPixelFormat pix, const std::string& pat
     *err = "cannot set up the stream";
     return false;
   }
+  if (orient) {
+    // the container's display matrix (16.16 fixed point, row-major as in the MP4 track header)
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 102)
+    AVPacketSideData* sd = av_packet_side_data_new(&st->codecpar->coded_side_data, &st->codecpar->nb_coded_side_data,
+                                                   AV_PKT_DATA_DISPLAYMATRIX, 9 * sizeof(std::int32_t), 0);
+    std::int32_t* m = sd ? reinterpret_cast<std::int32_t*>(sd->data) : nullptr;
+#else
+    std::int32_t* m = reinterpret_cast<std::int32_t*>(av_stream_new_side_data(st, AV_PKT_DATA_DISPLAYMATRIX, 9 * sizeof(std::int32_t)));
+#endif
+    if (!m) {
+      *err = "cannot store the rotation";
+      return false;
+    }
+    const std::int32_t v[9] = {orient->a * 65536, orient->b * 65536, 0, orient->c * 65536, orient->d * 65536, 0, 0, 0, 1 << 30};
+    for (int i = 0; i < 9; ++i) m[i] = v[i];
+  }
   st->time_base = w.ctx->time_base;
   st->avg_frame_rate = rate;
   if (avio_open(&w.oc->pb, path.c_str(), AVIO_FLAG_WRITE) < 0) {
@@ -125,7 +143,20 @@ bool try_write(const char* codec_name, AVPixelFormat pix, const std::string& pat
   std::vector<std::uint8_t> bgra(static_cast<std::size_t>(width) * height * 4, 255);
   for (int i = 0; i < frames; ++i) {
     const std::uint8_t g = static_cast<std::uint8_t>(std::min(255, 10 + 8 * i));
-    for (std::size_t k = 0; k < bgra.size(); k += 4) bgra[k] = bgra[k + 1] = bgra[k + 2] = g;
+    if (orient) {
+      // top left red, top right green, bottom left blue, bottom right white
+      for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+          std::uint8_t* p = &bgra[(static_cast<std::size_t>(y) * width + x) * 4];
+          const bool right = x >= width / 2, bottom = y >= height / 2;
+          const bool white = right && bottom;
+          p[0] = white || (bottom && !right) ? 255 : 0;
+          p[1] = white || (right && !bottom) ? 255 : 0;
+          p[2] = white || (!right && !bottom) ? 255 : 0;
+        }
+    } else {
+      for (std::size_t k = 0; k < bgra.size(); k += 4) bgra[k] = bgra[k + 1] = bgra[k + 2] = g;
+    }
     const std::uint8_t* src[4] = {bgra.data(), nullptr, nullptr, nullptr};
     const int sstride[4] = {width * 4, 0, 0, 0};
     if (av_frame_make_writable(w.yuv) < 0) {
@@ -146,13 +177,26 @@ bool try_write(const char* codec_name, AVPixelFormat pix, const std::string& pat
 
 }  // namespace
 
-bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+namespace {
+bool write_any(const std::string& path, int width, int height, int frames, double fps, const Orientation* orient,
+               std::string* error) {
   std::string err;
-  if (try_write("mpeg4", AV_PIX_FMT_YUV420P, path, width, height, frames, fps, &err)) return true;
+  if (try_write("mpeg4", AV_PIX_FMT_YUV420P, path, width, height, frames, fps, orient, &err)) return true;
   std::string err2;
-  if (try_write("mjpeg", AV_PIX_FMT_YUVJ420P, path, width, height, frames, fps, &err2)) return true;
+  if (try_write("mjpeg", AV_PIX_FMT_YUVJ420P, path, width, height, frames, fps, orient, &err2)) return true;
   if (error) *error = err + "; " + err2;
   return false;
+}
+}  // namespace
+
+bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+  return write_any(path, width, height, frames, fps, nullptr, error);
+}
+
+bool write_test_video_oriented(const std::string& path, int width, int height, int frames, double fps, int clockwise_degrees,
+                               bool mirror, std::string* error) {
+  const Orientation o = make_orientation(clockwise_degrees, mirror);
+  return write_any(path, width, height, frames, fps, &o, error);
 }
 
 }  // namespace deckhand::video

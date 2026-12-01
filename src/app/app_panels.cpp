@@ -175,7 +175,7 @@ void App::open_panel(Panel p) {
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"library.analyse_on_add", "1"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
                                                                           {"sync.allow_unencrypted_audio", "0"}})
@@ -648,6 +648,17 @@ void App::draw_settings(const Rect& m) {
     y += 24;
   }
 
+  {
+    const bool on_disk = sv_["audio.track_storage"] == "disk";
+    if (ui_toggle({x, y, rw, 24}, T("settings.track_storage"), on_disk)) {
+      sv_["audio.track_storage"] = on_disk ? "memory" : "disk";
+      save_setting("audio.track_storage", sv_["audio.track_storage"]);
+      apply_track_storage();  // tracks loaded from now on; the audio engine process picks it up when it next starts
+    }
+    y += line;
+    dl_.text(x, y, skin_->fit(T("settings.track_storage_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+    y += 22;
+  }
   draw_microphone_section(x, y, rw);
   draw_controller_section(x, y, rw);
   draw_mixer_section(x, y, rw);
@@ -671,6 +682,13 @@ void App::draw_settings(const Rect& m) {
     y += line;
     dl_.text(x, y, skin_->fit(T("settings.preview_master_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
+    const bool analyse_add = sv_["library.analyse_on_add"] != "0";
+    if (ui_toggle({x, y, rw, 24}, T("settings.analyse_on_add"), analyse_add)) {
+      sv_["library.analyse_on_add"] = analyse_add ? "0" : "1";
+      save_setting("library.analyse_on_add", sv_["library.analyse_on_add"]);
+      if (!analyse_add && analyser_) analyser_->enqueue_unanalysed();  // switched on: catch up with what was added meanwhile
+    }
+    y += line;
     const bool stem_auto = sv_["stems.auto_attach"] != "0";
     if (ui_toggle({x, y, rw, 24}, T("settings.stems_auto_attach"), stem_auto)) {
       sv_["stems.auto_attach"] = stem_auto ? "0" : "1";

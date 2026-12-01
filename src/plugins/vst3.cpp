@@ -22,6 +22,7 @@
 
 #include "backend.hpp"
 #include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 #include "deckhand/plugins/vst3.hpp"
 
 #if DH_PLUGINS_VST3
@@ -972,8 +973,11 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
 
   bool save_state(std::vector<std::uint8_t>& out) override;
   bool restore_state(const std::uint8_t* data, std::size_t size) override;
-  std::vector<PresetInfo> presets() override { return {}; }  // program lists (IUnitInfo) are not read
-  bool load_preset(int) override { return false; }
+  std::vector<PresetInfo> presets() override;  // the program list of the unit that owns the program-change parameter (IUnitInfo)
+  bool load_preset(int number) override;       // sets that parameter on controller and processor
+  int current_preset() override;
+  bool save_preset_file(const std::string& path, const std::string& name, std::string* err) override;
+  bool load_preset_file(const std::string& path, std::string* err) override;
 
   void set_transport(const HostTransport& t) override {
     tempo_.store(t.tempo_bpm, std::memory_order_relaxed);
@@ -1066,6 +1070,13 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
   std::unique_ptr<std::atomic<double>[]> cur_;
   std::unique_ptr<std::atomic<std::uint8_t>[]> dirty_, cdirty_;  // dirty_: not yet sent to the processor; cdirty_: not yet on the controller
   std::atomic<bool> any_dirty_{false}, reread_{false};
+  // the program-change parameter (not in params_): a selected program travels to the processor as one parameter-change point
+  bool has_prog_ = false;
+  std::uint32_t prog_param_ = 0;
+  int prog_steps_ = 0;
+  Steinberg_Vst_UnitID prog_unit_ = 0;
+  std::atomic<bool> prog_pending_{false};
+  std::atomic<double> prog_norm_{0};
 
   std::atomic<bool> bypass_{false};
   std::atomic<std::uint64_t> errors_{0};
@@ -1225,6 +1236,12 @@ bool Vst3Instance::read_params() {
   for (int i = 0; i < n; ++i) {
     Steinberg_Vst_ParameterInfo pi{};
     if (ctrl_->lpVtbl->getParameterInfo(ctrl_, i, &pi) != Steinberg_kResultOk) continue;
+    if ((pi.flags & Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange) && !has_prog_) {
+      has_prog_ = true;
+      prog_param_ = pi.id;
+      prog_steps_ = pi.stepCount;
+      prog_unit_ = pi.unitId;
+    }
     if (pi.flags & (Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden | Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange |
                     Steinberg_Vst_ParameterInfo_ParameterFlags_kIsBypass))
       continue;
@@ -1285,6 +1302,8 @@ int Vst3Instance::run_block(const float* const* in, float* const* out, int n) {
   if (any_dirty_.exchange(false, std::memory_order_acq_rel))
     for (std::size_t i = 0; i < params_.size(); ++i)
       if (dirty_[i].exchange(0, std::memory_order_acq_rel)) in_changes_->add(params_[i].id, cur_[i].load(std::memory_order_relaxed));
+  if (prog_pending_.load(std::memory_order_relaxed) && prog_pending_.exchange(false, std::memory_order_acq_rel))
+    in_changes_->add(prog_param_, prog_norm_.load(std::memory_order_relaxed));
   out_changes_->clear();
 
   if (transport_new_.exchange(false, std::memory_order_acquire)) {
@@ -1371,6 +1390,7 @@ void Vst3Instance::flush_params() {
   any_dirty_.store(false, std::memory_order_release);
   for (std::size_t i = 0; i < params_.size(); ++i)
     if (dirty_[i].exchange(0, std::memory_order_acq_rel)) in_changes_->add(params_[i].id, cur_[i].load(std::memory_order_relaxed));
+  if (prog_pending_.exchange(false, std::memory_order_acq_rel)) in_changes_->add(prog_param_, prog_norm_.load(std::memory_order_relaxed));
   out_changes_->clear();
   std::memset(&ctx_, 0, sizeof ctx_);
   ctx_.sampleRate = sr_;
@@ -1446,6 +1466,130 @@ bool Vst3Instance::restore_state(const std::uint8_t* d, std::size_t n) {
   for (std::size_t i = 0; i < params_.size(); ++i) dirty_[i].store(0, std::memory_order_relaxed);
   any_dirty_.store(false, std::memory_order_release);
   reread_values();
+  return true;
+}
+
+// ---- programs and preset files ----------------------------------------------------------------------------------------
+std::vector<PresetInfo> Vst3Instance::presets() {
+  std::vector<PresetInfo> out;
+  if (!ctrl_ || !has_prog_) return out;  // without a program-change parameter a program cannot be selected, so none is listed
+  Steinberg_Vst_IUnitInfo* ui = query<Steinberg_Vst_IUnitInfo>(ctrl_, Steinberg_Vst_IUnitInfo_iid);
+  if (!ui && comp_) ui = query<Steinberg_Vst_IUnitInfo>(comp_, Steinberg_Vst_IUnitInfo_iid);
+  Steinberg_Vst_ProgramListID list = Steinberg_Vst_kNoProgramListId;
+  int count = 0;
+  if (ui) {
+    const int nu = std::min<int>(ui->lpVtbl->getUnitCount(ui), 1024);
+    for (int i = 0; i < nu; ++i) {
+      Steinberg_Vst_UnitInfo u{};
+      if (ui->lpVtbl->getUnitInfo(ui, i, &u) == Steinberg_kResultOk && u.id == prog_unit_) {
+        list = u.programListId;
+        break;
+      }
+    }
+    if (list != Steinberg_Vst_kNoProgramListId) {
+      const int nl = std::min<int>(ui->lpVtbl->getProgramListCount(ui), 1024);
+      for (int i = 0; i < nl; ++i) {
+        Steinberg_Vst_ProgramListInfo li{};
+        if (ui->lpVtbl->getProgramListInfo(ui, i, &li) == Steinberg_kResultOk && li.id == list) {
+          count = li.programCount;
+          break;
+        }
+      }
+    }
+  }
+  if (count <= 0 && prog_steps_ > 0) count = prog_steps_ + 1;
+  count = std::min(count, 4096);
+  for (int i = 0; i < count; ++i) {
+    std::string name;
+    if (ui && list != Steinberg_Vst_kNoProgramListId) {
+      Steinberg_Vst_String128 n{};
+      if (ui->lpVtbl->getProgramName(ui, list, i, n) == Steinberg_kResultOk) name = str_of(n);
+    }
+    if (name.empty()) name = "Program " + std::to_string(i + 1);
+    out.push_back({i, name});
+  }
+  rel(ui);
+  return out;
+}
+
+int Vst3Instance::current_preset() {
+  if (!ctrl_ || !has_prog_) return -1;
+  sync_controller();
+  const int steps = prog_steps_ > 0 ? prog_steps_ : 1;
+  const double n = ctrl_->lpVtbl->getParamNormalized(ctrl_, prog_param_);
+  const int i = (int)std::floor(n * steps + 0.5);
+  return i < 0 || i > steps ? -1 : i;
+}
+
+bool Vst3Instance::load_preset(int number) {
+  if (!ctrl_ || !has_prog_) return false;
+  const int count = (int)presets().size();
+  if (number < 0 || number >= count) return false;
+  const int steps = prog_steps_ > 0 ? prog_steps_ : std::max(1, count - 1);
+  double norm = count > 1 ? (double)number / steps : 0.0;
+  norm = norm < 0 ? 0 : norm > 1 ? 1 : norm;
+  sync_controller();
+  ctrl_->lpVtbl->setParamNormalized(ctrl_, prog_param_, norm);
+  prog_norm_.store(norm, std::memory_order_relaxed);
+  prog_pending_.store(true, std::memory_order_release);
+  any_dirty_.store(true, std::memory_order_release);
+  flush_params();  // the processor hears it now, so a saved state taken next carries the program
+  reread_values();  // the controller shows the values the program set
+  return true;
+}
+
+namespace {
+// Splits a DHV3 blob (see save_state) into its component and controller state.
+bool split_blob(const std::vector<std::uint8_t>& b, std::vector<std::uint8_t>& comp, std::vector<std::uint8_t>& ctrl) {
+  std::size_t at = 8;
+  std::uint32_t clen = 0, klen = 0;
+  if (b.size() < 16 || std::memcmp(b.data(), kMagic, 4) != 0 || !get_u32(b.data(), b.size(), at, clen) || at + clen > b.size()) return false;
+  comp.assign(b.begin() + (std::ptrdiff_t)at, b.begin() + (std::ptrdiff_t)(at + clen));
+  at += clen;
+  if (!get_u32(b.data(), b.size(), at, klen) || at + klen > b.size()) return false;
+  ctrl.assign(b.begin() + (std::ptrdiff_t)at, b.begin() + (std::ptrdiff_t)(at + klen));
+  return true;
+}
+std::string upper_hex(std::string s) {
+  for (char& c : s) c = (char)std::toupper((unsigned char)c);
+  return s;
+}
+}  // namespace
+
+bool Vst3Instance::save_preset_file(const std::string& path, const std::string& name, std::string* err) {
+  std::vector<std::uint8_t> blob;
+  Vst3PresetFile f;
+  if (!save_state(blob) || !split_blob(blob, f.component, f.controller)) {
+    if (err) *err = "the plug-in could not save its state";
+    return false;
+  }
+  f.class_id = upper_hex(info_.id.substr(5));
+  f.info_xml = vst3_preset_info_xml(info_.name, name);
+  const std::vector<std::uint8_t> bytes = vst3_preset_encode(f);
+  return preset_write_file(path, bytes.data(), bytes.size(), err);
+}
+
+bool Vst3Instance::load_preset_file(const std::string& path, std::string* err) {
+  std::vector<std::uint8_t> bytes;
+  if (!preset_read_file(path, bytes, err)) return false;
+  Vst3PresetFile f;
+  if (!vst3_preset_decode(bytes.data(), bytes.size(), f, err)) return false;
+  if (f.class_id != upper_hex(info_.id.substr(5))) {
+    if (err) *err = "this preset was made for a different plug-in";
+    return false;
+  }
+  std::vector<std::uint8_t> blob(kMagic, kMagic + 4);
+  put_u32(blob, 1);
+  put_u32(blob, (std::uint32_t)f.component.size());
+  blob.insert(blob.end(), f.component.begin(), f.component.end());
+  const std::size_t klen = separate_ctrl_ ? f.controller.size() : 0;
+  put_u32(blob, (std::uint32_t)klen);
+  if (klen) blob.insert(blob.end(), f.controller.begin(), f.controller.end());
+  if (!restore_state(blob.data(), blob.size())) {
+    if (err) *err = "the plug-in refused the preset";
+    return false;
+  }
+  flush_params();
   return true;
 }
 

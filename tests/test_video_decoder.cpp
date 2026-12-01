@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -39,6 +40,39 @@ bool wait_grey(FrameSource& s, double t, double vel, int want, int tol, double s
   }
   return false;
 }
+
+// Quadrant colours: 0 red, 1 green, 2 blue, 3 white. Nearest one to a pixel (blue, green, red order in memory).
+int colour_of(const std::uint8_t* p) {
+  const int pal[4][3] = {{0, 0, 255}, {0, 255, 0}, {255, 0, 0}, {255, 255, 255}};
+  int best = 0, bd = 1 << 30;
+  for (int i = 0; i < 4; ++i) {
+    const int d = std::abs(p[0] - pal[i][0]) + std::abs(p[1] - pal[i][1]) + std::abs(p[2] - pal[i][2]);
+    if (d < bd) bd = d, best = i;
+  }
+  return best;
+}
+// Quadrants (top left, top right, bottom left, bottom right) as colour indices.
+struct Quads {
+  int q[4];
+};
+Quads permute(const Quads& a, const int p[4]) { return {{a.q[p[0]], a.q[p[1]], a.q[p[2]], a.q[p[3]]}}; }
+// What the upright picture shows when the stored one is `raw`: mirror left-right first, then `deg` clockwise (written out
+// as plain index permutations, independent of the orientation helper).
+Quads expected_quads(Quads raw, int deg, bool mirror) {
+  static const int kMirror[4] = {1, 0, 3, 2};
+  static const int kCw90[4] = {2, 0, 3, 1};  // new top left = old bottom left, new top right = old top left, ...
+  if (mirror) raw = permute(raw, kMirror);
+  for (int i = 0; i < deg / 90; ++i) raw = permute(raw, kCw90);
+  return raw;
+}
+bool read_quads(const FramePtr& f, Quads* out) {
+  if (!f || !f->valid() || f->width < 8 || f->height < 8) return false;
+  const int xs[2] = {f->width / 4, f->width * 3 / 4}, ys[2] = {f->height / 4, f->height * 3 / 4};
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x) out->q[y * 2 + x] = colour_of(f->px(xs[x], ys[y]));
+  return true;
+}
+bool same_quads(const Quads& a, const Quads& b) { return std::equal(a.q, a.q + 4, b.q); }
 
 }  // namespace
 
@@ -172,7 +206,70 @@ int main() {
   CHECK(wait_grey(*src, 2.95, 0, expected_grey(2.9, 10), 24));
   CHECK(src->error().empty());
   src.reset();  // joins the decoder thread
+  int written = 0, exif_done = 0;
+  // Rotation metadata: a four-colour picture stored 192x112, with the container saying how to turn it upright
+  {
+    struct Case {
+      int deg;
+      bool mirror;
+    };
+    const Case cases[] = {{0, false}, {90, false}, {180, false}, {270, false}, {0, true}, {90, true}, {180, true}, {270, true}};
+    const Quads raw = {{0, 1, 2, 3}};
+    for (const Case& c : cases) {
+      const std::string rf = (dir / ("rot" + std::to_string(c.deg) + (c.mirror ? "m" : "") + ".mp4")).string();
+      std::string werr;
+      if (!write_test_video_oriented(rf, 192, 112, 5, 10.0, c.deg, c.mirror, &werr)) continue;  // this writer cannot express it
+      ++written;
+      auto rs = open_video_file(rf, &err);
+      CHECK(rs);
+      if (!rs) continue;
+      const bool turned = c.deg % 180 != 0;
+      CHECK(rs->info().width == (turned ? 112 : 192) && rs->info().height == (turned ? 192 : 112));
+      const Quads want = expected_quads(raw, c.deg, c.mirror);
+      const auto end = Clock::now() + std::chrono::seconds(10);
+      bool got = false, first = true;
+      while (Clock::now() < end && !got) {
+        FramePtr f = rs->frame_at(0.2, 0, first);
+        first = false;
+        if (f && f->valid()) {
+          CHECK(f->width == rs->info().width && f->height == rs->info().height);
+          Quads q;
+          CHECK(read_quads(f, &q));
+          CHECK(same_quads(q, want));
+          got = true;
+        }
+        if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      CHECK(got);
+    }
+    if (written == 0) std::puts("test_video_decoder: rotation cases skipped (this platform cannot write rotated movies)");
+  }
+  // EXIF orientation of a still (macOS writes the test JPEG; elsewhere the case is skipped)
+  {
+    struct Tag {
+      int exif, deg;
+      bool mirror;
+    };
+    const Tag tags[] = {{1, 0, false}, {2, 0, true},  {3, 180, false}, {4, 180, true},
+                        {5, 270, true}, {6, 90, false}, {7, 90, true},  {8, 270, false}};
+    const Quads raw = {{0, 2, 1, 3}};  // stored: red, blue / green, white
+    for (const Tag& t : tags) {
+      const std::string jf = (dir / ("exif" + std::to_string(t.exif) + ".jpg")).string();
+      std::string werr;
+      if (!write_test_still_oriented(jf, t.exif, &werr)) break;
+      auto st = open_still(jf, &err);
+      CHECK(st);
+      if (!st) continue;
+      FramePtr f = st->frame_at(0, 0, true);
+      Quads q;
+      CHECK(f && read_quads(f, &q));
+      CHECK(f && f->width == (t.deg % 180 ? 32 : 64) && f->height == (t.deg % 180 ? 64 : 32));
+      CHECK(same_quads(q, expected_quads(raw, t.deg, t.mirror)));
+      ++exif_done;
+      CHECK(st->info().width == f->width && st->info().height == f->height);
+    }
+  }
   fs::remove_all(dir, ec);
-  std::puts("test_video_decoder: ok");
+  std::printf("test_video_decoder: ok (%d rotated movies, %d oriented stills)\n", written, exif_done);
   return 0;
 }

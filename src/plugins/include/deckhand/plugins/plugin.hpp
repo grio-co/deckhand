@@ -121,6 +121,24 @@ class PluginInstance {
   virtual bool restore_state(const std::uint8_t* data, std::size_t size) = 0;
   virtual std::vector<PresetInfo> presets() = 0;  // factory presets
   virtual bool load_preset(int number) = 0;
+  // Factory programs. presets() lists them (VST3: the program list of the unit that owns the program-change parameter, read
+  // through IUnitInfo; Audio Unit: the factory presets); load_preset(number) selects one, and the plug-in's saved state then
+  // reflects it exactly as it would after an edit. current_preset() is the selected number, -1 when none or unknown.
+  virtual int current_preset() { return -1; }
+  // Preset files (preset.hpp): .vstpreset for VST3, .aupreset for Audio Units. `path` is a full file path (the caller picks
+  // it with preset_save_path); `name` is stored in the file. Loading makes the plug-in's saved state what the file holds.
+  // Both are non-RT, false with *err when the plug-in or the file refuses.
+  virtual bool save_preset_file(const std::string& path, const std::string& name, std::string* err) {
+    (void)path;
+    (void)name;
+    if (err) *err = "this plug-in cannot save preset files";
+    return false;
+  }
+  virtual bool load_preset_file(const std::string& path, std::string* err) {
+    (void)path;
+    if (err) *err = "this plug-in cannot load preset files";
+    return false;
+  }
 
   // ---- host tempo and position ----------------------------------------------------------------------------------------
   // set_transport is real-time safe and applies from the next process() call, which then advances the beat by the frames

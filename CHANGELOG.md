@@ -6,6 +6,22 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
+  sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
+  (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
+  `library.analyse_on_add` (default on); `GET /v1/status` has an `analysis` object and a
+  `track.analysed` event is sent.
+- Plug-in programs and preset files: factory programs for VST3 and Audio Units, `.vstpreset` and
+  `.aupreset` load and save, in the chain editor and five API routes (222 operations). The API
+  loads only files from the preset list and saves only by name into the user preset folder. Engine
+  protocol 14.
+- Optional disk-backed storage for decoded tracks and stems (`audio.track_storage`, default
+  `memory`): only the audio near play heads, cues and loops stays in memory; the audio callback
+  never waits on the disk (docs/TRACK-STORAGE.md).
+- Video rotation: clips with rotation metadata play upright on macOS, Linux and Windows; stills
+  honour EXIF orientation on macOS.
+- Linux: shaped and multi-window skins under X11 (one window per skin window, transparency with a
+  compositor, shape cut-out without one); Wayland stays single-window by default.
 - Plug-in windows on macOS for VST3 and Audio Unit plug-ins: Open window / Close window per unit in
   the chain editor, `GET/POST /v1/fx/chains/{target}/units/{id}/plugin/window` (217 operations).
   The window is shown by the engine helper as a floating panel; edits made in it are saved with
@@ -292,6 +308,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Dropped files are easy to find: the status line says how many tracks were added and the list
+  jumps to the last one (Collection view, no search text) instead of leaving them scattered.
 - Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while
   audio plays no longer clicks (old and new filter sets crossfade over 16 ms; gains are smoothed).
 - Tempo: the metrical level is now chosen from the onset pattern (beat salience, kick band), not a

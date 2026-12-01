@@ -38,6 +38,7 @@ full control API.
 - Effect chain editor with Audio Unit (macOS) and VST3 plug-ins (each plug-in is test-loaded in a
   separate process first). Two browser panes, layout presets, finding moved files.
 - Optional sync of analysis data and of audio files per playlist, encrypted with the sync passphrase.
+- Tracks are analysed (tempo, key, grid, suggested cues) in the background as soon as they are added.
 - Video decks (first slice, off by default): clips and stills follow the decks; see
   docs/VIDEO.md.
 - Record a vinyl side from an input, split it into tracks, clean it up and export tagged files.

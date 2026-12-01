@@ -25,6 +25,8 @@
 
 namespace deckhand::ipc {
 
+// 14: plug-in programs and preset files: PluginOpKind::ProgramList / ProgramSelect / PresetList / PresetLoad / PresetSave travel over
+//     kReqPluginOp (no new request).
 // 13: plug-in windows: PluginOpKind::EditorOpen / EditorClose / EditorQuery travel over kReqPluginOp (no new request), and the engine
 //     reports window events as kEvPluginEditor (closed by the user, closed by the host, plug-in parameter edited in its window).
 // 12: Op::MixerSetting (fader / crossfader / EQ / trim laws) and Op::MixRamp (sample-accurate knob ramps) appended before Op::Count.
@@ -46,7 +48,7 @@ namespace deckhand::ipc {
 // 2: microphone channel (Mic* ops, MixerView fields, InputInfo snapshot, input requests, include-mic flags).
 // Bump whenever a wire layout or the meaning of a request changes: a UI that finds an engine with another version
 // asks it to quit and starts a fresh one (RemoteEngine::establish), and the segment's fingerprint covers the sizes.
-constexpr std::uint32_t kProtocolVersion = 13;
+constexpr std::uint32_t kProtocolVersion = 14;
 constexpr int kBlockSlots = 64;  // track / sample blocks in flight at once
 
 // What the OS hands out for a file or socket: a descriptor on POSIX, a HANDLE / SOCKET on Windows (-1 = none).

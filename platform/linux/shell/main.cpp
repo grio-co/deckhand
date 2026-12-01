@@ -14,6 +14,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -28,12 +29,14 @@
 #include "deckhand/audio/engine.hpp"
 #include "dialogs.hpp"
 #include "renderer.hpp"
+#include "skin_windows.hpp"
 #include "video_output.hpp"
 #include "window_icon.hpp"
 #include "text.hpp"
 
 namespace fs = std::filesystem;
 using deckhand::shell::Renderer;
+using deckhand::shell::SkinWindows;
 
 namespace {
 std::atomic<bool> g_quit_now{false};  // dh_platform.request_quit: the user answered "Quit anyway"
@@ -284,32 +287,6 @@ Display query_display(SDL_Window* window) {
   return d;
 }
 
-SDL_Window* create_window(bool& gles, SDL_GLContext& context) {
-  const SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    gles = attempt == 1;
-    SDL_GL_ResetAttributes();
-    SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);  // values pass straight through, as on Metal
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
-    if (gles) {
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    } else {
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    }
-    SDL_Window* window = SDL_CreateWindow("DeckHand", 1440, 900, flags);
-    if (!window) continue;
-    context = SDL_GL_CreateContext(window);
-    if (context) return window;
-    SDL_DestroyWindow(window);
-  }
-  return nullptr;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -326,9 +303,16 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "DeckHand: could not initialise video: %s\n", SDL_GetError());
     return 1;
   }
+  const deckhand::shell::Capabilities shell_caps = deckhand::shell::probe_capabilities();
+  const bool multi = shell_caps.multi;  // one OS window per skin window (X11; see docs/LINUX.md), else the one-window path
   bool gles = false;
   SDL_GLContext gl = nullptr;
-  SDL_Window* window = create_window(gles, gl);
+  deckhand::shell::WindowSpec main_spec;  // the one-window path: resizable, shown at once; multi-window: placed by the core
+  main_spec.hidden = multi;
+  main_spec.transparent = multi;  // ARGB even without a compositor: the shape comes from the picture's alpha
+  main_spec.w = multi ? 1100 : 1440;
+  main_spec.h = multi ? 700 : 900;
+  SDL_Window* window = deckhand::shell::create_gl_window(main_spec, gles, true, gl);
   if (!window) {
     std::fprintf(stderr, "DeckHand needs OpenGL 3.3 or OpenGL ES 3.0: %s\n", SDL_GetError());
     SDL_Quit();
@@ -339,7 +323,7 @@ int main(int argc, char** argv) {
     SDL_SetWindowIcon(window, icon);  // task bar and window list on X11; Wayland uses the .desktop icon
     SDL_DestroySurface(icon);
   }
-  SDL_SetWindowMinimumSize(window, 1100, 700);
+  if (!multi) SDL_SetWindowMinimumSize(window, 1100, 700);
   const bool vsync = SDL_GL_SetSwapInterval(1);
   SDL_StartTextInput(window);
 
@@ -394,17 +378,8 @@ int main(int argc, char** argv) {
     disp = query_display(window);
     dh_app_set_display(core, static_cast<float>(disp.w_px), static_cast<float>(disp.h_px), disp.scale, 0, 0, 0, 0);
   };
-  set_display();
+  if (!multi) set_display();
 
-  // --deck-a / --deck-b load a track at launch by dropping it on that half; bare files open without a target.
-  int win_w = 0, win_h = 0;
-  SDL_GetWindowSize(window, &win_w, &win_h);
-  if (!opt.deck_a.empty()) dh_app_open_file(core, opt.deck_a.c_str(), 10.0f * disp.density, 100.0f * disp.density);
-  if (!opt.deck_b.empty())
-    dh_app_open_file(core, opt.deck_b.c_str(), static_cast<float>(win_w - 10) * disp.density, 100.0f * disp.density);
-  for (const auto& f : opt.files) dh_app_open_file(core, f.c_str(), -1.0f, -1.0f);
-
-  auto px = [&](float v) { return v * disp.density; };
   // Keep the core's idea of the held modifiers current: before every pointer or key event and when focus goes.
   std::uint32_t held_mods = 0;
   auto sync_mods = [&](std::uint32_t mods) {
@@ -419,11 +394,54 @@ int main(int argc, char** argv) {
   bool running = true;
   bool quit_asked = false;
   int exit_code = 0;
+
+  // Several windows: the shell announces what it can do and the core hands out one window per skin window (SHELL-WINDOWS.md).
+  std::unique_ptr<SkinWindows> skin;
+  std::vector<std::uint8_t> shot_rgba;
+  if (multi) {
+    SkinWindows::Hooks hooks;
+    hooks.sync_mods = [&] { sync_mods(modifiers(SDL_GetModState())); };
+    hooks.focus_lost = [&] {
+      sync_mods(0);
+      dh_app_key_release_all(core);
+    };
+    hooks.main_close = [&] {  // ask the core first: while a recording is running it shows a question instead
+      if (dh_app_may_quit(core)) running = false;
+      else quit_asked = true;
+    };
+    hooks.drawn = [&](SDL_Window*, std::uint32_t, bool is_main, int w_px, int h_px) {
+      if (!is_main || opt.screenshot.empty() || frames + 1 < opt.frames) return;
+      if (!renderer.read_pixels(w_px, h_px, shot_rgba) || !deckhand::shell::write_png(opt.screenshot.c_str(), w_px, h_px, shot_rgba.data())) {
+        std::fprintf(stderr, "DeckHand: could not write %s\n", opt.screenshot.c_str());
+        exit_code = 1;
+      }
+      running = false;
+    };
+    skin = std::make_unique<SkinWindows>(core, renderer, window, gl, gles, shell_caps, std::move(hooks));
+    dh_app_set_capabilities(core, skin->capabilities());
+    std::fprintf(stderr, "DeckHand windows: %s\n", shell_caps.why.c_str());
+  }
+
+  // --deck-a / --deck-b load a track at launch by dropping it on that half; bare files open without a target.
+  int win_w = 0, win_h = 0;
+  SDL_GetWindowSize(window, &win_w, &win_h);
+  if (skin) {
+    if (!opt.deck_a.empty()) skin->open_on_main(opt.deck_a, 0.22f);
+    if (!opt.deck_b.empty()) skin->open_on_main(opt.deck_b, 0.78f);
+  } else {
+    if (!opt.deck_a.empty()) dh_app_open_file(core, opt.deck_a.c_str(), 10.0f * disp.density, 100.0f * disp.density);
+    if (!opt.deck_b.empty())
+      dh_app_open_file(core, opt.deck_b.c_str(), static_cast<float>(win_w - 10) * disp.density, 100.0f * disp.density);
+  }
+  for (const auto& f : opt.files) dh_app_open_file(core, f.c_str(), -1.0f, -1.0f);
+
+  auto px = [&](float v) { return v * disp.density; };
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       if (deckhand::shell::video_handle_event(e)) continue;
-      if (const SDL_WindowID target = event_window(e); target && target != main_id) continue;  // another window's leftovers
+      if (skin && skin->handle_event(e)) continue;  // pointer, wheel, drops and window events of the skin windows
+      if (const SDL_WindowID target = event_window(e); target && target != main_id && !(skin && skin->owns(target))) continue;  // another window's leftovers
       switch (e.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:  // ask the core first: while a recording is running it shows a question instead
@@ -466,6 +484,12 @@ int main(int argc, char** argv) {
           sync_mods(modifiers(e.key.mod));
           if (dh_app_key_event(core, static_cast<uint32_t>(e.key.scancode), key_char(e.key.key), modifiers(e.key.mod), true, e.key.repeat))
             break;  // a shortcut took the key (its text event is dropped by the core)
+          if (skin && !e.key.repeat) {  // the macOS Window menu: Close, Minimize, Reset Window Arrangement
+            const std::uint32_t m = modifiers(e.key.mod);
+            if (m == (DH_MOD_COMMAND | DH_MOD_CONTROL) && e.key.key == SDLK_W) { skin->close_focused(); break; }
+            if (m == (DH_MOD_COMMAND | DH_MOD_CONTROL) && e.key.key == SDLK_M) { skin->minimize_focused(); break; }
+            if (m == (DH_MOD_COMMAND | DH_MOD_CONTROL | DH_MOD_ALT | DH_MOD_SHIFT) && e.key.key == SDLK_W) { skin->reset_arrangement(); break; }
+          }
           const int key = map_key(e.key.key);
           if (key) dh_app_key(core, static_cast<dh_key>(key), modifiers(e.key.mod));
           break;
@@ -494,12 +518,31 @@ int main(int argc, char** argv) {
     if (g_quit_now || (quit_asked && dh_app_quit_confirmed(core))) running = false;
     if (!running) break;
     deckhand::shell::video_service();
-    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+    if (!skin && (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
       SDL_Delay(deckhand::shell::video_is_open_now() ? 8 : 50);
       continue;
     }
 
     if (audio_watch.changed()) dh_app_audio_route(core);
+    if (skin) {
+      const Uint64 t = SDL_GetPerformanceCounter();
+      const double step = static_cast<double>(t - last) / freq;
+      last = t;
+      skin->tick(step);
+      ++frames;
+      if (self_test.active) {
+        self_test.tick(platform, main_id);
+        if (self_test.finished) {
+          exit_code = self_test.exit_code;
+          running = false;
+        }
+      }
+      if (skin->test_finished()) {
+        exit_code = skin->test_exit_code();
+        running = false;
+      }
+      continue;
+    }
     set_display();
     const Uint64 now = SDL_GetPerformanceCounter();
     const double dt = static_cast<double>(now - last) / freq;
@@ -531,6 +574,7 @@ int main(int argc, char** argv) {
   }
 
   deckhand::shell::video_shutdown();
+  skin.reset();  // its windows and contexts go before the core and the renderer
   dh_app_destroy(core);
   SDL_GL_DestroyContext(gl);
   SDL_DestroyWindow(window);

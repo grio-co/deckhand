@@ -36,8 +36,25 @@ One `VideoMixer` lives on the UI thread (not thread safe). Once per UI frame, fi
 ## Not done in this slice
 
 - Camera input (needs a permission prompt): not started.
-- GPU compositing, rotation metadata of phone videos (ignored on every platform: a portrait phone clip shows sideways), clip audio (by design never). The Windows decoder uses software decoding only (no DXVA), the Linux one FFmpeg's own decoders (no VAAPI).
+- GPU compositing, clip audio (by design never). The Windows decoder uses software decoding only (no DXVA), the Linux one FFmpeg's own decoders (no VAAPI).
 - Frame-accurate scrubbing for long-GOP files is best effort: a seek decodes from the previous key frame, so the first picture after a far jump can lag a few tens of milliseconds.
+
+## Rotation and mirroring
+
+Phone clips are stored sideways with a rotation in the container. Every decoder turns the picture upright before it leaves the
+decoder, so `ClipInfo` width/height and every `Frame` have the upright size and aspect. The turning itself is one portable
+helper (`orientation.hpp`, unit-tested in `test_video_orient`): an `Orientation` is one of the eight rotations/mirrorings, built
+from a container matrix (`orientation_from_matrix`, QuickTime/CGAffineTransform/FFmpeg convention), an angle (`make_orientation`)
+or an EXIF tag (`orientation_from_exif`), applied with `orient_pixels` / `orient_frame`.
+
+- macOS: the track's `preferredTransform` (rotations and flips). The reader delivers stored pixels; they are rotated while copied out.
+- Linux: the stream's display matrix (`coded_side_data` on FFmpeg 6.1+, `av_stream_get_side_data` before), rotations and flips.
+- Windows: `MF_MT_VIDEO_ROTATION` of the native type (rotations only; Media Foundation has no flip attribute), applied on the CPU.
+- Stills: EXIF orientation (tags 1 to 8) through ImageIO on macOS; WIC does not report it yet, and on Linux only what FFmpeg exports
+  as a display matrix on the picture or stream is honoured.
+
+Test movies: `write_test_video_oriented` writes a four-colour movie with a given rotation/mirror (all platforms but the stub; Windows
+cannot mirror) and `write_test_still_oriented` an EXIF JPEG (macOS only).
 
 ## In the app
 

@@ -320,6 +320,13 @@ enum class PluginOpKind : std::uint8_t {
   EditorOpen,   // opens (or raises) the plug-in's own window; ok = false + error ("this plug-in has no window", ...)
   EditorClose,  // closes it (ok when none was open)
   EditorQuery,  // -> data = JSON {"supported","support":"yes|maybe|no","reason","open","visible","width","height","resizable"}
+  // Plug-in programs and preset files (protocol 14; docs/PLUGINS.md "Presets"). Selecting a program or loading a file changes the
+  // plug-in's saved state exactly as an edit would (GetState afterwards returns it, the chain snapshot picks it up).
+  ProgramList,    // -> data = JSON {"supported":bool,"current":n,"programs":[{"number":0,"name":"..."}]}
+  ProgramSelect,  // data = the program number in decimal
+  PresetList,     // -> data = JSON {"extension":".vstpreset","folders":[{"path","scope"}],"presets":[{"name","path","scope"}]} (read-only scan)
+  PresetLoad,     // data = path of a preset file (as listed, or any file the user chose)
+  PresetSave,     // data = a bare name (saved in the first writable preset folder) or a file path; reply data = the path written
   Count
 };
 struct PluginOp {

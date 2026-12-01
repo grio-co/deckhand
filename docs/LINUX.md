@@ -139,31 +139,65 @@ blue right half, black bars 120 px wide each side). The hook is a test aid only:
    cue must release).
 6. Drag and drop, HiDPI/fractional scaling, and a second monitor with a different scale for the video window.
 
-## Shaped and multi-window skins (not implemented: design note)
+## Shaped and multi-window skins
 
-The Linux shell does not call `dh_app_set_capabilities`, so skins draw into the one rectangular window (SHELL-WINDOWS.md). Plan:
+Done on X11 (`platform/linux/shell/skin_windows.*`, `x11_support.*`), following SHELL-WINDOWS.md and the macOS shell. Checked
+headless with `platform/linux/tests/windows-check.sh` (Xvfb, a tiny compositing manager, `skull` skin); not yet on a real desktop.
 
-* Capability probing at start: `DH_CAP_TRANSPARENT` only when a probe window created with `SDL_WINDOW_TRANSPARENT` reports
-  an alpha framebuffer (`SDL_GetWindowFlags`, and on X11 an ARGB visual is present: no compositor = no ARGB, so no
-  announcement and the rectangular fallback stays); `DH_CAP_MULTI_WINDOW` on X11 and on Wayland only for compositors that
-  honour client positions (XWayland: `SDL_VIDEODRIVER=x11`); `DH_CAP_CLICK_THROUGH` where `SDL_SetWindowShape` or an input
-  region works.
-* One `SDL_Window` per `dh_window_info` (borderless, transparent, `SDL_WINDOW_ALWAYS_ON_TOP` for floating, utility/modal
-  parent for modules and pop-ups), GL contexts created with `SDL_GL_SHARE_WITH_CURRENT_CONTEXT` so the one texture
-  namespace is shared. VAOs and the vertex/index buffers are not shared between contexts, so `Renderer` has to split into a
-  shared texture table plus a small per-window pipeline object (program, VAO, buffers); the per-frame order is
-  `dh_app_begin_frame`, `dh_app_windows`, per window `dh_app_window_display` and `dh_app_window_frame`, `dh_app_end_frame`
-  (apply uploads once, on any context), then render each window with its clear colour (alpha 0 when transparent) and
-  premultiplied blending.
-* Input: events carry `windowID`, so pointer, wheel, pinch and drops go to the `dh_app_window_*` call of that window (the
-  shell already ignores events from windows that are not the main one). Shaped windows call `dh_app_hit_test` on every move;
-  `NONE` flips the window's input shape (`SDL_SetWindowShape` with a mask sampled from the hit test when the size changes,
-  or `SDL_SetWindowHitTest` returning `SDL_HITTEST_NORMAL`) so the click reaches the window behind; `DRAG` and `RESIZE` run
-  `dh_app_window_drag` from mouse events with the pointer's desktop position (`SDL_GetGlobalMouseState`, X11 and XWayland
-  only; Wayland has no global pointer, so there the core drag is replaced by `SDL_HITTEST_DRAGGABLE` and group moves are lost).
-* Window events: `SDL_EVENT_WINDOW_MOVED/RESIZED/FOCUS_*/CLOSE_REQUESTED/MINIMIZED` map to `dh_app_window_event`; apply
-  `move_seq` changes with `SDL_SetWindowPosition/Size`; clamp to `SDL_GetDisplayBounds`.
-* No new capi calls are needed. Useful additions to propose: none required.
+* **Capabilities** (`probe_capabilities`, announced with `dh_app_set_capabilities` before the first frame): on X11
+  `DH_CAP_MULTI_WINDOW`; `DH_CAP_TRANSPARENT` only when a compositing manager owns `_NET_WM_CM_S<n>` (no compositor: the
+  shell does not announce it and cuts the windows out with the X shape extension instead); `DH_CAP_CLICK_THROUGH` when SHAPE
+  works. On Wayland the shell stays in the one-window path, because a Wayland client cannot place windows (snapping, docking and
+  remembered positions need it): run with `SDL_VIDEODRIVER=x11` (XWayland) for multi-window skins, or force it with
+  `DECKHAND_LINUX_WINDOWS=multi` (untested). Overrides: `DECKHAND_SINGLE_WINDOW=1` (as on macOS) or
+  `DECKHAND_LINUX_WINDOWS=single|multi`, `DECKHAND_LINUX_TRANSPARENCY=on|off`. A compositor started after DeckHand is not noticed
+  until the next start.
+* **Windows**: one `SDL_Window` per `dh_window_info` (created when first visible, destroyed when the core drops it), each with
+  its own GL context created with `SDL_GL_SHARE_WITH_CURRENT_CONTEXT`, so the textures are one namespace; `Renderer` keeps the
+  texture table and one small pipeline (program, vertex array, buffers) per context. Tick order is the one in SHELL-WINDOWS.md;
+  uploads are applied once, then each shown, non-minimised window is drawn (premultiplied blend, clear colour from the core) and
+  swapped; only the main window waits for vsync (the others swap at interval 0; a 16 ms pause paces the loop when the main window
+  is hidden). Windows are ARGB (alpha size 8, `SDL_WINDOW_TRANSPARENT`) even without a compositor, so the picture's alpha is
+  always there to make shapes from. Borderless, always-on-top (`floating`, pop-ups), utility (no task-bar entry) for everything
+  but the main window, min/max size and aspect lock from the core, resizable only where the core says (skin windows are resized
+  by the core's own grips).
+* **Shape and click-through**: after a window is drawn (and twice a second, and when its size changes) the shell reads the
+  alpha of the frame back; pixels below half alpha are not part of the window. That mask becomes the X *input* shape (a click
+  there reaches the window behind), and without a compositor also the *bounding* shape (the window is cut out; edges are
+  1-bit). `dh_app_hit_test` is called on every press and drives what the press does (the core's hit test lays the window out on
+  every call, so it is not sampled per pixel). libX11 and libXext are loaded with `SDL_LoadObject`; nothing new is linked.
+* **Input**: pointer, wheel, pinch and drops go to the `dh_app_window_*` call of the window the event belongs to. A press on a
+  `DRAG`/`RESIZE` hit runs `dh_app_window_drag` (BEGIN/UPDATE/END with `SDL_GetGlobalMouseState` converted to desktop points
+  relative to the primary display), `CONTROL` sends the pointer event, `SOLID` is swallowed. Keys stay global; the keyboard
+  focus moves between the windows. Leaving a window ends its hover.
+* **Positions** are remembered by the core (it saves what `DH_WE_MOVED/RESIZED` report and hands them back as
+  `DH_WIN_POS_VALID`). The shell applies `move_seq` changes with `SDL_SetWindowPosition/Size`, keeps the top-left grip of a window
+  on some display (`SDL_GetDisplayUsableBounds`), re-checks 300 ms after placing a window and reports where the window system put
+  it, ignores its own echoes, and re-clamps every window when a display is added or removed. One scale factor (display scale over
+  pixel density of the main window) converts between core points and SDL units; it is 1 on most setups.
+* **Window menu equivalents**: Close = `Ctrl+W` (the focused module is hidden, a panel is dismissed, the main window asks the
+  core to quit as on macOS), Minimize = `Ctrl+M`, Reset window arrangement = `Ctrl+Alt+Shift+W`; the system tray (SDL tray, needs
+  AppIndicator libraries) carries a check mark per module and "Reset window arrangement" when the desktop has one. Modules are
+  also reachable from the skin's own buttons and the keymap (`Mod+B` and others). The window's close button closes a module,
+  and quits (after the recording question) for the main window.
+* **Wayland, not done blind**: `DECKHAND_LINUX_WINDOWS=multi` installs a hit-test callback so the compositor moves a window from
+  its drag region (no global pointer there, so the core's group moves and snapping are lost) and uses `SDL_SetWindowShape`; positions
+  are the compositor's.
+* **Check**: `platform/linux/tests/windows-check.sh BUILD_DIR OUT_DIR` (also needs `cc`; the Dockerfile has everything).
+  `DECKHAND_TEST_WINDOWS=<dir>` makes the shell print `WINDOW ...` lines and write a capture per window (checkerboard behind
+  the transparency) before it exits, `DECKHAND_TEST_HOLD=<s>` keeps it open for that long and dumps again.
+
+### Manual test list (real desktop; nothing below has run)
+1. GNOME/KDE on X11 and on Wayland (XWayland via `SDL_VIDEODRIVER=x11`): `ui.skin=skull` shows a skull-shaped window with soft
+   edges, no frame, no title bar; the library and other modules are separate windows, no task-bar entries but the main one.
+2. Drag the skull by its drag regions: the library moves along; snapping to screen edges; resize with the grip; positions come back
+   after a restart; a monitor unplugged brings windows back; a second monitor with another scale.
+3. Click on a transparent part of the skull: the window behind gets it (also another application's window). Hover glow ends when
+   the pointer leaves.
+4. With the compositor disabled (X11 session without one): the shell starts, windows are cut out with hard edges.
+5. Focus: a pop-up (a skin menu) closes when the main window is clicked; `Ctrl+W` closes the library; `Ctrl+M` minimises; alt-tab
+   with a cue key held releases it; always-on-top windows (sampler) stay above.
+6. GPU drivers (Mesa, NVIDIA proprietary): shared contexts across windows, ARGB visuals, no flicker.
 
 ## Design choices
 
