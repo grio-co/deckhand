@@ -749,3 +749,7 @@ get_directory_property(_dh_all_tests TESTS)
 if(_dh_all_tests)
   set_tests_properties(${_dh_all_tests} PROPERTIES ENVIRONMENT "DECKHAND_NO_NETWORK=1")
 endif()
+# The 20000-track export takes 70-180 s on the hosted Windows runner, right at the general 180 s limit.
+if(TEST test_export)
+  set_tests_properties(test_export PROPERTIES TIMEOUT 600)
+endif()

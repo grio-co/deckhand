@@ -237,7 +237,10 @@ int main(int argc, char** argv) {
   fs::create_directories(dir);
   write_stem_file(dir, seconds);
   const auto child = [&](const char* mode, const char* st) {
-    const std::string cmd = "\"" + std::string(argv[0]) + "\" --one " + mode + " " + st + " \"" + dir.string() + "\"";
+    std::string cmd = "\"" + std::string(argv[0]) + "\" --one " + mode + " " + st + " \"" + dir.string() + "\"";
+#ifdef _WIN32
+    cmd = "\"" + cmd + "\"";  // cmd.exe strips the outermost pair when the line starts with a quote
+#endif
     CHECK(std::system(cmd.c_str()) == 0);
     Result r;
     unsigned long long u = 0;
