@@ -7,7 +7,10 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/build"
 PKG="$ROOT/platform/macos/DeckHandKit"
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+# The host's minimum macOS (Rig: 14.4). Core objects are built for it so the host links without version warnings.
+# OpenSSL comes from Homebrew as static libraries built for the running macOS; those objects keep that minimum.
+MIN_MACOS=${DECKHAND_EMBED_MIN_MACOS:-14.4}
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" >/dev/null
 LOG="$BUILD/build.log"
 cmake --build "$BUILD" -j >"$LOG" 2>&1 || { grep -E "error" -A3 "$LOG" | head -30 >&2; echo "core build failed ($LOG)" >&2; exit 1; }
 mkdir -p "$BUILD/embed"
