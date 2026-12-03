@@ -5,7 +5,7 @@ import PackageDescription
 let libs = "@LIBDIR@"
 let package = Package(
   name: "DeckHandKit",
-  platforms: [.macOS(.v13)],
+  platforms: [.macOS("@MIN_MACOS@")],  // DECKHAND_EMBED_MIN_MACOS: the libraries are built for it
   products: [.library(name: "DeckHandKit", targets: ["DeckHandKit"])],
   targets: [
     .executableTarget(name: "EmbedHostExample", dependencies: ["DeckHandKit"], path: "Sources/EmbedHostExample"),
