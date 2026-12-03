@@ -82,4 +82,6 @@ added track in the background, loads and plays it on the same simulator.
 
 Found: the library stores absolute paths, and the app's data container moves when the app is reinstalled (iOS can also
 move it on updates), so tracks in Documents show as missing ("File not found: .../Application/<old id>/Documents/...")
-after a reinstall. Tracks inside the container should be stored relative to it (open item in `platform/ios/TODO.md`).
+after a reinstall. Fixed: the core remembers its data folder in `.data-dir` and, when it starts from a new location,
+rewrites track paths under the old one (`Library::relink_prefix`). Verified by reinstalling on the simulator: a track in
+Documents stays playable. Tracks that went missing before this fix stay missing (relink them by hand).

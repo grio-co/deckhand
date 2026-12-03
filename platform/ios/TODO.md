@@ -9,4 +9,4 @@
 - [ ] iPad layout / multitasking; orientation behaviour; hardware keyboard
 - [ ] App icon (original artwork only)
 - [ ] Verify Bluetooth MIDI pairing and Bluetooth audio route on a real device
-- [ ] Library paths inside the app container must survive a reinstall/update (container ID changes; tracks show "File not found")
+- [x] Library paths inside the app container must survive a reinstall/update (container ID changes; tracks show "File not found")

@@ -34,6 +34,32 @@
 
 namespace deckhand {
 
+namespace {
+// Tracks kept inside the data folder (recordings, captures, files copied into the iOS app's Documents) follow it when
+// it moves: iOS gives an app a new container path on reinstall and on some updates, and a desktop data folder can be
+// moved by hand. The folder's absolute path is remembered in ".data-dir"; when it differs at start-up, paths under the
+// old location are rewritten. Only '/'-rooted paths (macOS, iOS, Linux).
+void follow_moved_data_dir(Library& lib, const std::string& data_dir) {
+  std::string here = data_dir;
+  while (here.size() > 1 && here.back() == '/') here.pop_back();
+  if (here.empty() || here[0] != '/') return;
+  const std::filesystem::path marker = std::filesystem::u8path(here + "/.data-dir");
+  std::string before;
+  {
+    std::ifstream in(marker);
+    std::getline(in, before);
+  }
+  if (!before.empty() && before != here && before[0] == '/') {
+    const int n = lib.relink_prefix(before + "/", here + "/");
+    DH_LOG(Info, "Data folder moved from %s; %d track path(s) updated", before.c_str(), n);
+  }
+  if (before != here) {
+    std::ofstream out(marker, std::ios::trunc);
+    out << here << '\n';
+  }
+}
+}  // namespace
+
 // =================================================================================
 App::App(const dh_platform& platform, const dh_config& config)
     : platform_(platform),
@@ -58,6 +84,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   DH_LOG(Info, "DeckHand starting; data in %s", data_dir_.c_str());
 
   lib_ = std::make_unique<Library>(data_dir_ + "/library.db");
+  follow_moved_data_dir(*lib_, data_dir_);
 
   if (!resource_dir_.empty()) {
     i18n_.load_builtin(resource_dir_ + "/lang/en.dhlang");
