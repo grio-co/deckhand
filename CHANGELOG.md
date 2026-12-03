@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
+- iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
