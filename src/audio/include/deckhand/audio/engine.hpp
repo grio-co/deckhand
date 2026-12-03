@@ -316,6 +316,17 @@ enum class PluginOpKind : std::uint8_t {
   Info = 0,   // -> data = JSON {"id","name","maker","loaded","error","render_errors","latency","params":[...]} (see docs/PLUGINS.md)
   GetState,   // -> data = opaque state blob of the plug-in (not the unit's on / wet)
   SetState,   // data = blob from GetState of the same plug-in
+  // Plug-in windows (protocol 13; docs/PLUGINS.md "Plug-in windows"). The window opens in the process that hosts the instance.
+  EditorOpen,   // opens (or raises) the plug-in's own window; ok = false + error ("this plug-in has no window", ...)
+  EditorClose,  // closes it (ok when none was open)
+  EditorQuery,  // -> data = JSON {"supported","support":"yes|maybe|no","reason","open","visible","width","height","resizable"}
+  // Plug-in programs and preset files (protocol 14; docs/PLUGINS.md "Presets"). Selecting a program or loading a file changes the
+  // plug-in's saved state exactly as an edit would (GetState afterwards returns it, the chain snapshot picks it up).
+  ProgramList,    // -> data = JSON {"supported":bool,"current":n,"programs":[{"number":0,"name":"..."}]}
+  ProgramSelect,  // data = the program number in decimal
+  PresetList,     // -> data = JSON {"extension":".vstpreset","folders":[{"path","scope"}],"presets":[{"name","path","scope"}]} (read-only scan)
+  PresetLoad,     // data = path of a preset file (as listed, or any file the user chose)
+  PresetSave,     // data = a bare name (saved in the first writable preset folder) or a file path; reply data = the path written
   Count
 };
 struct PluginOp {
@@ -341,6 +352,9 @@ struct PluginParamView {
 struct PluginInfoView {
   std::string id, name, maker, error;
   bool loaded = false;
+  std::string editor = "no";  // "yes" / "maybe" / "no": the plug-in has its own window (protocol 13)
+  std::string editor_reason;  // why not, when editor == "no"
+  bool editor_open = false;
   std::uint64_t render_errors = 0;
   double latency = 0;
   std::vector<PluginParamView> params;

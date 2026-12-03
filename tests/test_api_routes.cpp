@@ -4,6 +4,7 @@
 // scope does not cover it; the scope each operation needs and the status codes and body types it may answer are read from
 // docs/openapi.yaml, so the document and the code cannot drift apart unnoticed.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +35,7 @@
 #include "deckhand/app/video_service.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/plugin_host.hpp"
+#include "deckhand/plugins/editor.hpp"
 #include "deckhand/library/library.hpp"
 #include "deckhand/plugins/catalog.hpp"
 #include "deckhand/plugins/plugin.hpp"
@@ -284,6 +286,7 @@ void fails(const std::string& method, const std::string& pattern, const std::str
   const std::string key = method + " " + pattern;
   const auto it = g_spec.find(key);
   CHECK(it != g_spec.end());
+  g_called.insert(key);  // a refused call exercises the route too
   std::string scope = it->second.scope;
   for (std::size_t p; (p = scope.find("{target}")) != std::string::npos;) scope.replace(p, 8, target);
   const Http h = call(method, path, token_for(scope), body);
@@ -352,6 +355,11 @@ void test_chains(StubHost& host, const fs::path& dir) {
     CHECK(r.status == 403);
   }
   fails("GET", "/v1/fx/chains/{target}/units/{id}/plugin", "/v1/fx/chains/deck1/units/" + std::to_string(u1) + "/plugin", "", 409);  // not a plug-in
+  fails("GET", "/v1/fx/chains/{target}/units/{id}/plugin/window", "/v1/fx/chains/deck1/units/" + std::to_string(u1) + "/plugin/window", "", 409);  // not a plug-in
+  fails("POST", "/v1/fx/chains/{target}/units/{id}/plugin/window", "/v1/fx/chains/deck1/units/" + std::to_string(u1) + "/plugin/window", "{\"open\":true}", 409);
+  fails("POST", "/v1/fx/chains/{target}/units/{id}/plugin/window", "/v1/fx/chains/deck1/units/" + std::to_string(u1) + "/plugin/window", "{\"open\":\"yes\"}", 400);
+  fails("POST", "/v1/fx/chains/{target}/units/{id}/plugin/window", "/v1/fx/chains/deck1/units/99/plugin/window", "{\"open\":true}", 404);
+  fails("GET", "/v1/fx/chains/{target}/units/{id}/plugin/window", "/v1/fx/chains/nowhere/units/1/plugin/window", "", 404, "nowhere");
   ok("PATCH", "/v1/fx/chains/{target}/units/{id}", "/v1/fx/chains/deck1/units/" + std::to_string(u1), "{\"wet\":0.25,\"param\":0.5,\"on\":true}", 200);
   CHECK(host.engine.fx_chain(0).unit[0].wet > 0.24f && host.engine.fx_chain(0).unit[0].wet < 0.26f);
   fails("PATCH", "/v1/fx/chains/{target}/units/{id}", "/v1/fx/chains/deck1/units/" + std::to_string(u1), "{\"wet\":2}", 400);
@@ -437,6 +445,34 @@ void test_chains(StubHost& host, const fs::path& dir) {
       const int pid = static_cast<int>(h.json()["id"].as_int());
       h = ok("GET", "/v1/fx/chains/{target}/units/{id}/plugin", "/v1/fx/chains/deck4/units/" + std::to_string(pid) + "/plugin", "", 200, "deck4");
       CHECK(h.json()["loaded"].as_bool() && h.json()["params"].is_array() && h.json()["params"].size() > 0);
+      {  // the unit's own window: DECKHAND_EDITOR_OFFSCREEN (set in main) keeps it from ever appearing
+        const std::string wpath = "/v1/fx/chains/deck4/units/" + std::to_string(pid) + "/plugin/window";
+        const Http wh = ok("GET", "/v1/fx/chains/{target}/units/{id}/plugin/window", wpath, "", 200, "deck4");
+        for (const char* k : {"supported", "support", "reason", "open", "visible", "width", "height", "resizable"}) CHECK(has_key(wh.json(), k));
+        CHECK(!wh.json()["open"].as_bool());
+        // windows open and close on this (the main) thread: the request runs on a helper thread while this one pumps the window system
+        const auto post = [&](const char* body) {
+          Http r;
+          std::atomic<bool> done{false};
+          std::thread t([&] {
+            r = call("POST", wpath, g_tok.admin, body);
+            done = true;
+          });
+          while (!done) plugins::editor_pump(0.02);
+          t.join();
+          return r;
+        };
+        const Http o = post("{\"open\":true}");
+        g_called.insert("POST /v1/fx/chains/{target}/units/{id}/plugin/window");
+        CHECK(o.status == 200 || o.status == 409);  // 409: this unit has no window of its own
+        if (o.status == 200) {
+          CHECK(o.json()["open"].as_bool() && !o.json()["visible"].as_bool());  // offscreen: never ordered on screen
+          const Http c = post("{\"open\":false}");
+          CHECK(c.status == 200 && !c.json()["open"].as_bool());
+        } else {
+          CHECK(!o.json()["error"].as_string().empty());
+        }
+      }
       for (const char* k : {"id", "name", "maker"}) CHECK(has_key(h.json(), k));
       ok("PATCH", "/v1/fx/chains/{target}/units/{id}", "/v1/fx/chains/deck4/units/" + std::to_string(pid), "{\"params\":{\"0\":0.25}}", 200, "deck4");
       fails("PATCH", "/v1/fx/chains/{target}/units/{id}", "/v1/fx/chains/deck4/units/" + std::to_string(pid), "{\"params\":{\"0\":2}}", 400, "deck4");
@@ -1146,6 +1182,7 @@ void test_video(StubHost& host, const fs::path& dir) {
 }
 
 int main() {
+  dh_test_setenv("DECKHAND_EDITOR_OFFSCREEN", "1");  // before anything else: no plug-in window can appear, whatever a test opens
   dh_test_no_machine_plugins();
   const fs::path dir = fs::temp_directory_path() / ("dh-api-routes-" + std::to_string(reinterpret_cast<std::uintptr_t>(&g_port) % 1000003));
   std::error_code ec;
@@ -1217,7 +1254,7 @@ int main() {
       test_mixer_metadata(host, dir);
       test_video(host, dir);
       // every operation this test is about was called
-      for (const char* k : {"GET /v1/fx/chains/{target}/units/{id}/plugin", "GET /v1/fx/plugins", "POST /v1/fx/plugins/rescan", "GET /v1/fx/presets", "POST /v1/fx/presets/delete",
+      for (const char* k : {"GET /v1/fx/chains/{target}/units/{id}/plugin", "GET /v1/fx/chains/{target}/units/{id}/plugin/window", "POST /v1/fx/chains/{target}/units/{id}/plugin/window", "GET /v1/fx/plugins", "POST /v1/fx/plugins/rescan", "GET /v1/fx/presets", "POST /v1/fx/presets/delete",
                             "POST /v1/fx/chains/{target}/presets", "POST /v1/fx/chains/{target}/presets/load", "GET /v1/browser", "PUT /v1/browser/split",
                             "PUT /v1/browser/panes/{slot}", "POST /v1/browser/layouts", "POST /v1/browser/layouts/delete", "PUT /v1/browser/layout",
                             "GET /v1/library/folders/{id}/tracks", "GET /v1/library/disk-folders", "GET /v1/library/disk-folders/tracks", "DELETE /v1/library/trash",
@@ -1232,7 +1269,10 @@ int main() {
                             "POST /v1/metadata/review", "POST /v1/metadata/apply", "POST /v1/metadata/undo",
                             "GET /v1/video/settings", "PUT /v1/video/settings", "POST /v1/video/output/open", "POST /v1/video/output/fullscreen", "GET /v1/video/links",
                             "PUT /v1/video/links/{track_id}", "DELETE /v1/video/links/{track_id}", "POST /v1/decks/{deck}/video/load", "DELETE /v1/decks/{deck}/video"})
-        if (g_plugin_unit_ran || std::strcmp(k, "GET /v1/fx/chains/{target}/units/{id}/plugin") != 0) CHECK(g_called.count(k));  // the 200 answer needs a hosted plug-in
+        if (g_plugin_unit_ran || (std::strcmp(k, "GET /v1/fx/chains/{target}/units/{id}/plugin") != 0)) {
+          if (!g_called.count(k)) std::fprintf(stderr, "never called: %s\n", k);
+          CHECK(g_called.count(k));  // the 200 answer needs a hosted plug-in
+        }
       std::printf("api routes ok\n");
     }
   }

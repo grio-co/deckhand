@@ -2,7 +2,7 @@
 #include "deckhand/video/source.hpp"
 #include "image_internal.hpp"
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32) && !defined(DECKHAND_VIDEO_FFMPEG)
 namespace deckhand::video {
 
 std::unique_ptr<FrameSource> open_video_file(const std::string&, std::string* error) {

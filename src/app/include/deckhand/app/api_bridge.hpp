@@ -65,6 +65,8 @@ class ApiHost {
   // The compatibility report of the last export as JSON ({"report", "converted", "remaining_will_not_play"}), or empty.
   virtual std::string api_export_report() { return {}; }
   virtual void api_library_changed() = 0;
+  virtual void api_tracks_added() {}  // an import or sync may have added tracks: the host queues what is not analysed yet
+  virtual std::string api_analysis_json() { return {}; }  // the background analysis queue, a JSON object ("" = none)
   // Cues of these tracks were written to the library by the API: decks holding them follow (default: nothing to do).
   virtual void api_cues_changed(const std::vector<std::int64_t>& track_ids) { (void)track_ids; }
   // start = true begins recording the master output; path receives the file in both cases.
@@ -137,6 +139,8 @@ class ApiBridge {
   std::uint16_t port() const;  // the bound port, 0 when the API is off (the setting "api.port" = 0 binds any free port)
   // Forward engine events here (scheduled commands that fired or were dropped). Any thread.
   void engine_event(const EngineEvent& e);  // e.g. "API http://127.0.0.1:7373"
+  // A track finished its background analysis: the `events` topic gets {type: "track.analysed", track_id, ok, cues}. Any thread.
+  void track_analysed(std::int64_t track_id, bool ok, int cues);
 
  private:
   struct Impl;

@@ -277,6 +277,16 @@ void RemoteEngine::monitor_main() {
       const double ran = static_cast<double>(now_ns() - last_start_ns) / 1e9;
       quick_failures = ran < 15.0 ? quick_failures + 1 : 1;
       notify(Status::Died, "the audio engine stopped unexpectedly");
+      {  // its plug-in windows died with it
+        UiRequest req;
+        req.kind = UiRequest::PluginEditorsReset;
+        UiRequestFn fn;
+        {
+          std::lock_guard<std::mutex> lock(cb_mutex_);
+          fn = ui_fn_;
+        }
+        if (fn) fn(req);
+      }
       if (!opt_.auto_restart) continue;
     } else if (!opt_.auto_restart) {
       continue;
@@ -528,6 +538,12 @@ bool RemoteEngine::plugin_op(const PluginOp& op, PluginOpResult& result) {
     return false;
   }
   result.ok = ok;
+  if (ok && (op.kind == PluginOpKind::ProgramSelect || op.kind == PluginOpKind::PresetLoad) && fx_target_valid(op.target)) {
+    // the plug-in's state changed: the next chain snapshot (restart path) must carry it
+    std::lock_guard<std::mutex> lock(snap_mutex_);
+    snap_dirty_[op.target] = true;
+    snap_edit_[op.target] = std::chrono::steady_clock::now();
+  }
   return ok;
 }
 
@@ -908,6 +924,28 @@ bool RemoteEngine::poll(EngineEvent& out) {
     }
     if (e.kind == kEvLoadResult) {
       if (e.clock_frame != 0) notify(Status::LoadRejected, "the engine refused a track");
+      continue;
+    }
+    if (e.kind == kEvPluginEditor) {
+      const int target = e.slot;
+      if (!fx_target_valid(target)) continue;
+      if (e.sched_id == 2) {  // the plug-in changed a parameter in its own window: the next chain snapshot must read its state again
+        std::lock_guard<std::mutex> lock(snap_mutex_);
+        snap_dirty_[target] = true;
+        snap_edit_[target] = std::chrono::steady_clock::now();
+        continue;
+      }
+      UiRequest req;
+      req.kind = UiRequest::PluginEditorClosed;
+      req.target = target;
+      req.value = static_cast<int>(e.deck);
+      req.by_user = e.sched_id == 0;
+      UiRequestFn fn;
+      {
+        std::lock_guard<std::mutex> lock(cb_mutex_);
+        fn = ui_fn_;
+      }
+      if (fn) fn(req);
       continue;
     }
     UiRequest req;

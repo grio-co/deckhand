@@ -35,4 +35,9 @@ std::vector<PluginInfo> au_scan();
 std::string au_fingerprint();
 std::unique_ptr<PluginInstance> au_open(const PluginInfo& info, double sr, int max_block, std::string* err);
 std::string fourcc_text(std::uint32_t code);
+#if DH_PLUGINS_AU
+// au_editor.mm: the Audio Unit's own view (v2 Cocoa view factory or v3 view controller). `unit` is an AudioUnit.
+EditorSupport au_editor_support(void* unit, std::string* reason);
+std::unique_ptr<PluginEditor> au_make_editor(void* unit, std::string* err);
+#endif
 }  // namespace deckhand::plugins

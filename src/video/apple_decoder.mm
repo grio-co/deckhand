@@ -16,8 +16,11 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <vector>
 
+#include "deckhand/video/orientation.hpp"
 #include "deckhand/video/source.hpp"
+#include "deckhand/video/testing.hpp"
 #include "image_internal.hpp"
 
 namespace deckhand::video {
@@ -30,8 +33,8 @@ constexpr int kMaxLongSide = 1280;        // decoded pictures are scaled down to
 
 class AppleVideoSource final : public FrameSource {
  public:
-  AppleVideoSource(AVURLAsset* asset, AVAssetTrack* track, ClipInfo info)
-      : asset_(asset), track_(track), info_(std::move(info)) {
+  AppleVideoSource(AVURLAsset* asset, AVAssetTrack* track, ClipInfo info, Orientation orient)
+      : asset_(asset), track_(track), info_(std::move(info)), orient_(orient) {
     thread_ = std::thread([this] { worker(); });
   }
   ~AppleVideoSource() override {
@@ -140,7 +143,9 @@ class AppleVideoSource final : public FrameSource {
       (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
     };
     NSMutableDictionary* s = [settings mutableCopy];
-    const int w = info_.width, h = info_.height;
+    // the reader delivers the stored (unrotated) picture; info_ holds the upright size
+    int w = 0, h = 0;
+    oriented_size(orient_, info_.width, info_.height, &w, &h);
     if (std::max(w, h) > kMaxLongSide) {
       const double k = static_cast<double>(kMaxLongSide) / std::max(w, h);
       s[(id)kCVPixelBufferWidthKey] = @(std::max(2, static_cast<int>(w * k) & ~1));
@@ -209,15 +214,13 @@ class AppleVideoSource final : public FrameSource {
     if (!pb) return nullptr;
     if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return nullptr;
     auto f = std::make_shared<Frame>();
-    f->width = static_cast<int>(CVPixelBufferGetWidth(pb));
-    f->height = static_cast<int>(CVPixelBufferGetHeight(pb));
     f->time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb));
+    const int sw = static_cast<int>(CVPixelBufferGetWidth(pb));
+    const int sh = static_cast<int>(CVPixelBufferGetHeight(pb));
     const std::size_t stride = CVPixelBufferGetBytesPerRow(pb);
     const auto* base = static_cast<const std::uint8_t*>(CVPixelBufferGetBaseAddress(pb));
-    f->bgra.resize(static_cast<std::size_t>(f->width) * f->height * 4);
-    for (int y = 0; y < f->height; ++y)
-      std::copy(base + y * stride, base + y * stride + static_cast<std::size_t>(f->width) * 4,
-                f->bgra.begin() + static_cast<std::size_t>(y) * f->width * 4);
+    // One pass: copy the rows and turn the picture upright (the container's preferred transform)
+    orient_pixels(base, sw, sh, stride, orient_, f.get());
     CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
     return f;
   }
@@ -235,6 +238,7 @@ class AppleVideoSource final : public FrameSource {
   AVURLAsset* asset_;
   AVAssetTrack* track_;
   ClipInfo info_;
+  Orientation orient_;
   std::thread thread_;
   mutable std::mutex m_;
   std::condition_variable cv_;
@@ -279,11 +283,15 @@ std::unique_ptr<FrameSource> open_video_file(const std::string& path, std::strin
     const CGSize sz = tr.naturalSize;
     info.width = static_cast<int>(std::lround(std::fabs(sz.width)));
     info.height = static_cast<int>(std::lround(std::fabs(sz.height)));
+    // naturalSize and the decoded pictures are the stored ones: the track's preferred transform says how to turn them upright
+    const CGAffineTransform pt = tr.preferredTransform;
+    const Orientation orient = orientation_from_matrix(pt.a, pt.b, pt.c, pt.d);
+    oriented_size(orient, info.width, info.height, &info.width, &info.height);
     if (info.width <= 0 || info.height <= 0 || info.duration <= 0) {
       if (error) *error = "the video file has no usable size or duration";
       return nullptr;
     }
-    return std::make_unique<AppleVideoSource>(asset, tr, std::move(info));
+    return std::make_unique<AppleVideoSource>(asset, tr, std::move(info), orient);
   }
 }
 
@@ -298,6 +306,13 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
       return false;
     }
     CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, nullptr);
+    // EXIF/TIFF orientation: CreateImageAtIndex hands back the stored pixels
+    int exif = 1;
+    if (CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, 0, nullptr)) {
+      if (CFNumberRef n = static_cast<CFNumberRef>(CFDictionaryGetValue(props, kCGImagePropertyOrientation)))
+        CFNumberGetValue(n, kCFNumberIntType, &exif);
+      CFRelease(props);
+    }
     CFRelease(src);
     if (!img) {
       if (error) *error = "cannot decode picture";
@@ -317,6 +332,14 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
         CGContextRelease(ctx);
         for (std::size_t i = 3; i < out->bgra.size(); i += 4) out->bgra[i] = 255;
         ok = true;
+        const Orientation o = orientation_from_exif(exif);
+        if (!o.identity()) {
+          Frame upright;
+          orient_pixels(out->bgra.data(), static_cast<int>(w), static_cast<int>(h), w * 4, o, &upright);
+          out->width = upright.width;
+          out->height = upright.height;
+          out->bgra = std::move(upright.bgra);
+        }
       }
       CGColorSpaceRelease(cs);
     }
@@ -328,7 +351,12 @@ bool decode_image_platform(const std::string& path, Frame* out, std::string* err
 
 }  // namespace detail
 
-bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+namespace {
+
+// Writes the test movie. With `quadrants`, every frame is the four-colour picture (red, green / blue, white) instead of
+// grey 10 + 8*i, and the track carries `transform`.
+bool write_movie(const std::string& path, int width, int height, int frames, double fps, bool quadrants,
+                 CGAffineTransform transform, std::string* error) {
   @autoreleasepool {
     NSString* p = [NSString stringWithUTF8String:path.c_str()];
     NSURL* url = [NSURL fileURLWithPath:p];
@@ -343,6 +371,7 @@ bool write_test_video(const std::string& path, int width, int height, int frames
     NSDictionary* vs = @{AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @(width), AVVideoHeightKey : @(height)};
     AVAssetWriterInput* in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:vs];
     in.expectsMediaDataInRealTime = NO;
+    in.transform = transform;
     AVAssetWriterInputPixelBufferAdaptor* ad = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
                                    sourcePixelBufferAttributes:@{
@@ -383,7 +412,15 @@ bool write_test_video(const std::string& path, int width, int height, int frames
       for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) {
           std::uint8_t* d = base + y * stride + x * 4;
-          d[0] = d[1] = d[2] = g;
+          if (quadrants) {
+            const bool right = x >= width / 2, bottom = y >= height / 2;
+            const std::uint8_t v = bottom && right ? 255 : 0;  // B, G, R
+            d[0] = (bottom && !right) || v ? 255 : 0;
+            d[1] = (!bottom && right) || v ? 255 : 0;
+            d[2] = (!bottom && !right) || v ? 255 : 0;
+          } else {
+            d[0] = d[1] = d[2] = g;
+          }
           d[3] = 255;
         }
       CVPixelBufferUnlockBaseAddress(pb, 0);
@@ -404,6 +441,58 @@ bool write_test_video(const std::string& path, int width, int height, int frames
       return false;
     }
     return true;
+  }
+}
+
+}  // namespace
+
+bool write_test_video(const std::string& path, int width, int height, int frames, double fps, std::string* error) {
+  return write_movie(path, width, height, frames, fps, false, CGAffineTransformIdentity, error);
+}
+
+bool write_test_video_oriented(const std::string& path, int width, int height, int frames, double fps, int clockwise_degrees,
+                               bool mirror, std::string* error) {
+  const Orientation o = make_orientation(clockwise_degrees, mirror);
+  // translation keeps the transformed picture in the positive quadrant, like the movies cameras write
+  const double tx = (o.a < 0 ? width : 0) + (o.c < 0 ? height : 0), ty = (o.b < 0 ? width : 0) + (o.d < 0 ? height : 0);
+  return write_movie(path, width, height, frames, fps, true, CGAffineTransformMake(o.a, o.b, o.c, o.d, tx, ty), error);
+}
+
+bool write_test_still_oriented(const std::string& path, int exif_tag, std::string* error) {
+  @autoreleasepool {
+    // stored quadrants: top left red, top right blue, bottom left green, bottom right white (flat blocks survive JPEG)
+    const int w = 64, h = 32;
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 255);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        std::uint8_t* d = &px[(static_cast<std::size_t>(y) * w + x) * 4];
+        const bool right = x >= w / 2, bottom = y >= h / 2;
+        d[0] = (right && !bottom) || (right && bottom) ? 255 : 0;       // B
+        d[1] = (!right && bottom) || (right && bottom) ? 255 : 0;       // G
+        d[2] = (!right && !bottom) || (right && bottom) ? 255 : 0;      // R
+      }
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs,
+                                             (CGBitmapInfo)kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst);
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+      if (error) *error = "no bitmap context";
+      return false;
+    }
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.jpeg"), 1, nullptr);
+    bool ok = false;
+    if (img && dst) {
+      NSDictionary* opts = @{(id)kCGImagePropertyOrientation : @(exif_tag), (id)kCGImageDestinationLossyCompressionQuality : @(0.95)};
+      CGImageDestinationAddImage(dst, img, (__bridge CFDictionaryRef)opts);
+      ok = CGImageDestinationFinalize(dst);
+    }
+    if (dst) CFRelease(dst);
+    if (img) CGImageRelease(img);
+    if (!ok && error) *error = "cannot write the JPEG";
+    return ok;
   }
 }
 

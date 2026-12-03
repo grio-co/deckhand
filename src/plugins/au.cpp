@@ -1,6 +1,8 @@
 // macOS Audio Unit backend (v2 component API through AudioToolbox; v3 units show up in the same enumeration and load
 // through AudioComponentInstanceNew). Effects only: aufx and aumf.
 #include "backend.hpp"
+#include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 
 #if DH_PLUGINS_AU
 
@@ -13,7 +15,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 
 namespace deckhand::plugins {
 namespace {
@@ -80,6 +84,8 @@ AudioComponentDescription desc_of(const PluginInfo& i) {
 class AuInstance final : public PluginInstance {
  public:
   ~AuInstance() override {
+    detail::editor_release(this);  // the plug-in's window goes before the plug-in
+    drop_listener();
     if (unit_) {
       if (inited_) AudioUnitUninitialize(unit_);
       AudioComponentInstanceDispose(unit_);
@@ -140,6 +146,32 @@ class AuInstance final : public PluginInstance {
     abl_->mNumberBuffers = 2;
     read_params();
     return true;
+  }
+
+  EditorSupport editor_support(std::string* reason) const override { return au_editor_support(unit_, reason); }
+  std::unique_ptr<PluginEditor> create_editor(std::string* err) override { return au_make_editor(unit_, err); }
+  // Edits made in the plug-in's own window arrive as parameter events (AUParameterSet from the view); the values are read live
+  // from the unit (get_plain, save_state), so the listener only says "something changed". Coalesced to 10 Hz on the main run loop.
+  void set_edit_listener(std::function<void()> f) override {
+    drop_listener();
+    {
+      std::lock_guard<std::mutex> lk(listener_mx_);
+      listener_ = f ? std::make_shared<std::function<void()>>(std::move(f)) : nullptr;
+      if (!listener_) return;
+    }
+    if (AUEventListenerCreate(&AuInstance::event_cb, this, CFRunLoopGetMain(), kCFRunLoopDefaultMode, 0.1f, 0.1f, &evl_) != noErr) {
+      evl_ = nullptr;
+      return;
+    }
+    for (const ParamInfo& p : params_) {
+      AudioUnitEvent ev{};
+      ev.mEventType = kAudioUnitEvent_ParameterValueChange;
+      ev.mArgument.mParameter.mAudioUnit = unit_;
+      ev.mArgument.mParameter.mParameterID = p.id;
+      ev.mArgument.mParameter.mScope = kAudioUnitScope_Global;
+      ev.mArgument.mParameter.mElement = 0;
+      AUEventListenerAddEventType(evl_, this, &ev);
+    }
   }
 
   const PluginInfo& info() const override { return info_; }
@@ -360,8 +392,99 @@ class AuInstance final : public PluginInstance {
     for (std::size_t i = 0; i < params_.size(); ++i) pend_flag_[i].store(0);
     return ok;
   }
+  int current_preset() override {
+    AUPreset p{};
+    UInt32 sz = sizeof p;
+    if (AudioUnitGetProperty(unit_, kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0, &p, &sz) != noErr) return -1;
+    if (p.presetName) CFRelease(p.presetName);
+    return p.presetNumber >= 0 ? (int)p.presetNumber : -1;  // user presets have negative numbers
+  }
+
+  // ---- .aupreset: the unit's ClassInfo dictionary as an XML property list -----------------------------------------------
+  bool save_preset_file(const std::string& path, const std::string& name, std::string* err) override {
+    flush_params();
+    CFPropertyListRef cls = nullptr;
+    UInt32 sz = sizeof cls;
+    if (AudioUnitGetProperty(unit_, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &cls, &sz) != noErr || !cls) {
+      if (err) *err = "the plug-in could not save its state";
+      return false;
+    }
+    bool ok = false;
+    if (CFGetTypeID(cls) == CFDictionaryGetTypeID()) {
+      CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(nullptr, 0, (CFDictionaryRef)cls);
+      if (d) {
+        CFStringRef nm = CFStringCreateWithBytes(nullptr, (const UInt8*)name.data(), (CFIndex)name.size(), kCFStringEncodingUTF8, false);
+        if (nm) {
+          CFDictionarySetValue(d, CFSTR("name"), nm);
+          CFRelease(nm);
+        }
+        CFDataRef xml = CFPropertyListCreateData(nullptr, d, kCFPropertyListXMLFormat_v1_0, 0, nullptr);
+        CFRelease(d);
+        if (xml) {
+          ok = preset_write_file(path, CFDataGetBytePtr(xml), (std::size_t)CFDataGetLength(xml), err);
+          CFRelease(xml);
+        }
+      }
+    }
+    CFRelease(cls);
+    if (!ok && err && err->empty()) *err = "the plug-in could not save its state";
+    return ok;
+  }
+  bool load_preset_file(const std::string& path, std::string* err) override {
+    std::vector<std::uint8_t> bytes;
+    if (!preset_read_file(path, bytes, err)) return false;
+    CFDataRef data = CFDataCreate(nullptr, bytes.data(), (CFIndex)bytes.size());
+    if (!data) return false;
+    CFPropertyListRef pl = CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr, nullptr);
+    CFRelease(data);
+    if (!pl) {
+      if (err) *err = "this is not a preset file";
+      return false;
+    }
+    bool ok = false;
+    if (CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
+      if (err) *err = "this is not a preset file";
+    } else {
+      auto num = [&](CFStringRef key, SInt64& v) {
+        const void* x = CFDictionaryGetValue((CFDictionaryRef)pl, key);
+        return x && CFGetTypeID(x) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)x, kCFNumberSInt64Type, &v);
+      };
+      SInt64 t = 0, st = 0, m = 0;
+      if (!num(CFSTR("type"), t) || !num(CFSTR("subtype"), st) || !num(CFSTR("manufacturer"), m)) {
+        if (err) *err = "this is not an Audio Unit preset";
+      } else if ((std::uint32_t)t != info_.type_code || (std::uint32_t)st != info_.subtype_code || (std::uint32_t)m != info_.manufacturer_code) {
+        if (err) *err = "this preset was made for a different plug-in";
+      } else {
+        ok = AudioUnitSetProperty(unit_, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &pl, sizeof pl) == noErr;
+        if (!ok && err) *err = "the plug-in refused the preset";
+      }
+    }
+    CFRelease(pl);
+    if (ok) {
+      for (std::size_t i = 0; i < params_.size(); ++i) pend_flag_[i].store(0);
+      any_pending_.store(false);
+    }
+    return ok;
+  }
 
  private:
+  static void event_cb(void* ref, void*, const AudioUnitEvent*, UInt64, AudioUnitParameterValue) {
+    auto* s = static_cast<AuInstance*>(ref);
+    std::shared_ptr<std::function<void()>> l;
+    {
+      std::lock_guard<std::mutex> lk(s->listener_mx_);
+      l = s->listener_;
+    }
+    if (l) (*l)();
+  }
+  void drop_listener() {
+    if (evl_) {
+      AUListenerDispose(evl_);
+      evl_ = nullptr;
+    }
+    std::lock_guard<std::mutex> lk(listener_mx_);
+    listener_ = nullptr;
+  }
   static OSStatus cb_beat_tempo(void* ref, Float64* beat, Float64* tempo) {
     auto* s = static_cast<AuInstance*>(ref);
     const double t = s->tr_tempo_.load(std::memory_order_relaxed);
@@ -496,6 +619,9 @@ class AuInstance final : public PluginInstance {
   std::atomic<bool> any_pending_{false};
   std::atomic<double> tr_tempo_{0}, tr_beat_{0}, cur_beat_{0};
   std::atomic<bool> tr_play_{false};
+  AUEventListenerRef evl_ = nullptr;
+  std::mutex listener_mx_;
+  std::shared_ptr<std::function<void()>> listener_;
 };
 
 }  // namespace

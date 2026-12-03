@@ -2,7 +2,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <mutex>
 
+#include "deckhand/audio/plugin_host.hpp"
+#include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 #include "fx.hpp"
 
 namespace deckhand {
@@ -90,6 +97,19 @@ std::string fx_plugin_info_json(const FxUnit& u) {
   esc(o, s ? s->error : std::string("no plug-in"));
   if (s && s->loaded) {
     plugins::PluginInstance* in = const_cast<PluginSlot*>(s)->eff.instance();
+    o += ",\"editor\":";
+    {
+      std::string why;
+      plugins::EditorSupport sup = in->editor_support(&why);
+      if (sup != plugins::EditorSupport::No && !plugins::editors_supported()) {
+        sup = plugins::EditorSupport::No;
+        why = plugins::editors_unsupported_reason();
+      }
+      esc(o, sup == plugins::EditorSupport::Yes ? "yes" : sup == plugins::EditorSupport::Maybe ? "maybe" : "no");
+      o += ",\"editor_reason\":";
+      esc(o, why);
+      o += std::string(",\"editor_open\":") + (plugins::editor_is_open(in) ? "true" : "false");
+    }
     o += ",\"render_errors\":" + std::to_string(in->render_errors()) + ",\"latency\":" + num(in->latency_seconds()) + ",\"params\":[";
     const auto& ps = in->params();
     for (std::size_t i = 0; i < ps.size(); ++i) {
@@ -144,5 +164,189 @@ bool fx_plugin_set_param(FxUnit& u, int index, double norm) {
   u.plug->eff.set_param(index, static_cast<float>(norm < 0 ? 0 : norm > 1 ? 1 : norm));
   return true;
 }
+
+// ---- programs and preset files ---------------------------------------------------------------------------------------
+bool fx_plugin_programs_json(FxUnit& u, std::string& out, std::string& error) {
+  out.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  plugins::PluginInstance* in = u.plug->eff.instance();
+  const std::vector<plugins::PresetInfo> ps = in->presets();
+  out = std::string("{\"supported\":") + (ps.empty() ? "false" : "true") + ",\"current\":" + std::to_string(ps.empty() ? -1 : in->current_preset()) +
+        ",\"programs\":[";
+  for (std::size_t i = 0; i < ps.size() && i < 4096; ++i) {
+    if (i) out += ',';
+    out += "{\"number\":" + std::to_string(ps[i].number) + ",\"name\":";
+    esc(out, ps[i].name);
+    out += '}';
+  }
+  out += "]}";
+  return true;
+}
+
+bool fx_plugin_program_select(FxUnit& u, const std::string& number_text, std::string& error) {
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  char* end = nullptr;
+  const long n = std::strtol(number_text.c_str(), &end, 10);
+  if (number_text.empty() || !end || *end != '\0' || n < -1000000 || n > 1000000) return error = "bad program number", false;
+  if (!u.plug->eff.instance()->load_preset(static_cast<int>(n))) return error = "the plug-in has no such program", false;
+  return true;
+}
+
+bool fx_plugin_presets_json(FxUnit& u, std::string& out, std::string& error) {
+  out.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  const plugins::PluginInfo& info = u.plug->info;
+  out = "{\"extension\":";
+  esc(out, plugins::preset_extension(info.format));
+  out += ",\"folders\":[";
+  bool first = true;
+  for (const auto& f : plugins::preset_folders(info)) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"path\":";
+    esc(out, f.first);
+    out += ",\"scope\":";
+    esc(out, f.second);
+    out += '}';
+  }
+  out += "],\"presets\":[";
+  first = true;
+  for (const auto& p : plugins::list_preset_files(info)) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"name\":";
+    esc(out, p.name);
+    out += ",\"path\":";
+    esc(out, p.path);
+    out += ",\"scope\":";
+    esc(out, p.scope);
+    out += '}';
+  }
+  out += "]}";
+  return true;
+}
+
+bool fx_plugin_preset_load(FxUnit& u, const std::string& path, std::string& error) {
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  if (path.empty() || path.size() > 1024 || path.find('\0') != std::string::npos) return error = "bad preset path", false;
+  return u.plug->eff.instance()->load_preset_file(path, &error);
+}
+
+bool fx_plugin_preset_save(FxUnit& u, const std::string& name_or_path, std::string& written, std::string& error) {
+  written.clear();
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  const std::string path = plugins::preset_save_path(u.plug->info, name_or_path, &error);
+  if (path.empty()) return false;
+  const auto stem = std::filesystem::u8path(path).stem().u8string();
+  const std::string name(stem.begin(), stem.end());
+  if (!u.plug->eff.instance()->save_preset_file(path, name, &error)) return false;
+  written = path;
+  return true;
+}
+
+// ---- plug-in windows -------------------------------------------------------------------------------------------------
+namespace {
+struct EditorReg {
+  std::mutex mx;
+  std::map<const plugins::PluginInstance*, std::pair<int, int>> who;  // instance -> (target, unit id)
+  std::map<const plugins::PluginInstance*, std::string> ids;          // plug-in id while its window is open (crash marker)
+  FxEditorNotify notify;
+  bool sink_set = false;
+};
+EditorReg& reg() {
+  static EditorReg r;
+  return r;
+}
+
+void editor_event(const plugins::PluginInstance* inst, plugins::EditorEvent ev) {
+  int target = -1, unit = -1;
+  std::string id;
+  FxEditorNotify fn;
+  {
+    EditorReg& r = reg();
+    std::lock_guard<std::mutex> lk(r.mx);
+    const auto it = r.who.find(inst);
+    if (it == r.who.end()) return;
+    target = it->second.first;
+    unit = it->second.second;
+    fn = r.notify;
+    if (ev != plugins::EditorEvent::Edited) {
+      const auto ii = r.ids.find(inst);
+      if (ii != r.ids.end()) id = ii->second;
+      r.who.erase(it);
+      r.ids.erase(inst);
+    }
+  }
+  if (!id.empty()) plugin_host_editor_mark(id, false);
+  if (fn) fn(target, unit, ev == plugins::EditorEvent::ClosedByUser ? 0 : ev == plugins::EditorEvent::ClosedByHost ? 1 : 2);
+}
+}  // namespace
+
+void fx_plugin_editor_set_notify(FxEditorNotify fn) {
+  EditorReg& r = reg();
+  std::lock_guard<std::mutex> lk(r.mx);
+  r.notify = std::move(fn);
+}
+
+bool fx_plugin_editor_open(FxUnit& u, int target, int unit_id, std::string& error) {
+  if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
+  if (!plugins::editors_supported()) return error = plugins::editors_unsupported_reason(), false;
+  plugins::PluginInstance* in = u.plug->eff.instance();
+  std::string why;
+  if (in->editor_support(&why) == plugins::EditorSupport::No) return error = why.empty() ? "this plug-in has no window" : why, false;
+  const std::string id = u.plug->info.id;
+  if (!plugin_host_editor_allowed(id, error)) return false;
+  EditorReg& r = reg();
+  {
+    std::lock_guard<std::mutex> lk(r.mx);
+    if (!r.sink_set) {
+      plugins::set_editor_event_sink(&editor_event);
+      r.sink_set = true;
+    }
+    r.who[in] = {target, unit_id};
+    r.ids[in] = id;
+  }
+  const bool was_open = plugins::editor_is_open(in);
+  if (!was_open) plugin_host_editor_mark(id, true);  // a crash while the window exists leaves this behind (see plugin_host_editor_recover)
+  if (!plugins::editor_open(in, u.plug->info.name.empty() ? std::string("Plug-in") : u.plug->info.name, &error)) {
+    if (!was_open) {
+      plugin_host_editor_mark(id, false);
+      std::lock_guard<std::mutex> lk(r.mx);
+      r.who.erase(in);
+      r.ids.erase(in);
+    }
+    return false;
+  }
+  return true;
+}
+
+bool fx_plugin_editor_close(FxUnit& u) {
+  if (!u.plug || !u.plug->loaded) return true;
+  return plugins::editor_close(u.plug->eff.instance());
+}
+
+std::string fx_plugin_editor_json(const FxUnit& u) {
+  std::string o = "{\"supported\":";
+  o += plugins::editors_supported() ? "true" : "false";
+  plugins::PluginInstance* in = (u.plug && u.plug->loaded) ? const_cast<PluginSlot*>(u.plug)->eff.instance() : nullptr;
+  std::string why = in ? std::string() : std::string("the plug-in is not loaded");
+  plugins::EditorSupport sup = plugins::EditorSupport::No;
+  if (in) sup = in->editor_support(&why);
+  if (sup != plugins::EditorSupport::No && !plugins::editors_supported()) {
+    sup = plugins::EditorSupport::No;
+    why = plugins::editors_unsupported_reason();
+  }
+  o += ",\"support\":";
+  esc(o, sup == plugins::EditorSupport::Yes ? "yes" : sup == plugins::EditorSupport::Maybe ? "maybe" : "no");
+  o += ",\"reason\":";
+  esc(o, why);
+  const plugins::EditorWindowInfo w = in ? plugins::editor_window_info(in) : plugins::EditorWindowInfo{};
+  o += std::string(",\"open\":") + (w.open ? "true" : "false") + ",\"visible\":" + (w.visible ? "true" : "false") +
+       ",\"width\":" + std::to_string(w.content.width) + ",\"height\":" + std::to_string(w.content.height) +
+       ",\"resizable\":" + (w.resizable ? "true" : "false") + "}";
+  return o;
+}
+
+void fx_plugin_editor_close_all() { plugins::editor_close_all(); }
 
 }  // namespace deckhand

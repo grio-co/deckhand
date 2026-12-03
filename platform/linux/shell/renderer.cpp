@@ -18,7 +18,7 @@ namespace {
 #define DH_GL_V1(X)                                                                                              \
   X(glGenTextures) X(glDeleteTextures) X(glBindTexture) X(glTexImage2D) X(glTexSubImage2D) X(glTexParameteri)  \
   X(glPixelStorei) X(glViewport) X(glEnable) X(glDisable) X(glClearColor) X(glClear) X(glScissor)               \
-  X(glDrawElements) X(glReadPixels)
+  X(glDrawElements) X(glReadPixels) X(glFinish)
 #define DH_GL_V2(X)                                                                                              \
   X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLCREATESHADERPROC, glCreateShader)                           \
   X(PFNGLSHADERSOURCEPROC, glShaderSource) X(PFNGLCOMPILESHADERPROC, glCompileShader)                           \
@@ -78,6 +78,7 @@ bool load_functions() {
 #define glScissor p_glScissor
 #define glDrawElements p_glDrawElements
 #define glReadPixels p_glReadPixels
+#define glFinish p_glFinish
 #define glActiveTexture p_glActiveTexture
 #define glCreateShader p_glCreateShader
 #define glShaderSource p_glShaderSource
@@ -187,44 +188,72 @@ void chunk(std::FILE* f, const char* type, const std::vector<std::uint8_t>& body
 }  // namespace
 
 Renderer::~Renderer() {
-  if (!program_) return;
   for (auto& [id, t] : textures_) glDeleteTextures(1, &t.id);
-  glDeleteBuffers(1, &vbo_);
-  glDeleteBuffers(1, &ebo_);
-  glDeleteVertexArrays(1, &vao_);
-  glDeleteProgram(program_);
+  if (!pipelines_.empty()) destroy(pipelines_[0]);  // the others belong to contexts that are gone by now
+}
+
+void Renderer::destroy(Pipeline& p) {
+  if (!p.program) return;
+  glDeleteBuffers(1, &p.vbo);
+  glDeleteBuffers(1, &p.ebo);
+  glDeleteVertexArrays(1, &p.vao);
+  glDeleteProgram(p.program);
+  p = Pipeline{};
+}
+
+bool Renderer::build(Pipeline& p) const {
+  const std::string header = gles_ ? "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n"
+                                   : "#version 330 core\n";
+  const unsigned vs = compile(GL_VERTEX_SHADER, header + kVertexBody);
+  const unsigned fs = compile(GL_FRAGMENT_SHADER, header + kFragmentBody);
+  if (!vs || !fs) return false;
+  p.program = glCreateProgram();
+  glAttachShader(p.program, vs);
+  glAttachShader(p.program, fs);
+  glLinkProgram(p.program);
+  glDeleteShader(vs);
+  glDeleteShader(fs);
+  GLint ok = 0;
+  glGetProgramiv(p.program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[1024] = {0};
+    glGetProgramInfoLog(p.program, sizeof log - 1, nullptr, log);
+    SDL_Log("DeckHand: shader link failed: %s", log);
+    glDeleteProgram(p.program);
+    p = Pipeline{};
+    return false;
+  }
+  p.viewport_loc = glGetUniformLocation(p.program, "u_viewport");
+  glUseProgram(p.program);
+  glUniform1i(glGetUniformLocation(p.program, "u_tex"), 0);
+  glGenVertexArrays(1, &p.vao);
+  glGenBuffers(1, &p.vbo);
+  glGenBuffers(1, &p.ebo);
+  return true;
 }
 
 bool Renderer::init(bool gles) {
   if (!load_functions()) return false;
-  const std::string header = gles ? "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n"
-                                  : "#version 330 core\n";
-  const unsigned vs = compile(GL_VERTEX_SHADER, header + kVertexBody);
-  const unsigned fs = compile(GL_FRAGMENT_SHADER, header + kFragmentBody);
-  if (!vs || !fs) return false;
-  program_ = glCreateProgram();
-  glAttachShader(program_, vs);
-  glAttachShader(program_, fs);
-  glLinkProgram(program_);
-  glDeleteShader(vs);
-  glDeleteShader(fs);
-  GLint ok = 0;
-  glGetProgramiv(program_, GL_LINK_STATUS, &ok);
-  if (!ok) {
-    char log[1024] = {0};
-    glGetProgramInfoLog(program_, sizeof log - 1, nullptr, log);
-    SDL_Log("DeckHand: shader link failed: %s", log);
-    glDeleteProgram(program_);
-    program_ = 0;
-    return false;
-  }
-  viewport_loc_ = glGetUniformLocation(program_, "u_viewport");
-  glUseProgram(program_);
-  glUniform1i(glGetUniformLocation(program_, "u_tex"), 0);
-  glGenVertexArrays(1, &vao_);
-  glGenBuffers(1, &vbo_);
-  glGenBuffers(1, &ebo_);
-  return true;
+  gles_ = gles;
+  pipelines_.assign(1, Pipeline{});
+  return build(pipelines_[0]);
+}
+
+int Renderer::add_pipeline() {
+  Pipeline p;
+  if (!build(p)) return -1;
+  for (std::size_t i = 1; i < pipelines_.size(); ++i)
+    if (!pipelines_[i].program) {
+      pipelines_[i] = p;
+      return static_cast<int>(i);
+    }
+  pipelines_.push_back(p);
+  return static_cast<int>(pipelines_.size() - 1);
+}
+
+void Renderer::drop_pipeline(int pipeline) {
+  if (pipeline <= 0 || pipeline >= static_cast<int>(pipelines_.size())) return;
+  destroy(pipelines_[static_cast<std::size_t>(pipeline)]);
 }
 
 void Renderer::apply(const dh_tex_upload& u) {
@@ -250,7 +279,7 @@ void Renderer::apply(const dh_tex_upload& u) {
   glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
-void Renderer::render(const dh_frame& f, int width, int height) {
+void Renderer::apply_textures(const dh_frame& f) {
   for (std::uint32_t i = 0; i < f.upload_count; ++i) apply(f.uploads[i]);
   for (std::uint32_t i = 0; i < f.release_count; ++i) {
     const auto it = textures_.find(f.releases[i]);
@@ -258,15 +287,26 @@ void Renderer::render(const dh_frame& f, int width, int height) {
     glDeleteTextures(1, &it->second.id);
     textures_.erase(it);
   }
+  // Other contexts see the changes once these commands have completed (the textures are shared between them).
+  if (pipelines_.size() > 1 && (f.upload_count || f.release_count)) glFinish();
+}
 
+void Renderer::render(const dh_frame& f, int width, int height) {
+  apply_textures(f);
+  draw(f, width, height, 0);
+}
+
+void Renderer::draw(const dh_frame& f, int width, int height, int pipeline) {
+  if (pipeline < 0 || pipeline >= static_cast<int>(pipelines_.size()) || !pipelines_[static_cast<std::size_t>(pipeline)].program) return;
+  const Pipeline& pipe = pipelines_[static_cast<std::size_t>(pipeline)];
   glViewport(0, 0, width, height);
   glDisable(GL_SCISSOR_TEST);
   glClearColor(f.clear_rgba[0], f.clear_rgba[1], f.clear_rgba[2], f.clear_rgba[3]);
   glClear(GL_COLOR_BUFFER_BIT);
   if (f.vtx_count == 0 || f.idx_count == 0 || width <= 0 || height <= 0) return;
 
-  glUseProgram(program_);
-  glUniform2f(viewport_loc_, static_cast<float>(width), static_cast<float>(height));
+  glUseProgram(pipe.program);
+  glUniform2f(pipe.viewport_loc, static_cast<float>(width), static_cast<float>(height));
   glEnable(GL_BLEND);
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glDisable(GL_DEPTH_TEST);
@@ -274,10 +314,10 @@ void Renderer::render(const dh_frame& f, int width, int height) {
   glEnable(GL_SCISSOR_TEST);
   glActiveTexture(GL_TEXTURE0);
 
-  glBindVertexArray(vao_);
-  glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+  glBindVertexArray(pipe.vao);
+  glBindBuffer(GL_ARRAY_BUFFER, pipe.vbo);
   glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(f.vtx_count) * sizeof(dh_vertex), f.vtx, GL_STREAM_DRAW);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo_);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pipe.ebo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(f.idx_count) * 4, f.idx, GL_STREAM_DRAW);
   glEnableVertexAttribArray(0);
   glEnableVertexAttribArray(1);

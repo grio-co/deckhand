@@ -31,7 +31,9 @@
 #include "browser_panes.hpp"
 #include "trash_history.hpp"
 #include "deckhand/app/api_bridge.hpp"
+#include "deckhand/app/auto_analyse.hpp"
 #include "deckhand/app/automix.hpp"
+#include "add_reveal.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/play_queue.hpp"
@@ -281,6 +283,16 @@ struct CaptureUi {
 
 using namespace detail;
 
+// Programs and preset files of one plug-in unit, as the chain editor shows them (read from the engine, see app_chain.cpp).
+struct ChainPluginPresets {
+  int target = -1, unit = -1;
+  bool read = false, supported = false;
+  int current = -1;
+  std::vector<std::pair<int, std::string>> programs;  // number, name
+  struct File { std::string name, path, scope; };
+  std::vector<File> files;
+};
+
 class App final : public ControlSink, public ApiHost, public ui::SkinHost {
  public:
   App(const dh_platform& platform, const dh_config& config);
@@ -399,6 +411,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   }
   std::string api_device_backup_dir() override { return data_dir_ + "/device-backups"; }
   void api_library_changed() override { rows_dirty_ = true; }
+  void api_tracks_added() override {
+    rows_dirty_ = true;
+    if (analyser_) analyser_->enqueue_unanalysed();
+  }
+  std::string api_analysis_json() override;
   void api_sync_run() override {
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
@@ -551,6 +568,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void stop_signal_watch();
   void start_audio();
   void restart_audio();
+  void apply_track_storage();
   void apply_input(bool force);  // microphone input from the settings (opens nothing while none is chosen)
   void set_status(const std::string& s) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -832,6 +850,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   mixer::Settings laws_;  // the laws the engine has (state_mutex_)
   std::unique_ptr<MetadataJob> meta_;
+  // Background analysis of tracks that entered the library (auto_analyse.hpp); after habit_cache_, which it shares.
+  std::unique_ptr<AutoAnalyser> analyser_;
+  void start_analyser();
+  AddBurst add_burst_;                     // loader thread: files added by one drop or dialog
+  std::atomic<std::int64_t> reveal_id_{0};  // the track to show in the table at the next refresh (browse_mutex_ for the lookup)
+  void apply_reveal();                      // browse_mutex_ held
   std::vector<std::int64_t> meta_sel_;  // the tracks the panel will look up (selection when it opened)
   std::string meta_note_;
   bool meta_overwrite_ = false;
@@ -965,6 +989,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   int chain_pinfo_unit_ = -1, chain_pinfo_target_ = -1;
   double chain_pinfo_at_ = 0;
   bool chain_pinfo_dirty_ = false;
+  // Programs and preset files of the selected plug-in unit (read when the unit changes and after every select / load).
+  ChainPluginPresets chain_pp_;
+  bool chain_pp_open_ = false;  // the preset list is shown instead of the parameters
+  int chain_pp_page_ = 0;
+  Field f_chain_pp_name_;
+  std::atomic<bool> editor_refresh_{false};  // a plug-in window opened / closed / was edited (any thread): re-read the unit's info
   std::vector<std::string> chain_presets_cache_;
   // trash / history panel
   int trash_tab_ = 0;  // 0 trash, 1 history of the selected track, 2 recent edits

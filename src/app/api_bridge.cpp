@@ -893,6 +893,51 @@ struct ApiBridge::Impl {
     return info;
   }
 
+  // Runs a plug-in window operation on a unit and answers the window's state (EditorQuery's JSON). False + error when the
+  // unit is no (loaded) plug-in, has no window, or this platform has none.
+  bool plugin_window_json(int target, int id, PluginOpKind kind, Json& out, std::string& error) {
+    PluginOp op;
+    op.kind = kind;
+    op.target = target;
+    op.id = id;
+    PluginOpResult res;
+    if (!host.api_engine().plugin_op(op, res)) {
+      error = res.error.empty() ? "the plug-in window operation failed" : res.error;
+      return false;
+    }
+    if (kind != PluginOpKind::EditorQuery) {
+      op.kind = PluginOpKind::EditorQuery;
+      res = PluginOpResult{};
+      if (!host.api_engine().plugin_op(op, res)) {
+        error = res.error;
+        return false;
+      }
+    }
+    out = Json::parse(res.data);
+    if (!out.is_object()) {
+      error = "the engine gave no window state";
+      return false;
+    }
+    return true;
+  }
+
+  // Runs one of the plug-in program / preset operations and answers the reply (JSON text for the list operations, a path for
+  // a save). False + error when the unit is no loaded plug-in or the plug-in refused (the reason is the plug-in host's).
+  bool plugin_data_op(int target, int id, PluginOpKind kind, const std::string& data, std::string& reply, std::string& error) {
+    PluginOp op;
+    op.kind = kind;
+    op.target = target;
+    op.id = id;
+    op.data = data;
+    PluginOpResult res;
+    if (!host.api_engine().plugin_op(op, res)) {
+      error = res.error.empty() ? "the plug-in operation failed" : res.error;
+      return false;
+    }
+    reply = res.data;
+    return true;
+  }
+
   static bool effect_from_json(const Json& v, EffectKind& out) {
     if (v.is_string()) {
       out = effect_from_slug(v.as_string());
@@ -3161,6 +3206,109 @@ struct ApiBridge::Impl {
       if (!info.is_object() || !info.contains("params")) return Response::error(409, "that unit is not a loaded plug-in");
       return Response::ok(info);
     });
+    // The plug-in's own window (macOS; elsewhere the engine answers "not available on this platform yet").
+    s.add_route("GET", "/v1/fx/chains/{target}/units/{id}/plugin/window", "read", [this](const Request& r) {
+      int t = 0;
+      Response bad;
+      std::int64_t id = 0;
+      if (!chain_target(r, t, bad)) return bad;
+      if (!int_param(r, "id", id) || !unit_exists(t, static_cast<int>(id))) return Response::error(404, "no such unit in this chain");
+      Json out;
+      std::string err;
+      if (!plugin_window_json(t, static_cast<int>(id), PluginOpKind::EditorQuery, out, err)) return Response::error(409, err);
+      return Response::ok(std::move(out));
+    });
+    s.add_route("POST", "/v1/fx/chains/{target}/units/{id}/plugin/window", "control:fx:{target}", [this](const Request& r) {
+      int t = 0;
+      Response bad;
+      std::int64_t id = 0;
+      if (!chain_target(r, t, bad)) return bad;
+      if (!int_param(r, "id", id) || !unit_exists(t, static_cast<int>(id))) return Response::error(404, "no such unit in this chain");
+      if (!r.body["open"].is_bool()) return Response::error(400, "open must be true (show the window) or false (close it)");
+      Json out;
+      std::string err;
+      if (!plugin_window_json(t, static_cast<int>(id), r.body["open"].as_bool() ? PluginOpKind::EditorOpen : PluginOpKind::EditorClose, out, err))
+        return Response::error(409, err);
+      return Response::ok(std::move(out));
+    });
+    // Programs (factory presets) and preset files of a plug-in unit (docs/PLUGINS.md "Presets").
+    const auto plugin_unit = [this](const Request& r, int& t, int& id, Response& bad) {
+      std::int64_t i = 0;
+      if (!chain_target(r, t, bad)) return false;
+      if (!int_param(r, "id", i) || !unit_exists(t, static_cast<int>(i))) {
+        bad = Response::error(404, "no such unit in this chain");
+        return false;
+      }
+      id = static_cast<int>(i);
+      return true;
+    };
+    const auto plugin_json_reply = [](const std::string& reply) {
+      Json out = Json::parse(reply);
+      return out.is_object() ? Response::ok(std::move(out)) : Response::error(409, "the engine gave no answer");
+    };
+    s.add_route("GET", "/v1/fx/chains/{target}/units/{id}/plugin/programs", "read", [this, plugin_unit, plugin_json_reply](const Request& r) {
+      int t = 0, id = 0;
+      Response bad;
+      if (!plugin_unit(r, t, id, bad)) return bad;
+      std::string reply, err;
+      if (!plugin_data_op(t, id, PluginOpKind::ProgramList, "", reply, err)) return Response::error(409, err);
+      return plugin_json_reply(reply);
+    });
+    s.add_route("POST", "/v1/fx/chains/{target}/units/{id}/plugin/program", "control:fx:{target}", [this, plugin_unit](const Request& r) {
+      int t = 0, id = 0;
+      Response bad;
+      if (!plugin_unit(r, t, id, bad)) return bad;
+      if (!r.body["number"].is_number()) return Response::error(400, "number must be a program number from GET .../plugin/programs");
+      std::string reply, err;
+      if (!plugin_data_op(t, id, PluginOpKind::ProgramSelect, std::to_string(r.body["number"].as_int(-1)), reply, err)) return Response::error(409, err);
+      Response ok;
+      ok.status = 204;
+      return ok;
+    });
+    s.add_route("GET", "/v1/fx/chains/{target}/units/{id}/plugin/presets", "read", [this, plugin_unit, plugin_json_reply](const Request& r) {
+      int t = 0, id = 0;
+      Response bad;
+      if (!plugin_unit(r, t, id, bad)) return bad;
+      std::string reply, err;
+      if (!plugin_data_op(t, id, PluginOpKind::PresetList, "", reply, err)) return Response::error(409, err);
+      return plugin_json_reply(reply);
+    });
+    s.add_route("POST", "/v1/fx/chains/{target}/units/{id}/plugin/preset/load", "control:fx:{target}", [this, plugin_unit](const Request& r) {
+      int t = 0, id = 0;
+      Response bad;
+      if (!plugin_unit(r, t, id, bad)) return bad;
+      if (!r.body["path"].is_string() || r.body["path"].as_string().empty()) return Response::error(400, "path must be a preset file from GET .../plugin/presets");
+      std::string reply, err;
+      {  // only a file the preset list offers: a token must not be able to make the engine open any file on the machine
+        std::string listed;
+        if (!plugin_data_op(t, id, PluginOpKind::PresetList, "", listed, err)) return Response::error(409, err);
+        bool found = false;
+        const Json list = Json::parse(listed);
+        const Json& presets = list["presets"];
+        for (std::size_t i = 0; presets.is_array() && i < presets.size(); ++i)
+          if (presets.at(i)["path"].is_string() && presets.at(i)["path"].as_string() == r.body["path"].as_string()) found = true;
+        if (!found) return Response::error(400, "path must be a preset file from GET .../plugin/presets");
+      }
+      if (!plugin_data_op(t, id, PluginOpKind::PresetLoad, r.body["path"].as_string(), reply, err)) return Response::error(409, err);
+      Response ok;
+      ok.status = 204;
+      return ok;
+    });
+    s.add_route("POST", "/v1/fx/chains/{target}/units/{id}/plugin/preset/save", "control:fx:{target}", [this, plugin_unit](const Request& r) {
+      int t = 0, id = 0;
+      Response bad;
+      if (!plugin_unit(r, t, id, bad)) return bad;
+      // A name only, never a path: a token must not be able to make the engine write anywhere on the machine.
+      const std::string name = r.body["name"].is_string() ? r.body["name"].as_string() : std::string();
+      if (name.empty() || name.find_first_of("/\\:") != std::string::npos || name[0] == '.')
+        return Response::error(400, "name must be a plain preset name (saved in the plug-in's user preset folder)");
+      std::string reply, err;
+      if (!plugin_data_op(t, id, PluginOpKind::PresetSave, name, reply, err))
+        return Response::error(409, err);
+      Json out = Json::object();
+      out.set("path", reply);
+      return Response::ok(std::move(out));
+    });
     s.add_route("GET", "/v1/fx/plugins", "read", [](const Request&) { return Response::ok(plugins_json()); });
     s.add_route("POST", "/v1/fx/plugins/rescan", "control:fx", [](const Request&) {
       if (!plugin_service().status().supported) return Response::error(409, "this build cannot host plug-ins");
@@ -3471,6 +3619,8 @@ struct ApiBridge::Impl {
         std::lock_guard<std::mutex> lock(lib_mutex);
         j.set("tracks", lib.track_count());
       }
+      const std::string analysis = host.api_analysis_json();
+      if (!analysis.empty()) j.set("analysis", Json::parse(analysis));
       return Response::ok(std::move(j));
     });
     s.add_route("GET", "/v1/decks", "read", [this](const Request&) {
@@ -4702,7 +4852,10 @@ struct ApiBridge::Impl {
         st = import_library_xml(lib, path, o);
       }
       if (!st.ok) return Response::error(409, st.error);
-      if (!o.dry_run) host.api_library_changed();
+      if (!o.dry_run) {
+        host.api_library_changed();
+        host.api_tracks_added();
+      }
       return Response::ok(import_stats_json(st));
     });
     s.add_route("POST", "/v1/library/playlists/{id}/export/m3u8", "export", [this](const Request& r) {
@@ -4744,7 +4897,10 @@ struct ApiBridge::Impl {
         st = import_playlist_m3u8(lib, path, o);
       }
       if (!st.ok) return Response::error(409, st.error);
-      if (!o.dry_run) host.api_library_changed();
+      if (!o.dry_run) {
+        host.api_library_changed();
+        host.api_tracks_added();
+      }
       return Response::ok(import_stats_json(st));
     });
     s.add_route("POST", "/v1/export/preflight", "export", [this](const Request& r) {
@@ -5073,6 +5229,15 @@ bool ApiBridge::running() const { return impl_->server && impl_->server->running
 std::string ApiBridge::describe() const { return impl_->description; }
 std::uint16_t ApiBridge::port() const { return impl_->server && impl_->server->running() ? impl_->server->port() : 0; }
 void ApiBridge::engine_event(const EngineEvent& e) { impl_->engine_event(e); }
+void ApiBridge::track_analysed(std::int64_t track_id, bool ok, int cues) {
+  if (!impl_->server) return;
+  Json e = Json::object();
+  e.set("type", "track.analysed");
+  e.set("track_id", static_cast<long long>(track_id));
+  e.set("ok", ok);
+  e.set("cues", cues);
+  impl_->server->publish("events", e);
+}
 
 }  // namespace deckhand
 
@@ -5086,6 +5251,7 @@ bool ApiBridge::running() const { return false; }
 std::string ApiBridge::describe() const { return "API off"; }
 std::uint16_t ApiBridge::port() const { return 0; }
 void ApiBridge::engine_event(const EngineEvent&) {}
+void ApiBridge::track_analysed(std::int64_t, bool, int) {}
 }  // namespace deckhand
 
 #endif

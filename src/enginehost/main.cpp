@@ -29,6 +29,7 @@
 #include <fstream>
 #include <list>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "deckhand/audio/plugin_host.hpp"
@@ -36,6 +37,7 @@
 #include "deckhand/audio/ipc.hpp"
 #include "deckhand/audio/ui_liveness.hpp"
 #include "deckhand/log/log.hpp"
+#include "deckhand/plugins/editor.hpp"
 #include "deckhand/midi/controller.hpp"
 
 #if defined(__APPLE__)
@@ -136,6 +138,7 @@ class Host final : public ControlSink {
   int drain_commands();
   void apply_load(const WireCommand& w);
   void pump_events();
+  void pump_plugin_editor_edits();
   void pump_stream();
   void publish_views();
   void publish_device();
@@ -160,6 +163,9 @@ class Host final : public ControlSink {
   std::unique_ptr<HidIO> hid_;
 
   std::mutex dev_mutex_, rec_mutex_, event_mutex_, hub_mutex_, input_mutex_, input_pub_mutex_;
+  std::mutex edit_mutex_;  // plug-in windows: units whose plug-in changed a parameter itself since the last event (target, unit id)
+  std::set<std::pair<int, int>> edited_;
+  std::uint64_t last_edit_event_ns_ = 0;
   OutputConfig last_cfg_;
   bool want_open_ = false;
   std::string choice_, rec_path_;
@@ -242,6 +248,21 @@ bool Host::init(std::string& error) {
   service_ = std::thread([this] { service_main(); });
   server_ = std::thread([this] { server_main(); });
   plugin_host_set_dir(opt_.data_dir + "/plugins");  // scan cache, blocklist and probe results, shared with the app
+  // Plug-in windows: a plug-in whose window was open when the previous engine process died loses its window (not its audio).
+  for (const std::string& id : plugin_host_editor_recover()) DH_LOG(Warn, "the previous engine process died with a window of plug-in %s open: its window is disabled now", id.c_str());
+  plugin_host_editor_set_notify([this](int target, int unit, int what) {
+    if (what == 2) {  // edits can come in bursts: coalesced and sent by the service thread
+      std::lock_guard<std::mutex> lock(edit_mutex_);
+      edited_.insert({target, unit});
+      return;
+    }
+    WireEvent e;
+    e.kind = kEvPluginEditor;
+    e.slot = target;
+    e.deck = static_cast<std::uint32_t>(std::max(0, unit));
+    e.sched_id = static_cast<std::uint64_t>(what);
+    push_event(e);
+  });
   DH_LOG(Info, "engine process %u up (data %s)%s", current_pid(), opt_.data_dir.c_str(), opt_.null_audio ? ", null audio" : "");
   return true;
 }
@@ -249,9 +270,10 @@ bool Host::init(std::string& error) {
 void Host::run() {
   while (!quit_ && g_signal.load() == 0) {
 #if defined(__APPLE__)
-    // CoreMIDI delivers device changes through the main thread's run loop.
+    // CoreMIDI delivers device changes through the main thread's run loop; so do plug-in windows (AppKit events and the
+    // work other threads hand to the main thread): editor_pump runs the same loop and, once a window exists, the event queue.
     const auto t0 = std::chrono::steady_clock::now();
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    plugins::editor_pump(0.02);
     if (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(10)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
 #else
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -263,6 +285,7 @@ void Host::run() {
 
 void Host::shutdown(int fade_ms) {
   sh_->hdr.engine_state.store(kStopping);
+  plugin_host_editor_close_all();  // windows first: the plug-in views go before the plug-ins (main thread)
   {
     std::lock_guard<std::mutex> lock(dev_mutex_);
     want_open_ = false;  // the recheck must not reopen the device while we leave
@@ -371,7 +394,28 @@ void Host::apply_load(const WireCommand& w) {
   push_event(ev);
 }
 
+void Host::pump_plugin_editor_edits() {
+  const std::uint64_t t = now_ns();
+  if (t - last_edit_event_ns_ < 250ull * 1000000ull) return;
+  std::set<std::pair<int, int>> take;
+  {
+    std::lock_guard<std::mutex> lock(edit_mutex_);
+    take.swap(edited_);
+  }
+  last_edit_event_ns_ = t;
+  if (!ui_alive_.load()) return;
+  for (const auto& tu : take) {
+    WireEvent e;
+    e.kind = kEvPluginEditor;
+    e.slot = tu.first;
+    e.deck = static_cast<std::uint32_t>(std::max(0, tu.second));
+    e.sched_id = 2;
+    push_event(e);
+  }
+}
+
 void Host::pump_events() {
+  pump_plugin_editor_edits();
   EngineEvent e;
   while (engine_.poll(e)) {
     WireEvent w;
@@ -673,6 +717,7 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
         out.u8(0), out.str("another DeckHand window is attached to this engine"), out.u32(0);
         return;
       }
+      if (cur != pid) plugin_host_editor_close_all();  // plug-in windows belong to the UI that opened them
       const std::uint32_t epoch = sh_->hdr.ui_epoch.fetch_add(1) + 1;  // producers of the previous UI stop here
       const std::uint32_t acks = reset_acks_.load();
       reset_request_ = true;
@@ -684,7 +729,10 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       DH_LOG(Info, "UI pid %u attached (epoch %u)", pid, epoch);
       return;
     }
-    case kReqDetach: sh_->hdr.ui_pid.store(0); return;
+    case kReqDetach:
+      plugin_host_editor_close_all();  // the UI is leaving: its plug-in windows go with it
+      sh_->hdr.ui_pid.store(0);
+      return;
     case kReqOpenDevice: {
       OutputConfig cfg;
       cfg.device_hint = rd.str();

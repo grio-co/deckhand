@@ -8,6 +8,7 @@
 #include <future>
 
 #include "app_impl.hpp"
+#include "deckhand/api/json.hpp"
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/controls.hpp"
 #include "deckhand/app/plugin_service.hpp"
@@ -29,6 +30,40 @@ using namespace deckhand::detail;
 namespace {
 constexpr int kSliderBase = 3000;  // held_ ids of the panel's sliders
 constexpr int kPageSize = 8;
+
+// Asks the engine for the unit's programs and preset files. A failure leaves `out` empty and returns the reason.
+std::string read_plugin_presets(IEngine& engine, int target, int unit, ChainPluginPresets& out) {
+  out = ChainPluginPresets{};
+  out.target = target;
+  out.unit = unit;
+  out.read = true;
+  PluginOp op;
+  op.target = target;
+  op.id = unit;
+  PluginOpResult res;
+  op.kind = PluginOpKind::ProgramList;
+  if (engine.plugin_op(op, res)) {
+    const api::Json j = api::Json::parse(res.data);
+    out.supported = j["supported"].as_bool(false);
+    out.current = static_cast<int>(j["current"].as_int(-1));
+    for (std::size_t i = 0; i < j["programs"].size(); ++i)
+      out.programs.emplace_back(static_cast<int>(j["programs"].at(i)["number"].as_int(0)), j["programs"].at(i)["name"].as_string());
+    if (out.programs.empty()) out.supported = false;
+  }
+  std::string error;
+  op.kind = PluginOpKind::PresetList;
+  res = PluginOpResult{};
+  if (engine.plugin_op(op, res)) {
+    const api::Json j = api::Json::parse(res.data);
+    for (std::size_t i = 0; i < j["presets"].size(); ++i) {
+      const api::Json& f = j["presets"].at(i);
+      out.files.push_back({f["name"].as_string(), f["path"].as_string(), f["scope"].as_string()});
+    }
+  } else {
+    error = res.error;
+  }
+  return error;
+}
 
 std::string percent(double v) { return std::to_string(static_cast<int>(std::lround(v * 100))) + "%"; }
 }  // namespace
@@ -308,11 +343,13 @@ void App::draw_chain_panel(const Rect& m) {
         return ch;
       };
       double nv = 0;
-      dl_.text(rx, cy + 2, skin_->fit(u->kind == EffectKind::Plugin && !chain_pinfo_.name.empty() ? chain_pinfo_.name : (info ? fx_name(*info) : ""), 14, 1, rwid), 14, th.text, Align::Left, rwid, 1);
+      dl_.text(rx, cy + 2, skin_->fit(u->kind == EffectKind::Plugin && !chain_pinfo_.name.empty() ? chain_pinfo_.name : (info ? fx_name(*info) : ""), 14, 1, rwid * 0.5f), 14, th.text, Align::Left, rwid * 0.5f, 1);
+      const float title_y = cy;
       cy += 28;
       if (row(T("chain.wet"), u->wet, 1, percent(u->wet), nv)) set_field(FxField::Wet, nv);
       if (u->kind == EffectKind::Plugin) {
         const double now = now_;
+        if (editor_refresh_.exchange(false)) chain_pinfo_at_ = -1e9;
         if (chain_pinfo_unit_ != u->id || chain_pinfo_target_ != chain_target_ || (chain_pinfo_dirty_ && now - chain_pinfo_at_ > 0.15) || now - chain_pinfo_at_ > 2.0) {
           PluginOp op;
           op.target = chain_target_;
@@ -332,13 +369,126 @@ void App::draw_chain_panel(const Rect& m) {
           chain_pinfo_at_ = now;
           chain_pinfo_dirty_ = false;
         }
+        // the plug-in's own window ("yes": it has one, "maybe": it may; "no": only the generic list below)
+        if (chain_pinfo_.loaded && chain_pinfo_.editor != "no") {
+          const bool open = chain_pinfo_.editor_open;
+          if (ui_button({rx + rwid - 170, title_y, 170, 24}, T(open ? "chain.window_close" : "chain.window_open"), open)) {
+            PluginOp wop;
+            wop.kind = open ? PluginOpKind::EditorClose : PluginOpKind::EditorOpen;
+            wop.target = chain_target_;
+            wop.id = u->id;
+            PluginOpResult wr;
+            if (!engine_->plugin_op(wop, wr)) status_note_ = T("chain.window_error", {{"message", wr.error}});
+            chain_pinfo_dirty_ = true;
+            chain_pinfo_at_ = -1e9;
+          }
+          if (chain_pinfo_.editor == "maybe")
+            dl_.text(rx + rwid - 170 - 4, title_y + 5, T("chain.window_maybe"), 11, th.dim, Align::Right);
+        } else if (chain_pinfo_.loaded) {
+          dl_.text(rx + rwid, title_y + 5, skin_->fit(T("chain.window_none", {{"reason", chain_pinfo_.editor_reason}}), 11, 0, rwid * 0.5f), 11, th.dim, Align::Right);
+        }
+        // After a program or a preset: read the unit again, so the parameter values on show are the plug-in's new ones.
+        const auto changed = [&] {
+          chain_pinfo_dirty_ = true;
+          chain_pinfo_at_ = -1e9;
+          chain_pp_.read = false;
+        };
+        const auto run = [&](PluginOpKind kind, const std::string& data, std::string* reply) {
+          PluginOp pop;
+          pop.kind = kind;
+          pop.target = chain_target_;
+          pop.id = u->id;
+          pop.data = data;
+          PluginOpResult pres;
+          const bool ok = engine_->plugin_op(pop, pres);
+          if (!ok) status_note_ = T("chain.plugin_op_error", {{"message", pres.error}});
+          else if (reply) *reply = pres.data;
+          return ok;
+        };
+        if (chain_pinfo_.loaded) {
+          if (chain_pp_.unit != u->id || chain_pp_.target != chain_target_) {
+            chain_pp_open_ = false;
+            chain_pp_page_ = 0;
+            chain_pp_.read = false;
+            chain_pp_.unit = u->id;
+            chain_pp_.target = chain_target_;
+          }
+          if (!chain_pp_.read) {
+            const std::string err = read_plugin_presets(*engine_, chain_target_, u->id, chain_pp_);
+            if (!err.empty()) status_note_ = T("chain.plugin_op_error", {{"message", err}});
+          }
+          float px = rx;
+          if (chain_pp_.supported) {
+            dl_.text(px, cy + 5, T("chain.program"), 12, th.dim);
+            px += 66;
+            std::size_t at = 0;
+            std::string pname = T("chain.program_none");
+            for (std::size_t k = 0; k < chain_pp_.programs.size(); ++k)
+              if (chain_pp_.programs[k].first == chain_pp_.current) {
+                at = k;
+                pname = chain_pp_.programs[k].second;
+              }
+            const bool known = pname != T("chain.program_none");
+            const std::size_t count = chain_pp_.programs.size();
+            const float name_w = std::max(60.0f, rwid - 66 - 2 * 30 - 12 - 130);
+            std::size_t pick = count;
+            if (ui_button({px, cy, 30, 24}, "<", false)) pick = known ? (at + count - 1) % count : count - 1;
+            dl_.text(px + 36, cy + 5, skin_->fit(pname, 12, 0, name_w), 12, th.text, Align::Left, name_w);
+            if (ui_button({px + 36 + name_w, cy, 30, 24}, ">", false)) pick = known ? (at + 1) % count : 0;
+            if (pick < count && run(PluginOpKind::ProgramSelect, std::to_string(chain_pp_.programs[pick].first), nullptr)) changed();
+          }
+          if (ui_button({rx + rwid - 120, cy, 120, 24}, T("chain.presets_files"), chain_pp_open_)) {
+            chain_pp_open_ = !chain_pp_open_;
+            chain_pp_page_ = 0;
+            chain_pp_.read = false;  // look at the folders again when the list opens
+          }
+          cy += 28;
+        }
         if (!chain_pinfo_.loaded) {
           dl_.text(rx, cy + 4, skin_->fit(T("chain.plugin_error", {{"message", chain_pinfo_.error}}), 11, 0, rwid), 11, th.warn, Align::Left, rwid);
         } else {
-          const int n = static_cast<int>(chain_pinfo_.params.size());
-          const int pages = std::max(1, (n + kPageSize - 1) / kPageSize);
+          const float pager_y = body.y + body.h - 30;
+          const int per_page = std::clamp(static_cast<int>((pager_y - cy) / 28.0f), 2, kPageSize);
+          if (chain_pp_open_) {
+            // preset files: Load each, Save as at the foot (always into the user's folder; system presets are only read)
+            const int list_rows = std::max(1, per_page - 1);
+            const int nf = static_cast<int>(chain_pp_.files.size());
+            const int fpages = std::max(1, (nf + list_rows - 1) / list_rows);
+            chain_pp_page_ = std::clamp(chain_pp_page_, 0, fpages - 1);
+            if (nf == 0) dl_.text(rx, cy + 5, skin_->fit(T("chain.preset_files_none"), 11, 0, rwid), 11, th.dim, Align::Left, rwid);
+            std::string load_path;
+            for (int k = chain_pp_page_ * list_rows; k < std::min(nf, (chain_pp_page_ + 1) * list_rows); ++k) {
+              const ChainPluginPresets::File& f = chain_pp_.files[static_cast<std::size_t>(k)];
+              const bool sys = f.scope == "system";
+              dl_.text(rx, cy + 5, skin_->fit(f.name, 12, 0, rwid - 190), 12, th.text, Align::Left, rwid - 190);
+              dl_.text(rx + rwid - 180, cy + 5, T(sys ? "chain.preset_scope_system" : "chain.preset_scope_user"), 11, th.dim);
+              if (ui_button({rx + rwid - 90, cy, 90, 24}, T("chain.preset_load"), false)) load_path = f.path;
+              cy += 28;
+            }
+            if (!load_path.empty() && run(PluginOpKind::PresetLoad, load_path, nullptr)) {
+              status_note_ = T("chain.plugin_preset_loaded");
+              changed();
+            }
+            const float sy = pager_y - 28;
+            ui_field({rx, sy, rwid - 100, 24}, f_chain_pp_name_, T("chain.preset_name"));
+            if (ui_button({rx + rwid - 90, sy, 90, 24}, T("chain.preset_save"), false)) {
+              std::string written;
+              if (f_chain_pp_name_.text.empty()) status_note_ = T("chain.plugin_op_error", {{"message", T("chain.preset_need_name")}});
+              else if (run(PluginOpKind::PresetSave, f_chain_pp_name_.text, &written)) {
+                status_note_ = T("chain.plugin_preset_saved", {{"path", written}});
+                chain_pp_.read = false;
+              }
+            }
+            if (fpages > 1) {
+              if (ui_button({rx, pager_y, 30, 24}, "<", false)) chain_pp_page_ = std::max(0, chain_pp_page_ - 1);
+              dl_.text(rx + 130, pager_y + 5, T("chain.page", {{"page", chain_pp_page_ + 1}, {"pages", fpages}}), 12, th.dim, Align::Center, 160);
+              if (ui_button({rx + 220, pager_y, 30, 24}, ">", false)) chain_pp_page_ = std::min(fpages - 1, chain_pp_page_ + 1);
+            }
+          }
+          const int n = chain_pp_open_ ? 0 : static_cast<int>(chain_pinfo_.params.size());
+          const int pages = std::max(1, (static_cast<int>(chain_pinfo_.params.size()) + per_page - 1) / per_page);
           chain_page_ = std::clamp(chain_page_, 0, pages - 1);
-          for (int k = chain_page_ * kPageSize; k < std::min(n, (chain_page_ + 1) * kPageSize); ++k) {
+          for (int k = chain_page_ * per_page; k < std::min(n, (chain_page_ + 1) * per_page); ++k) {
             const PluginParamView& p = chain_pinfo_.params[static_cast<std::size_t>(k)];
             std::string text = p.text;
             if (!p.unit.empty() && text.find(p.unit) == std::string::npos) text += " " + p.unit;
@@ -352,7 +502,7 @@ void App::draw_chain_panel(const Rect& m) {
               chain_pinfo_dirty_ = true;
             }
           }
-          if (pages > 1) {
+          if (pages > 1 && !chain_pp_open_) {
             const float py = body.y + body.h - 30;
             if (ui_button({rx, py, 30, 24}, "<", false)) chain_page_ = std::max(0, chain_page_ - 1);
             dl_.text(rx + 130, py + 5, T("chain.page", {{"page", chain_page_ + 1}, {"pages", pages}}), 12, th.dim, Align::Center, 160);

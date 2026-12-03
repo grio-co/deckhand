@@ -1,5 +1,7 @@
 // Minimal COM smart pointer for the Windows shell (no ATL / WRL, so MSVC and MinGW build the same code).
 #pragma once
+#include <windows.h>
+
 #include <unknwn.h>
 
 namespace deckhand::shell {

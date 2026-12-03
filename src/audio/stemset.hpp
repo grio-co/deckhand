@@ -9,12 +9,15 @@
 // on top of the 21 MB per minute of the float track PCM the deck keeps for the mix.
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "dsp.hpp"
 
 namespace deckhand {
+
+class DiskArray;  // disk_store.hpp
 
 constexpr int kStems = 4;  // vocals, drums, bass, other (the stem cache's canonical order)
 
@@ -26,13 +29,28 @@ struct StemSet {
   float lsb = 1.0f / 32768.0f;  // value of one integer step (cache scale included)
   std::vector<std::int16_t> s16;
   std::vector<std::int32_t> s32;
-  std::size_t bytes() const { return s16.size() * 2 + s32.size() * 4; }
+  // Disk-backed samples (audio.track_storage = disk): s16 / s32 are then empty and m16 / m32 point into `disk`'s address
+  // range (same interleaved layout). Only blocks the deck has claimed through DiskArray::claim may be read.
+  std::shared_ptr<DiskArray> disk;
+  const std::int16_t* m16 = nullptr;
+  const std::int32_t* m32 = nullptr;
+  bool is16() const { return m16 != nullptr || !s16.empty(); }
+  const std::int16_t* d16() const { return m16 ? m16 : s16.data(); }
+  const std::int32_t* d32() const { return m32 ? m32 : s32.data(); }
+  std::size_t bytes() const { return s16.size() * 2 + s32.size() * 4; }  // memory held (0 when disk-backed)
+  std::size_t frame_bytes() const { return is16() ? 16 : 32; }
   // Test / tool helper: quantises float stems (planar, `frames` each) to 16 bit with lsb = 1/32768 (inputs |x| < 1).
   void assign_from_float(const float* const l[kStems], const float* const r[kStems], std::int64_t n, int sample_rate);
 };
 
 // Reads a .dhstems cache file (format: src/stems/cache.hpp). Not real-time. False and `error` on failure.
+// With audio.track_storage = disk the samples are streamed into a disk-backed store instead of memory (falling back to
+// memory, logged, when that fails).
 bool stemset_load_file(const std::string& path, StemSet& out, std::string& error);
+
+// Moves an in-memory set into a disk-backed store (frees the memory). False (set unchanged) when the store cannot be
+// made: the set then stays in memory. Not real-time.
+bool stemset_to_disk(StemSet& s, std::string& error);
 
 // What a deck reads its audio through. g[] are the final per-stem multipliers (gain times the integer step); w is the
 // share of the stem sum in the output (1 = stems only, 0 = plain PCM only).
@@ -50,12 +68,12 @@ struct Source {
       l = r = 0;
       return;
     }
-    if (!st->s16.empty()) {
-      const std::int16_t* p = &st->s16[static_cast<std::size_t>(k) * 8];
+    if (st->is16()) {
+      const std::int16_t* p = st->d16() + static_cast<std::size_t>(k) * 8;
       l = g[0] * p[0] + g[1] * p[2] + g[2] * p[4] + g[3] * p[6];
       r = g[0] * p[1] + g[1] * p[3] + g[2] * p[5] + g[3] * p[7];
     } else {
-      const std::int32_t* p = &st->s32[static_cast<std::size_t>(k) * 8];
+      const std::int32_t* p = st->d32() + static_cast<std::size_t>(k) * 8;
       l = g[0] * static_cast<float>(p[0]) + g[1] * static_cast<float>(p[2]) + g[2] * static_cast<float>(p[4]) + g[3] * static_cast<float>(p[6]);
       r = g[0] * static_cast<float>(p[1]) + g[1] * static_cast<float>(p[3]) + g[2] * static_cast<float>(p[5]) + g[3] * static_cast<float>(p[7]);
     }

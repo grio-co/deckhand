@@ -7,6 +7,7 @@
 // marked thread-safe concurrently with process().
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -51,6 +52,34 @@ struct HostTransport {
   bool playing = false;
 };
 
+// ---- plug-in windows (src/plugins/editor.hpp for the window side) ---------------------------------------------------------
+// Does the plug-in offer its own window? No: never (reason says why); Maybe: only asking tells (VST3: createView is a
+// main-thread call, so the answer comes with the first open); Yes: the plug-in publishes a view.
+enum class EditorSupport : std::uint8_t { No = 0, Maybe, Yes };
+struct EditorSize {
+  int width = 0, height = 0;  // points (AppKit units)
+  bool operator==(const EditorSize& o) const { return width == o.width && height == o.height; }
+  bool operator!=(const EditorSize& o) const { return !(*this == o); }
+};
+// The plug-in's own view, one per open window. Main thread only (every method), created by PluginInstance::create_editor
+// and destroyed before the instance (the window layer guarantees the order). `parent` is the native container:
+// an NSView* on macOS.
+class PluginEditor {
+ public:
+  virtual ~PluginEditor() { /* backends close() in their own destructor */ }
+  // Puts the plug-in's view into `parent` (an empty container view of size() points). False with *err when the plug-in
+  // refuses; the editor is then unusable.
+  virtual bool attach(void* parent, std::string* err) = 0;
+  virtual EditorSize size() const = 0;  // the view's preferred size, valid before attach
+  virtual bool resizable() const = 0;
+  virtual EditorSize constrain(EditorSize want) { return want; }  // the size the plug-in would accept closest to `want`
+  virtual void host_resized(EditorSize) {}                        // the window was resized by the user (after constrain())
+  virtual void close() = 0;                                       // detach and release the view; idempotent
+  // Set by the window layer. Called on the main thread when the plug-in asks for another size (VST3 IPlugFrame::resizeView,
+  // an AU view resizing itself). The callback resizes the window and returns the size it applied.
+  std::function<EditorSize(EditorSize)> on_plugin_resize;
+};
+
 class PluginInstance {
  public:
   virtual ~PluginInstance() = default;
@@ -92,6 +121,24 @@ class PluginInstance {
   virtual bool restore_state(const std::uint8_t* data, std::size_t size) = 0;
   virtual std::vector<PresetInfo> presets() = 0;  // factory presets
   virtual bool load_preset(int number) = 0;
+  // Factory programs. presets() lists them (VST3: the program list of the unit that owns the program-change parameter, read
+  // through IUnitInfo; Audio Unit: the factory presets); load_preset(number) selects one, and the plug-in's saved state then
+  // reflects it exactly as it would after an edit. current_preset() is the selected number, -1 when none or unknown.
+  virtual int current_preset() { return -1; }
+  // Preset files (preset.hpp): .vstpreset for VST3, .aupreset for Audio Units. `path` is a full file path (the caller picks
+  // it with preset_save_path); `name` is stored in the file. Loading makes the plug-in's saved state what the file holds.
+  // Both are non-RT, false with *err when the plug-in or the file refuses.
+  virtual bool save_preset_file(const std::string& path, const std::string& name, std::string* err) {
+    (void)path;
+    (void)name;
+    if (err) *err = "this plug-in cannot save preset files";
+    return false;
+  }
+  virtual bool load_preset_file(const std::string& path, std::string* err) {
+    (void)path;
+    if (err) *err = "this plug-in cannot load preset files";
+    return false;
+  }
 
   // ---- host tempo and position ----------------------------------------------------------------------------------------
   // set_transport is real-time safe and applies from the next process() call, which then advances the beat by the frames
@@ -99,6 +146,21 @@ class PluginInstance {
   // channel what a unit would read (the AU property round trip); false when unsupported. Used by tests.
   virtual void set_transport(const HostTransport&) {}
   virtual bool query_host_transport(HostTransport&) { return false; }
+
+  // ---- plug-in window (main thread, see editor.hpp) -------------------------------------------------------------------
+  // Whether the plug-in may have a window; any thread, no side effects.
+  virtual EditorSupport editor_support(std::string* reason = nullptr) const {
+    if (reason) *reason = "plug-in windows are not available on this platform yet";
+    return EditorSupport::No;
+  }
+  // Creates the plug-in's view (main thread). nullptr with *err ("this plug-in has no window", ...) when there is none.
+  virtual std::unique_ptr<PluginEditor> create_editor(std::string* err) {
+    if (err) *err = "plug-in windows are not available on this platform yet";
+    return nullptr;
+  }
+  // Called from any thread whenever the plug-in itself changed a parameter (an edit made in its window; VST3 performEdit,
+  // an AU parameter event). The host's parameter mirror is already updated when this runs. Empty function = none.
+  virtual void set_edit_listener(std::function<void()>) {}
 };
 
 // Lists installed effect plug-ins without instantiating any of them (metadata only). Blocklist is not applied here.

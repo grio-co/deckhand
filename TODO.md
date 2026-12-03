@@ -46,7 +46,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
-      DPI change while running; no UI-level single-instance guard yet
+      DPI change while running; run the manual list in docs/SHELL-WINDOWS.md (dialogs, video window, shortcuts, single instance)
 - [x] Sync: passphrase encryption, tombstone clean-up (long-deleted details dropped at compaction)
 - [x] Sync: encrypted sync checked between a Mac and a Windows PC with test data (docs/SYNC.md)
 - [ ] Sync: passphrase encryption on iOS (no OpenSSL there);
@@ -54,9 +54,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Sync grid locks, smart playlists and the browser settings
 - [x] Reorder columns by dragging headers; pinch zoom on the waveform (macOS; not yet tried on a trackpad)
 - [x] Preview fades out when another replaces it; tests for the USB export glue
-- [ ] Preparation follow-ups: pinch zoom on Linux, check it on a Windows touchpad
+- [ ] Preparation follow-ups: try pinch zoom on a real Linux touchpad (Wayland may report scale cumulatively) and a Windows touchpad
 - [ ] Bluetooth MIDI pairing: try with a real device
-- [ ] Skins: port shaped and multi-window skins to the Windows and Linux shells (docs/SHELL-WINDOWS.md);
+- [ ] Skins: port shaped and multi-window skins to the Windows shell (docs/SHELL-WINDOWS.md); Linux has them
+      under X11 (container-checked only; Wayland single-window; manual list in docs/LINUX.md);
       drag tracks between windows; Window menu and shortcuts are untested; the `skull` skin exists (try it on
       screen; default scale and module positions need a look; loop teeth need loop in/out bindings)
 - [ ] Microphone: try a real input device (macOS permission prompt from the helper process is untested)
@@ -74,6 +75,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 
 Library and discovery
 - [x] Analysis: BPM, variable beat grid, key, loudness, three-band waveforms
+- [~] Background analysis and cue suggestions as soon as a track is added (owner, 2026-12-01; synthetic tests only; unseen)
 - [x] First-sound load cue (user's main cue remembered), grid drift fix, downbeat tests (synthetic audio only)
 - [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; unseen on screen)
 - [~] Tempo metrical level chosen from the onset pattern (synthetic patterns only; thresholds untuned on real music)
@@ -102,11 +104,12 @@ Performance
 - [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan (all unheard)
 - [ ] Timecode vinyl control (DVS): needs an audio interface with phono inputs to test
 - [x] MIDI learn, custom mappings (`.dhmap`), master output from the computer
-- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Linux change uncompiled; Windows on fixed keys)
+- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Windows keymap code never run)
 
 Visuals, lighting, recording
 - [~] Video decks: clips and stills follow the decks, four-layer mixer, macOS output window and panel (unseen;
-      only a generated test movie decoded; no decoder on Windows/Linux; no camera input; compositor speed at 1080p unmeasured)
+      only generated test movies decoded; Windows decoder and window never run; no camera input; rotation honoured,
+      direction on Windows unverified)
 - [~] Lighting: DMX output (Art-Net / sACN / serial) driven by beats and phrases (off by default; no real fixture or node tried)
 - [x] Mix recording
 - [~] Record from an analogue input (vinyl) with track splitting; export an edited track (synthetic audio and a fake
@@ -139,7 +142,8 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
       service; that database has no key data, so key stays with local analysis)
 - [~] Effect chains per deck/master/mic/sampler/stem bus with a chain editor and Audio Unit
       plug-ins on macOS, and VST3 plug-ins (unseen, unheard; only Apple's built-in units and test
-      modules loaded so far; no plug-in windows; VST3 on Windows/Linux compiled only)
+      modules loaded so far; plug-in windows on macOS never seen on screen; VST3 on Windows/Linux compiled only;
+      programs and preset files untried with a real plug-in)
 - [~] Any controller: open `.dhmap` mappings and learn exist; ship mappings for common controllers
       from other makers (each untested until someone has the hardware)
 - [x] No paid tiers: recording, two-player preparation, filters and sync are in the one free build
@@ -158,7 +162,10 @@ Beyond the list
   since 26 Nov are unreviewed machine translations.
 - The single-instance lock and the shell messages are compile-checked only on Windows; the Swift
   shell change has not been run.
-- Tracks are decoded fully into memory.
+- Tracks are decoded fully into memory unless `audio.track_storage` is `disk` (off by default; unheard; Windows and
+  Linux paths compiled only; the UI process still keeps one decoded copy per loaded deck; a seek to a cold spot
+  plays a few milliseconds of silence).
+- A silent file that yields no grid is re-queued for background analysis at each start.
 - Analysis can split a steady track at a long breakdown; such splits are merged when the tempo agrees.
 - HID controllers and MIDI learn are not supported yet.
 - The database library is vendored and statically linked; the app still links the host's Homebrew OpenSSL (API server, sync), so it runs on this macOS version and newer.

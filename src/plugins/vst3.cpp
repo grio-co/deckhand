@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -20,6 +21,8 @@
 #include <unordered_map>
 
 #include "backend.hpp"
+#include "deckhand/plugins/editor.hpp"
+#include "deckhand/plugins/preset.hpp"
 #include "deckhand/plugins/vst3.hpp"
 
 #if DH_PLUGINS_VST3
@@ -801,9 +804,112 @@ namespace {
 
 constexpr int kOutQueues = 64;
 
+#if defined(__APPLE__)
+// ---- the plug-in's window (IPlugView) ------------------------------------------------------------------------------------
+// Main thread only (PluginEditor contract). The view comes from the edit controller (createView("editor")); the window
+// layer supplies the NSView it goes into. The frame object answers resizeView.
+class Vst3Editor;
+struct Vst3Frame {
+  Steinberg_IPlugFrameVtbl* lpVtbl;
+  std::atomic<int> rc{1};
+  Vst3Editor* owner = nullptr;
+};
+Steinberg_tresult DH_STD fr_qi(void* s, const Steinberg_TUID iid, void** obj) {
+  if (iid_is(iid, Steinberg_FUnknown_iid) || iid_is(iid, Steinberg_IPlugFrame_iid)) {
+    ++static_cast<Vst3Frame*>(s)->rc;
+    *obj = s;
+    return Steinberg_kResultOk;
+  }
+  *obj = nullptr;
+  return Steinberg_kNoInterface;
+}
+Steinberg_uint32 DH_STD fr_add(void* s) { return (Steinberg_uint32)++static_cast<Vst3Frame*>(s)->rc; }
+Steinberg_uint32 DH_STD fr_rel(void* s) { return (Steinberg_uint32)--static_cast<Vst3Frame*>(s)->rc; }  // owned by the editor, never freed here
+Steinberg_tresult DH_STD fr_resize(void* s, Steinberg_IPlugView* view, Steinberg_ViewRect* r);
+Steinberg_IPlugFrameVtbl g_frame_vt = {&fr_qi, &fr_add, &fr_rel, &fr_resize};
+
+class Vst3Editor final : public PluginEditor {
+ public:
+  explicit Vst3Editor(Steinberg_IPlugView* view) : view_(view) {
+    frame_.lpVtbl = &g_frame_vt;
+    frame_.owner = this;
+    Steinberg_ViewRect r{};
+    if (view_->lpVtbl->getSize(view_, &r) == Steinberg_kResultOk) size_ = {r.right - r.left, r.bottom - r.top};
+    can_resize_ = view_->lpVtbl->canResize(view_) == Steinberg_kResultTrue;
+  }
+  ~Vst3Editor() override { close(); }
+
+  bool attach(void* parent, std::string* err) override {
+    if (!view_) return false;
+    view_->lpVtbl->setFrame(view_, reinterpret_cast<Steinberg_IPlugFrame*>(&frame_));
+    frame_set_ = true;
+    if (view_->lpVtbl->attached(view_, parent, Steinberg_kPlatformTypeNSView) != Steinberg_kResultOk) {
+      if (err) *err = "the plug-in refused to attach its view";
+      return false;
+    }
+    attached_ = true;
+    Steinberg_ViewRect r{};
+    if (view_->lpVtbl->getSize(view_, &r) == Steinberg_kResultOk) size_ = {r.right - r.left, r.bottom - r.top};
+    return true;
+  }
+  EditorSize size() const override { return size_; }
+  bool resizable() const override { return can_resize_; }
+  EditorSize constrain(EditorSize want) override {
+    if (!view_ || !can_resize_) return size_;
+    Steinberg_ViewRect r{0, 0, want.width, want.height};
+    if (view_->lpVtbl->checkSizeConstraint(view_, &r) != Steinberg_kResultOk) return want;
+    return {r.right - r.left, r.bottom - r.top};
+  }
+  void host_resized(EditorSize s) override {
+    if (!view_ || !attached_) return;
+    Steinberg_ViewRect r{0, 0, s.width, s.height};
+    view_->lpVtbl->onSize(view_, &r);
+    size_ = s;
+  }
+  void close() override {
+    if (!view_) return;
+    if (attached_) view_->lpVtbl->removed(view_);
+    attached_ = false;
+    if (frame_set_) view_->lpVtbl->setFrame(view_, nullptr);
+    frame_set_ = false;
+    view_->lpVtbl->release(view_);
+    view_ = nullptr;
+  }
+
+  // IPlugFrame::resizeView
+  Steinberg_tresult plugin_resized(const Steinberg_ViewRect& r) {
+    const EditorSize want{r.right - r.left, r.bottom - r.top};
+    if (want.width <= 0 || want.height <= 0) return Steinberg_kInvalidArgument;
+    EditorSize got = want;
+    if (on_plugin_resize) got = on_plugin_resize(want);
+    size_ = got;
+    if (view_ && attached_) {
+      Steinberg_ViewRect n{0, 0, got.width, got.height};
+      view_->lpVtbl->onSize(view_, &n);  // the host tells the view the size it ended up with
+    }
+    return Steinberg_kResultOk;
+  }
+  Steinberg_IPlugView* view() const { return view_; }
+
+ private:
+  Steinberg_IPlugView* view_ = nullptr;
+  Vst3Frame frame_;
+  EditorSize size_{};
+  bool can_resize_ = false, attached_ = false, frame_set_ = false;
+};
+Steinberg_tresult DH_STD fr_resize(void* s, Steinberg_IPlugView* view, Steinberg_ViewRect* r) {
+  Vst3Editor* e = static_cast<Vst3Frame*>(s)->owner;
+  if (!e || !r || (view && e->view() && view != e->view())) return Steinberg_kInvalidArgument;
+  return e->plugin_resized(*r);
+}
+#endif
+
 class Vst3Instance final : public PluginInstance, public HandlerSink {
  public:
-  ~Vst3Instance() override { close(); }
+  ~Vst3Instance() override {
+    detail::editor_release(this);  // the plug-in's window goes before the plug-in
+    close();
+  }
 
   bool open(const PluginInfo& info, double sr, int max_block, std::string* err);
 
@@ -867,8 +973,11 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
 
   bool save_state(std::vector<std::uint8_t>& out) override;
   bool restore_state(const std::uint8_t* data, std::size_t size) override;
-  std::vector<PresetInfo> presets() override { return {}; }  // program lists (IUnitInfo) are not read
-  bool load_preset(int) override { return false; }
+  std::vector<PresetInfo> presets() override;  // the program list of the unit that owns the program-change parameter (IUnitInfo)
+  bool load_preset(int number) override;       // sets that parameter on controller and processor
+  int current_preset() override;
+  bool save_preset_file(const std::string& path, const std::string& name, std::string* err) override;
+  bool load_preset_file(const std::string& path, std::string* err) override;
 
   void set_transport(const HostTransport& t) override {
     tempo_.store(t.tempo_bpm, std::memory_order_relaxed);
@@ -883,6 +992,42 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
     return processed_.load(std::memory_order_relaxed);
   }
 
+  EditorSupport editor_support(std::string* reason) const override {
+#if defined(__APPLE__)
+    if (ctrl_) return EditorSupport::Maybe;  // createView is a main-thread call: the answer comes with the first open
+    if (reason) *reason = "this plug-in has no edit controller";
+    return EditorSupport::No;
+#else
+    return PluginInstance::editor_support(reason);
+#endif
+  }
+  std::unique_ptr<PluginEditor> create_editor(std::string* err) override {
+#if defined(__APPLE__)
+    if (!ctrl_) {
+      if (err) *err = "this plug-in has no window";
+      return nullptr;
+    }
+    Steinberg_IPlugView* v = ctrl_->lpVtbl->createView(ctrl_, "editor");
+    if (!v) {
+      if (err) *err = "this plug-in has no window";
+      return nullptr;
+    }
+    if (v->lpVtbl->isPlatformTypeSupported(v, Steinberg_kPlatformTypeNSView) != Steinberg_kResultTrue) {
+      v->lpVtbl->release(v);
+      if (err) *err = "this plug-in's window does not support macOS";
+      return nullptr;
+    }
+    return std::make_unique<Vst3Editor>(v);
+#else
+    return PluginInstance::create_editor(err);
+#endif
+  }
+  void set_edit_listener(std::function<void()> f) override {
+    auto p = f ? std::make_shared<std::function<void()>>(std::move(f)) : nullptr;
+    std::lock_guard<std::mutex> lk(listener_mx_);
+    listener_ = std::move(p);
+  }
+
   // HandlerSink (controller -> host, any thread)
   void on_perform_edit(std::uint32_t id, double norm) override {
     const int i = param_index(id);
@@ -890,6 +1035,12 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
     cur_[(std::size_t)i].store(norm < 0 ? 0 : norm > 1 ? 1 : norm, std::memory_order_relaxed);
     dirty_[(std::size_t)i].store(1, std::memory_order_release);
     any_dirty_.store(true, std::memory_order_release);
+    std::shared_ptr<std::function<void()>> l;
+    {
+      std::lock_guard<std::mutex> lk(listener_mx_);
+      l = listener_;
+    }
+    if (l) (*l)();
   }
   void on_restart(std::int32_t flags) override {
     if (flags & Steinberg_Vst_RestartFlags_kParamValuesChanged) reread_.store(true, std::memory_order_relaxed);
@@ -919,9 +1070,19 @@ class Vst3Instance final : public PluginInstance, public HandlerSink {
   std::unique_ptr<std::atomic<double>[]> cur_;
   std::unique_ptr<std::atomic<std::uint8_t>[]> dirty_, cdirty_;  // dirty_: not yet sent to the processor; cdirty_: not yet on the controller
   std::atomic<bool> any_dirty_{false}, reread_{false};
+  // the program-change parameter (not in params_): a selected program travels to the processor as one parameter-change point
+  bool has_prog_ = false;
+  std::uint32_t prog_param_ = 0;
+  int prog_steps_ = 0;
+  Steinberg_Vst_UnitID prog_unit_ = 0;
+  std::atomic<bool> prog_pending_{false};
+  std::atomic<double> prog_norm_{0};
 
   std::atomic<bool> bypass_{false};
   std::atomic<std::uint64_t> errors_{0};
+  std::mutex proc_mx_;  // process() only try-locks it (a busy lock = this block passes through); flush_params() holds it
+  std::mutex listener_mx_;
+  std::shared_ptr<std::function<void()>> listener_;
 
   // process-side state (audio thread only after open)
   std::vector<float> ibuf_[2], obuf_[2];
@@ -1075,6 +1236,12 @@ bool Vst3Instance::read_params() {
   for (int i = 0; i < n; ++i) {
     Steinberg_Vst_ParameterInfo pi{};
     if (ctrl_->lpVtbl->getParameterInfo(ctrl_, i, &pi) != Steinberg_kResultOk) continue;
+    if ((pi.flags & Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange) && !has_prog_) {
+      has_prog_ = true;
+      prog_param_ = pi.id;
+      prog_steps_ = pi.stepCount;
+      prog_unit_ = pi.unitId;
+    }
     if (pi.flags & (Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden | Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange |
                     Steinberg_Vst_ParameterInfo_ParameterFlags_kIsBypass))
       continue;
@@ -1135,6 +1302,8 @@ int Vst3Instance::run_block(const float* const* in, float* const* out, int n) {
   if (any_dirty_.exchange(false, std::memory_order_acq_rel))
     for (std::size_t i = 0; i < params_.size(); ++i)
       if (dirty_[i].exchange(0, std::memory_order_acq_rel)) in_changes_->add(params_[i].id, cur_[i].load(std::memory_order_relaxed));
+  if (prog_pending_.load(std::memory_order_relaxed) && prog_pending_.exchange(false, std::memory_order_acq_rel))
+    in_changes_->add(prog_param_, prog_norm_.load(std::memory_order_relaxed));
   out_changes_->clear();
 
   if (transport_new_.exchange(false, std::memory_order_acquire)) {
@@ -1186,6 +1355,12 @@ int Vst3Instance::run_block(const float* const* in, float* const* out, int n) {
 }
 
 void Vst3Instance::process(const float* const* in, float* const* out, int frames) {
+  std::unique_lock<std::mutex> plk(proc_mx_, std::try_to_lock);
+  if (!plk.owns_lock()) {  // a parameter flush from another thread is in flight: pass this block through, never wait
+    for (int c = 0; c < 2; ++c)
+      if (out[c] != in[c]) std::memmove(out[c], in[c], (std::size_t)frames * sizeof(float));
+    return;
+  }
   int done = 0;
   while (done < frames) {
     const int n = std::min(frames - done, max_block_);
@@ -1208,11 +1383,14 @@ void Vst3Instance::process(const float* const* in, float* const* out, int frames
 void Vst3Instance::flush_params() {
   sync_controller();
   if (!proc_ || !any_dirty_.load(std::memory_order_acquire)) return;
+  std::lock_guard<std::mutex> plk(proc_mx_);
+  if (!any_dirty_.load(std::memory_order_acquire)) return;
   // A process call with no samples carries parameter changes to the processor (the documented flush).
   in_changes_->clear();
   any_dirty_.store(false, std::memory_order_release);
   for (std::size_t i = 0; i < params_.size(); ++i)
     if (dirty_[i].exchange(0, std::memory_order_acq_rel)) in_changes_->add(params_[i].id, cur_[i].load(std::memory_order_relaxed));
+  if (prog_pending_.exchange(false, std::memory_order_acq_rel)) in_changes_->add(prog_param_, prog_norm_.load(std::memory_order_relaxed));
   out_changes_->clear();
   std::memset(&ctx_, 0, sizeof ctx_);
   ctx_.sampleRate = sr_;
@@ -1247,7 +1425,7 @@ constexpr char kMagic[4] = {'D', 'H', 'V', '3'};
 // Blob: "DHV3", version 1, component state (length + bytes), controller state (length + bytes; 0 = none).
 bool Vst3Instance::save_state(std::vector<std::uint8_t>& out) {
   if (!comp_) return false;
-  sync_controller();
+  flush_params();  // edits made in the plug-in's window reach the processor, so its state carries them even while the unit is idle
   MemStream cs, ks;
   if (comp_->lpVtbl->getState(comp_, reinterpret_cast<Steinberg_IBStream*>(&cs)) != Steinberg_kResultOk) return false;
   if (ctrl_ && separate_ctrl_) {
@@ -1288,6 +1466,130 @@ bool Vst3Instance::restore_state(const std::uint8_t* d, std::size_t n) {
   for (std::size_t i = 0; i < params_.size(); ++i) dirty_[i].store(0, std::memory_order_relaxed);
   any_dirty_.store(false, std::memory_order_release);
   reread_values();
+  return true;
+}
+
+// ---- programs and preset files ----------------------------------------------------------------------------------------
+std::vector<PresetInfo> Vst3Instance::presets() {
+  std::vector<PresetInfo> out;
+  if (!ctrl_ || !has_prog_) return out;  // without a program-change parameter a program cannot be selected, so none is listed
+  Steinberg_Vst_IUnitInfo* ui = query<Steinberg_Vst_IUnitInfo>(ctrl_, Steinberg_Vst_IUnitInfo_iid);
+  if (!ui && comp_) ui = query<Steinberg_Vst_IUnitInfo>(comp_, Steinberg_Vst_IUnitInfo_iid);
+  Steinberg_Vst_ProgramListID list = Steinberg_Vst_kNoProgramListId;
+  int count = 0;
+  if (ui) {
+    const int nu = std::min<int>(ui->lpVtbl->getUnitCount(ui), 1024);
+    for (int i = 0; i < nu; ++i) {
+      Steinberg_Vst_UnitInfo u{};
+      if (ui->lpVtbl->getUnitInfo(ui, i, &u) == Steinberg_kResultOk && u.id == prog_unit_) {
+        list = u.programListId;
+        break;
+      }
+    }
+    if (list != Steinberg_Vst_kNoProgramListId) {
+      const int nl = std::min<int>(ui->lpVtbl->getProgramListCount(ui), 1024);
+      for (int i = 0; i < nl; ++i) {
+        Steinberg_Vst_ProgramListInfo li{};
+        if (ui->lpVtbl->getProgramListInfo(ui, i, &li) == Steinberg_kResultOk && li.id == list) {
+          count = li.programCount;
+          break;
+        }
+      }
+    }
+  }
+  if (count <= 0 && prog_steps_ > 0) count = prog_steps_ + 1;
+  count = std::min(count, 4096);
+  for (int i = 0; i < count; ++i) {
+    std::string name;
+    if (ui && list != Steinberg_Vst_kNoProgramListId) {
+      Steinberg_Vst_String128 n{};
+      if (ui->lpVtbl->getProgramName(ui, list, i, n) == Steinberg_kResultOk) name = str_of(n);
+    }
+    if (name.empty()) name = "Program " + std::to_string(i + 1);
+    out.push_back({i, name});
+  }
+  rel(ui);
+  return out;
+}
+
+int Vst3Instance::current_preset() {
+  if (!ctrl_ || !has_prog_) return -1;
+  sync_controller();
+  const int steps = prog_steps_ > 0 ? prog_steps_ : 1;
+  const double n = ctrl_->lpVtbl->getParamNormalized(ctrl_, prog_param_);
+  const int i = (int)std::floor(n * steps + 0.5);
+  return i < 0 || i > steps ? -1 : i;
+}
+
+bool Vst3Instance::load_preset(int number) {
+  if (!ctrl_ || !has_prog_) return false;
+  const int count = (int)presets().size();
+  if (number < 0 || number >= count) return false;
+  const int steps = prog_steps_ > 0 ? prog_steps_ : std::max(1, count - 1);
+  double norm = count > 1 ? (double)number / steps : 0.0;
+  norm = norm < 0 ? 0 : norm > 1 ? 1 : norm;
+  sync_controller();
+  ctrl_->lpVtbl->setParamNormalized(ctrl_, prog_param_, norm);
+  prog_norm_.store(norm, std::memory_order_relaxed);
+  prog_pending_.store(true, std::memory_order_release);
+  any_dirty_.store(true, std::memory_order_release);
+  flush_params();  // the processor hears it now, so a saved state taken next carries the program
+  reread_values();  // the controller shows the values the program set
+  return true;
+}
+
+namespace {
+// Splits a DHV3 blob (see save_state) into its component and controller state.
+bool split_blob(const std::vector<std::uint8_t>& b, std::vector<std::uint8_t>& comp, std::vector<std::uint8_t>& ctrl) {
+  std::size_t at = 8;
+  std::uint32_t clen = 0, klen = 0;
+  if (b.size() < 16 || std::memcmp(b.data(), kMagic, 4) != 0 || !get_u32(b.data(), b.size(), at, clen) || at + clen > b.size()) return false;
+  comp.assign(b.begin() + (std::ptrdiff_t)at, b.begin() + (std::ptrdiff_t)(at + clen));
+  at += clen;
+  if (!get_u32(b.data(), b.size(), at, klen) || at + klen > b.size()) return false;
+  ctrl.assign(b.begin() + (std::ptrdiff_t)at, b.begin() + (std::ptrdiff_t)(at + klen));
+  return true;
+}
+std::string upper_hex(std::string s) {
+  for (char& c : s) c = (char)std::toupper((unsigned char)c);
+  return s;
+}
+}  // namespace
+
+bool Vst3Instance::save_preset_file(const std::string& path, const std::string& name, std::string* err) {
+  std::vector<std::uint8_t> blob;
+  Vst3PresetFile f;
+  if (!save_state(blob) || !split_blob(blob, f.component, f.controller)) {
+    if (err) *err = "the plug-in could not save its state";
+    return false;
+  }
+  f.class_id = upper_hex(info_.id.substr(5));
+  f.info_xml = vst3_preset_info_xml(info_.name, name);
+  const std::vector<std::uint8_t> bytes = vst3_preset_encode(f);
+  return preset_write_file(path, bytes.data(), bytes.size(), err);
+}
+
+bool Vst3Instance::load_preset_file(const std::string& path, std::string* err) {
+  std::vector<std::uint8_t> bytes;
+  if (!preset_read_file(path, bytes, err)) return false;
+  Vst3PresetFile f;
+  if (!vst3_preset_decode(bytes.data(), bytes.size(), f, err)) return false;
+  if (f.class_id != upper_hex(info_.id.substr(5))) {
+    if (err) *err = "this preset was made for a different plug-in";
+    return false;
+  }
+  std::vector<std::uint8_t> blob(kMagic, kMagic + 4);
+  put_u32(blob, 1);
+  put_u32(blob, (std::uint32_t)f.component.size());
+  blob.insert(blob.end(), f.component.begin(), f.component.end());
+  const std::size_t klen = separate_ctrl_ ? f.controller.size() : 0;
+  put_u32(blob, (std::uint32_t)klen);
+  if (klen) blob.insert(blob.end(), f.controller.begin(), f.controller.end());
+  if (!restore_state(blob.data(), blob.size())) {
+    if (err) *err = "the plug-in refused the preset";
+    return false;
+  }
+  flush_params();
   return true;
 }
 

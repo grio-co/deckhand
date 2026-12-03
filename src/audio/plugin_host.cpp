@@ -3,9 +3,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
+#include <map>
 #include <mutex>
+#include <set>
 
 #include "deckhand/audio/ipc.hpp"
+#include "fx_plugin.hpp"
 #include "deckhand/plugins/catalog.hpp"
 #include "deckhand/plugins/plugin.hpp"
 #include "deckhand/plugins/probe.hpp"
@@ -99,5 +103,86 @@ bool plugin_host_is_vetted(const std::string& id) {
   const plugins::PluginInfo* p = cat.find(id);
   return p && !cat.blocked(id) && probed_ok(dir, *p);
 }
+
+namespace {
+std::mutex g_ed_mx;
+std::map<std::string, int> g_ed_open;  // id -> windows open now
+
+std::set<std::string> read_lines(const std::string& path) {
+  std::set<std::string> r;
+  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+  std::string line;
+  while (std::getline(in, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (!line.empty()) r.insert(line);
+  }
+  return r;
+}
+void write_lines(const std::string& path, const std::set<std::string>& lines) {
+  std::error_code ec;
+  if (lines.empty()) {
+    std::filesystem::remove(std::filesystem::u8path(path), ec);
+    return;
+  }
+  std::ofstream o(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+  for (const auto& l : lines) o << l << '\n';
+}
+}  // namespace
+
+bool plugin_host_editor_allowed(const std::string& id, std::string& error) {
+  const std::string dir = plugin_host_dir();
+  if (dir.empty()) return true;
+  std::lock_guard<std::mutex> lk(g_ed_mx);
+  if (read_lines(dir + "/plugins.editor.blocklist").count(id)) {
+    error = "this plug-in's window crashed the audio engine earlier, so its window is disabled (its parameters can still be edited in the chain panel)";
+    return false;
+  }
+  return true;
+}
+
+void plugin_host_editor_mark(const std::string& id, bool open) {
+  const std::string dir = plugin_host_dir();
+  if (dir.empty()) return;
+  std::lock_guard<std::mutex> lk(g_ed_mx);
+  int& n = g_ed_open[id];
+  n = std::max(0, n + (open ? 1 : -1));
+  if (n == 0) g_ed_open.erase(id);
+  std::set<std::string> now;
+  for (const auto& kv : g_ed_open) now.insert(kv.first);
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  write_lines(dir + "/plugins.editor.open", now);
+}
+
+std::vector<std::string> plugin_host_editor_recover() {
+  std::vector<std::string> crashed;
+  const std::string dir = plugin_host_dir();
+  if (dir.empty()) return crashed;
+  std::lock_guard<std::mutex> lk(g_ed_mx);
+  const std::set<std::string> left = read_lines(dir + "/plugins.editor.open");
+  if (left.empty()) return crashed;
+  std::set<std::string> block = read_lines(dir + "/plugins.editor.blocklist");
+  for (const auto& id : left) {
+    block.insert(id);
+    crashed.push_back(id);
+  }
+  write_lines(dir + "/plugins.editor.blocklist", block);
+  std::error_code ec;
+  std::filesystem::remove(std::filesystem::u8path(dir + "/plugins.editor.open"), ec);
+  g_ed_open.clear();
+  return crashed;
+}
+
+void plugin_host_editor_unblock(const std::string& id) {
+  const std::string dir = plugin_host_dir();
+  if (dir.empty()) return;
+  std::lock_guard<std::mutex> lk(g_ed_mx);
+  std::set<std::string> block = id.empty() ? std::set<std::string>() : read_lines(dir + "/plugins.editor.blocklist");
+  block.erase(id);
+  write_lines(dir + "/plugins.editor.blocklist", block);
+}
+
+void plugin_host_editor_set_notify(PluginEditorNotify fn) { fx_plugin_editor_set_notify(std::move(fn)); }
+void plugin_host_editor_close_all() { fx_plugin_editor_close_all(); }
 
 }  // namespace deckhand

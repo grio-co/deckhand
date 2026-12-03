@@ -345,11 +345,13 @@ void test_stills() {
   err.clear();
   auto none = open_clip((dir / "missing.mp4").string(), &err);
   CHECK(!none && !err.empty());
-#if !defined(__APPLE__)
-  CHECK(!video_decoding_available());
-  err.clear();
-  CHECK(!open_video_file("x.mp4", &err) && err == "video decoding is not available on this platform yet");
-#endif
+  if (!video_decoding_available()) {  // a build without a decoder (FFmpeg missing): the stub's message
+    err.clear();
+    CHECK(!open_video_file("x.mp4", &err) && err == "video decoding is not available on this platform yet");
+  } else {
+    err.clear();
+    CHECK(!open_video_file((dir / "missing.mp4").string(), &err) && !err.empty());
+  }
   std::error_code ec;
   fs::remove_all(dir, ec);
 }

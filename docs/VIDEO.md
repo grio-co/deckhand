@@ -8,9 +8,9 @@ First slice of "Video decks: mix video files, stills and camera input in step wi
 | Piece | Where | Notes |
 | --- | --- | --- |
 | Frames | `frame.hpp` | CPU buffers, packed B,G,R,A, immutable, shared by `FramePtr` |
-| Sources | `source.hpp` | `FrameSource::frame_at(t, velocity, jumped)` never blocks; `SyntheticSource` (tests), `StillSource` (PPM everywhere, PNG/JPEG/BMP/GIF/TIFF/HEIC through ImageIO on macOS), macOS decoder (AVAssetReader, hardware decode, own thread, 16-frame cache, pictures scaled to 1280 on the long side); other platforms report "video decoding is not available on this platform yet" |
+| Sources | `source.hpp` | `FrameSource::frame_at(t, velocity, jumped)` never blocks; `SyntheticSource` (tests), `StillSource` (PPM everywhere; PNG/JPEG/BMP/GIF/TIFF/HEIC through ImageIO on macOS, WIC on Windows, FFmpeg's image decoders on Linux), macOS decoder (AVAssetReader, hardware decode, own thread, 16-frame cache, pictures scaled to 1280 on the long side); Linux decoder (FFmpeg libavformat/libavcodec/libswscale, `ffmpeg_decoder.cpp`) and Windows decoder (Media Foundation Source Reader, software decode, `mf_decoder.cpp`) on the same thread and cache model (`threaded_source.hpp`: seek plus sequential decode, reverse play re-decodes from the key frame before the wanted time into the cache); a build without FFmpeg reports "video decoding is not available on this platform yet" |
 | Mapping | `mapping.hpp` | track time -> clip time with per-link offset, loop or hold; `VideoSlot` follows one deck and detects seeks (movement the clock and rate do not explain, over 0.25 s) |
-| Compositor | `compositor.hpp` | aspect-fit bilinear scaling, four layers, integer maths (bit-exact), transitions cut, fade, additive, luma-key |
+| Compositor | `compositor.hpp` | aspect-fit bilinear scaling, four layers, integer maths (bit-exact), transitions cut, fade, additive, luma-key; row-wise, spread over a small persistent worker pool (`parallel.hpp`, `DECKHAND_VIDEO_THREADS` overrides the count, 0 = calling thread only), recycled output frames, cached scaling tables: about 2 ms per 1080p frame with two layers (`test_video_bench`) |
 | Link table | `link_table.hpp` | `track id -> clip path + offset + loop` in its own JSON file (`{"version":1,"links":[...]}`), written through a temp file and rename; no library schema change |
 | Facade | `mixer.hpp` | `VideoMixer`: load/unload clips, links, settings, `tick()` returning the latest output and a generation counter |
 | Output window | `platform/macos/VideoOutput` | `dh_video_output.h` C functions, AppKit window with display choice and full screen |
@@ -36,8 +36,25 @@ One `VideoMixer` lives on the UI thread (not thread safe). Once per UI frame, fi
 ## Not done in this slice
 
 - Camera input (needs a permission prompt): not started.
-- Windows and Linux decoders (stub only), GPU compositing, rotation metadata of phone videos, clip audio (by design never).
+- GPU compositing, clip audio (by design never). The Windows decoder uses software decoding only (no DXVA), the Linux one FFmpeg's own decoders (no VAAPI).
 - Frame-accurate scrubbing for long-GOP files is best effort: a seek decodes from the previous key frame, so the first picture after a far jump can lag a few tens of milliseconds.
+
+## Rotation and mirroring
+
+Phone clips are stored sideways with a rotation in the container. Every decoder turns the picture upright before it leaves the
+decoder, so `ClipInfo` width/height and every `Frame` have the upright size and aspect. The turning itself is one portable
+helper (`orientation.hpp`, unit-tested in `test_video_orient`): an `Orientation` is one of the eight rotations/mirrorings, built
+from a container matrix (`orientation_from_matrix`, QuickTime/CGAffineTransform/FFmpeg convention), an angle (`make_orientation`)
+or an EXIF tag (`orientation_from_exif`), applied with `orient_pixels` / `orient_frame`.
+
+- macOS: the track's `preferredTransform` (rotations and flips). The reader delivers stored pixels; they are rotated while copied out.
+- Linux: the stream's display matrix (`coded_side_data` on FFmpeg 6.1+, `av_stream_get_side_data` before), rotations and flips.
+- Windows: `MF_MT_VIDEO_ROTATION` of the native type (rotations only; Media Foundation has no flip attribute), applied on the CPU.
+- Stills: EXIF orientation (tags 1 to 8) through ImageIO on macOS; WIC does not report it yet, and on Linux only what FFmpeg exports
+  as a display matrix on the picture or stream is honoured.
+
+Test movies: `write_test_video_oriented` writes a four-colour movie with a given rotation/mirror (all platforms but the stub; Windows
+cannot mirror) and `write_test_still_oriented` an EXIF JPEG (macOS only).
 
 ## In the app
 
