@@ -77,3 +77,9 @@ iPad Pro 13-inch (M5) simulator a generated WAV is imported, analysed (120.0 BPM
 jog, master meter). `dh_api` is now built from `json.cpp` and `fileio.cpp` only on iOS: its TLS and server sources include
 OpenSSL headers, which the iOS build used to pick up from Homebrew's openssl@4 by accident. Needed for main's pinned
 OpenSSL change (`-DOPENSSL_ROOT`, Apple non-iOS only): a trial merge with that branch builds for the simulator with this fix.
+After merging origin/main (background analysis on add, plug-in windows, video decoding) the app builds, analyses a newly
+added track in the background, loads and plays it on the same simulator.
+
+Found: the library stores absolute paths, and the app's data container moves when the app is reinstalled (iOS can also
+move it on updates), so tracks in Documents show as missing ("File not found: .../Application/<old id>/Documents/...")
+after a reinstall. Tracks inside the container should be stored relative to it (open item in `platform/ios/TODO.md`).
