@@ -70,3 +70,10 @@ Builds and launches on the iPad Pro 11-inch simulator. New link inputs: `dh_plug
 
 ## 2026-11-30: merge of main (video decks, VST3, capture, metadata)
 Builds, launches, loads a track on deck A and plays it (waveform, jog, master meter) on the iPad Pro 11-inch simulator. The new platform callbacks (`request_quit`, `choose_file`, the video output window) are nil on iOS, so the core reports video output as not available and has no file "Choose..." button. `dh_api` is linked only for its JSON type; the server stays off. "No audio output" in the status bar was the simulator's audio route being down after a reboot under load; on a normal boot the output opens ("system default, 2 ch", the simulator reports 8 kHz). The core's device-open error now includes miniaudio's result text.
+
+## 2026-12-03: Mac mini (Xcode 27.2, iOS 27.2 simulator)
+Clean build from scratch (`platform/ios/build.sh sim`, about 2.5 min; xcodegen, cmake and ninja from Homebrew) succeeds. On the
+iPad Pro 13-inch (M5) simulator a generated WAV is imported, analysed (120.0 BPM), loaded on deck A and plays (waveform,
+jog, master meter). `dh_api` is now built from `json.cpp` and `fileio.cpp` only on iOS: its TLS and server sources include
+OpenSSL headers, which the iOS build used to pick up from Homebrew's openssl@4 by accident. Needed for main's pinned
+OpenSSL change (`-DOPENSSL_ROOT`, Apple non-iOS only): a trial merge with that branch builds for the simulator with this fix.

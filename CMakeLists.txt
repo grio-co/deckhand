@@ -186,6 +186,11 @@ dh_lib(midi      DEPS core log audio)
 dh_lib(broadcast DEPS core log)
 dh_lib(sync      DEPS core log library)
 dh_lib(api       DEPS core log)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # iOS has no OpenSSL and no API server: it links dh_api only for the JSON type, so the TLS/server sources are left out
+  # (they include OpenSSL headers). The OpenSSL include/link lines further down then name nothing that is compiled.
+  set_property(TARGET dh_api PROPERTY SOURCES src/api/json.cpp src/api/fileio.cpp)
+endif()
 
 # Lighting: DMX output (Art-Net, sACN, serial widgets) and the automatic show. Plain C++ and sockets, no dependency;
 # every output is off until the user enables it. Off for builds that must not carry it (iOS).
