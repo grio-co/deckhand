@@ -20,11 +20,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install OpenSSL (Homebrew; API server and sync). SQLCipher is vendored and built by CMake.
-        run: brew install openssl@3
+      - name: Cache the pinned OpenSSL (scripts/openssl.env)
+        uses: actions/cache@v4
+        with:
+          path: ~/deckhand-openssl
+          key: openssl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/openssl.env', 'scripts/build-openssl.sh') }}
+      - name: Build OpenSSL (pinned, static, macOS 14.4; API server, sync, metadata). SQLCipher is vendored and built by CMake.
+        run: echo "DECKHAND_OPENSSL_CACHE=$HOME/deckhand-openssl" >> "$GITHUB_ENV" && DECKHAND_OPENSSL_CACHE=$HOME/deckhand-openssl scripts/build-openssl.sh
       - name: Configure
         run: |
-          OSSL=$(brew --prefix openssl@3)
+          OSSL=$(scripts/build-openssl.sh)
           ls "$OSSL/lib/libcrypto.a" "$OSSL/lib/libssl.a"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT="$OSSL"
       - name: Build (core, tests, deckhand-engine, deckhandctl)
@@ -60,14 +65,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config git ca-certificates curl \
-            libssl-dev \
+            build-essential cmake ninja-build pkg-config git ca-certificates curl perl \
             libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libasound2-dev \
             libpango1.0-dev libcairo2-dev libfontconfig-dev \
             libgl-dev libegl-dev libgles-dev libgbm-dev libdrm-dev libudev-dev libdbus-1-dev libxkbcommon-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
             libwayland-dev libwayland-bin wayland-protocols libdecor-0-dev \
             fonts-dejavu-core fonts-noto-core xvfb xauth libgl1-mesa-dri ffmpeg
+      - name: Cache the pinned OpenSSL (scripts/openssl.env; scripts/build-linux.sh builds it when missing)
+        uses: actions/cache@v4
+        with:
+          path: ~/deckhand-openssl
+          key: openssl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/openssl.env', 'scripts/build-openssl.sh') }}
       - name: Cache SDL3
         id: sdl-cache
         uses: actions/cache@v4
@@ -84,7 +93,7 @@ jobs:
           cmake --install "$RUNNER_TEMP/sdl/b"
       - name: Configure and build
         run: |
-          BUILD_DIR="$PWD/build-linux" CMAKE_ARGS="-DCMAKE_PREFIX_PATH=$HOME/sdl3" scripts/build-linux.sh
+          DECKHAND_OPENSSL_CACHE="$HOME/deckhand-openssl" BUILD_DIR="$PWD/build-linux" CMAKE_ARGS="-DCMAKE_PREFIX_PATH=$HOME/sdl3" scripts/build-linux.sh
       - name: Test
         run: |
           # No sound device on purpose (as scripts/linux/smoke.sh): empty ALSA config, no sound server.

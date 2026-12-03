@@ -10,3 +10,4 @@ platform/macos/DeckHandKit/Package.swift
 platform/macos/DeckHandKit/.build/
 third_party/models/
 third_party/onnxruntime/
+/build-deps

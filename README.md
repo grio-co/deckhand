@@ -93,12 +93,14 @@ full control API.
 - **Cross-platform.** macOS first, then Windows and Linux; iOS in tandem.
 
 ## Building (macOS)
-Requires Xcode, CMake and OpenSSL (`brew install openssl`, used by the API server and sync). SQLCipher with full-text search
+Requires Xcode, CMake and Perl (macOS has it). OpenSSL is the pinned version from `scripts/openssl.env`, built from source by
+`scripts/build-openssl.sh` (the build scripts run it; see [docs/OPENSSL.md](docs/OPENSSL.md)). SQLCipher with full-text search
 is built from the vendored source in `third_party/sqlcipher` using CommonCrypto, so no SQLCipher install is needed on any
 platform (`-DDECKHAND_SYSTEM_SQLITE=ON` uses a system library instead).
 
     scripts/build-macos.sh          # builds, bundles and signs build/DeckHand.app
     ctest --test-dir build          # core tests
+    # plain CMake: cmake -S . -B build -DOPENSSL_ROOT="$(scripts/build-openssl.sh)"
 
 The script needs a code-signing identity: set `DECKHAND_SIGN_IDENTITY` or put its name in
 `.signing.local` (not committed).

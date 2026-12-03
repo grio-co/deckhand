@@ -17,13 +17,15 @@ RUN update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32
 
 ENV PREFIX=/opt/win64
 ENV CROSS=x86_64-w64-mingw32
-ARG OPENSSL_VERSION=3.5.4
+# The pinned OpenSSL of every DeckHand build: scripts/windows/docker-build.sh passes both values from scripts/openssl.env.
+ARG OPENSSL_VERSION
+ARG OPENSSL_SHA256
 
-# OpenSSL: tarball verified against the .sha256 file the project publishes next to it
-RUN mkdir /tmp/o && cd /tmp/o \
+# OpenSSL: tarball verified against the SHA-256 pinned in the repository
+RUN test -n "${OPENSSL_VERSION}" && test -n "${OPENSSL_SHA256}" \
+ && mkdir /tmp/o && cd /tmp/o \
  && curl -fsSL -O https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz \
- && curl -fsSL -O https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz.sha256 \
- && (cat openssl-${OPENSSL_VERSION}.tar.gz.sha256 | awk '{print $1"  openssl-'${OPENSSL_VERSION}'.tar.gz"}' | sha256sum -c -) \
+ && echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c - \
  && tar xf openssl-${OPENSSL_VERSION}.tar.gz && cd openssl-${OPENSSL_VERSION} \
  && ./Configure mingw64 --cross-compile-prefix=${CROSS}- no-shared no-tests no-apps no-docs --prefix=${PREFIX} --libdir=lib \
  && make -j$(nproc) build_libs && make install_dev \

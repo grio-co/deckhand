@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Changed
+- OpenSSL: every platform links one pinned version, OpenSSL 3.5.10 (LTS), built from source as static libraries
+  (`scripts/openssl.env`, `scripts/build-openssl.sh`, docs/OPENSSL.md) instead of Homebrew's on macOS and the
+  distribution's on Linux. On macOS it is built for macOS 14.4, like the embed library, and HTTPS trust comes from the
+  system roots in the Keychain.
+
 ### Added
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only

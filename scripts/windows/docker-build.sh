@@ -24,8 +24,16 @@ for a in "$@"; do
   esac
 done
 
+# shellcheck disable=SC1091
+. "$ROOT/scripts/openssl.env"
+# The image carries the pinned OpenSSL: rebuild it when scripts/openssl.env names another version.
+if [ "$REBUILD" = 0 ] && docker image inspect $IMAGE >/dev/null 2>&1 &&
+   [ "$(docker image inspect -f '{{index .Config.Labels "deckhand.openssl"}}' $IMAGE 2>/dev/null)" != "$OPENSSL_VERSION" ]; then
+  REBUILD=1
+fi
 if [ "$REBUILD" = 1 ] || ! docker image inspect $IMAGE >/dev/null 2>&1; then
-  docker build -t $IMAGE "$ROOT/scripts/windows"
+  docker build -t $IMAGE --label deckhand.openssl="$OPENSSL_VERSION" \
+    --build-arg OPENSSL_VERSION="$OPENSSL_VERSION" --build-arg OPENSSL_SHA256="$OPENSSL_SHA256" "$ROOT/scripts/windows"
   docker rm -f $CONTAINER >/dev/null 2>&1 || true
 fi
 # A container made from an older image would keep the old toolchain: recreate it when the image changed.
