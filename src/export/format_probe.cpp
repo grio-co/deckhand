@@ -31,7 +31,7 @@ std::string fourcc(const U8* p) {
   return s;
 }
 
-// Bounded random-access reader.
+// Bounded random-access reader over a file or a memory buffer.
 class Reader {
  public:
   explicit Reader(const std::string& path) : f_(std::filesystem::path(path), std::ios::binary) {
@@ -40,12 +40,17 @@ class Reader {
     if (ec) size_ = 0;
     ok_ = f_.good();
   }
+  Reader(const U8* data, std::size_t size) : mem_(data), size_(size), ok_(true) {}
   bool ok() const { return ok_; }
   U64 size() const { return size_; }
   // Reads up to n bytes at off; returns the count actually read (0 on failure / beyond the end).
   std::size_t read(U64 off, U8* buf, std::size_t n) {
     if (!ok_ || off >= size_) return 0;
     n = static_cast<std::size_t>(std::min<U64>(n, size_ - off));
+    if (mem_) {
+      if (n) std::memcpy(buf, mem_ + off, n);
+      return n;
+    }
     f_.clear();
     f_.seekg(static_cast<std::streamoff>(off));
     f_.read(reinterpret_cast<char*>(buf), static_cast<std::streamsize>(n));
@@ -56,6 +61,7 @@ class Reader {
 
  private:
   std::ifstream f_;
+  const U8* mem_ = nullptr;
   U64 size_ = 0;
   bool ok_ = false;
 };
@@ -519,57 +525,77 @@ const char* container_name(Container c) {
   }
 }
 
+namespace {
+
+void probe(Reader& r, FormatInfo& f) {
+  f.file_size = r.size();
+  if (!r.ok()) {
+    fail(f, "cannot open file");
+    return;
+  }
+  if (r.size() == 0) {
+    fail(f, "empty file");
+    return;
+  }
+  U8 h[16] = {};
+  const std::size_t n = r.read(0, h, sizeof h);
+  if (n < 4) {
+    fail(f, "file too short to be audio");
+    return;
+  }
+  U64 base = 0;  // after an ID3v2 tag (MP3, and FLAC files that carry one)
+  if (n >= 10 && std::memcmp(h, "ID3", 3) == 0) {
+    const U64 sz = (U64(h[6] & 0x7F) << 21) | (U64(h[7] & 0x7F) << 14) | (U64(h[8] & 0x7F) << 7) | (h[9] & 0x7F);
+    base = 10 + sz + ((h[5] & 0x10) ? 10 : 0);
+    if (base >= r.size()) {
+      fail(f, "only an ID3 tag, no audio");
+      return;
+    }
+    U8 m[4];
+    if (r.read_exact(base, m, 4) && tag_is(m, "fLaC")) {
+      probe_flac(r, f, base);
+      return;
+    }
+    probe_mp3(r, f, base);
+    return;
+  }
+  if (n >= 12 && (tag_is(h, "RIFF") || tag_is(h, "RF64") || tag_is(h, "BW64")) && tag_is(h + 8, "WAVE")) {
+    probe_wav(r, f, !tag_is(h, "RIFF"));
+  } else if (n >= 12 && tag_is(h, "FORM") && (tag_is(h + 8, "AIFF") || tag_is(h + 8, "AIFC"))) {
+    probe_aiff(r, f, tag_is(h + 8, "AIFC"));
+  } else if (tag_is(h, "fLaC")) {
+    probe_flac(r, f, 0);
+  } else if (tag_is(h, "OggS")) {
+    probe_ogg(r, f);
+  } else if (n >= 16 && h[0] == 0x30 && h[1] == 0x26 && h[2] == 0xB2 && h[3] == 0x75 && h[4] == 0x8E && h[5] == 0x66) {
+    probe_asf(f);
+  } else if (n >= 12 && tag_is(h + 4, "ftyp")) {
+    probe_mp4(r, f);
+  } else if (!probe_mp3(r, f, 0)) {
+    f.container = Container::Unknown;
+    f.error = "unknown format";
+  }
+}
+
+}  // namespace
+
 FormatInfo probe_format(const std::string& path) {
   FormatInfo f;
   try {
     Reader r(path);
-    f.file_size = r.size();
-    if (!r.ok()) {
-      fail(f, "cannot open file");
-      return f;
-    }
-    if (r.size() == 0) {
-      fail(f, "empty file");
-      return f;
-    }
-    U8 h[16] = {};
-    const std::size_t n = r.read(0, h, sizeof h);
-    if (n < 4) {
-      fail(f, "file too short to be audio");
-      return f;
-    }
-    U64 base = 0;  // after an ID3v2 tag (MP3, and FLAC files that carry one)
-    if (n >= 10 && std::memcmp(h, "ID3", 3) == 0) {
-      const U64 sz = (U64(h[6] & 0x7F) << 21) | (U64(h[7] & 0x7F) << 14) | (U64(h[8] & 0x7F) << 7) | (h[9] & 0x7F);
-      base = 10 + sz + ((h[5] & 0x10) ? 10 : 0);
-      if (base >= r.size()) {
-        fail(f, "only an ID3 tag, no audio");
-        return f;
-      }
-      U8 m[4];
-      if (r.read_exact(base, m, 4) && tag_is(m, "fLaC")) {
-        probe_flac(r, f, base);
-        return f;
-      }
-      probe_mp3(r, f, base);
-      return f;
-    }
-    if (n >= 12 && (tag_is(h, "RIFF") || tag_is(h, "RF64") || tag_is(h, "BW64")) && tag_is(h + 8, "WAVE")) {
-      probe_wav(r, f, !tag_is(h, "RIFF"));
-    } else if (n >= 12 && tag_is(h, "FORM") && (tag_is(h + 8, "AIFF") || tag_is(h + 8, "AIFC"))) {
-      probe_aiff(r, f, tag_is(h + 8, "AIFC"));
-    } else if (tag_is(h, "fLaC")) {
-      probe_flac(r, f, 0);
-    } else if (tag_is(h, "OggS")) {
-      probe_ogg(r, f);
-    } else if (n >= 16 && h[0] == 0x30 && h[1] == 0x26 && h[2] == 0xB2 && h[3] == 0x75 && h[4] == 0x8E && h[5] == 0x66) {
-      probe_asf(f);
-    } else if (n >= 12 && tag_is(h + 4, "ftyp")) {
-      probe_mp4(r, f);
-    } else if (!probe_mp3(r, f, 0)) {
-      f.container = Container::Unknown;
-      f.error = "unknown format";
-    }
+    probe(r, f);
+  } catch (...) {
+    f = FormatInfo{};
+    f.error = "probe failed";
+  }
+  return f;
+}
+
+FormatInfo probe_format_bytes(const void* data, std::size_t size) {
+  FormatInfo f;
+  try {
+    Reader r(static_cast<const U8*>(data), data ? size : 0);
+    probe(r, f);
   } catch (...) {
     f = FormatInfo{};
     f.error = "probe failed";
