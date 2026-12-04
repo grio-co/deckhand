@@ -328,7 +328,7 @@ bool read_export(const std::string& root_str, ReadExport& out, std::string& erro
     }
     auto anlz = [&](const fs::path& path, ReadTrack& rt, int kind) {
       Bytes data;
-      if (!read_all(path, data)) {
+      if (!read_all(path, data, detail::kMaxAnlzBytes)) {
         error = "read_export: cannot read " + path.string();
         return false;
       }
@@ -339,8 +339,11 @@ bool read_export(const std::string& root_str, ReadExport& out, std::string& erro
       return true;
     };
     for (ReadTrack& rt : out.tracks) {
-      const std::string rel = (!rt.analyze_path.empty() && rt.analyze_path[0] == '/') ? rt.analyze_path.substr(1) : rt.analyze_path;
-      const fs::path dat = root / rel;
+      fs::path dat;
+      if (!detail::stick_file(root, rt.analyze_path, dat)) {
+        error = "read_export: analysis path leaves the stick: " + rt.analyze_path;
+        return false;
+      }
       if (!anlz(dat, rt, 0)) return false;
       fs::path ext = dat, ex2 = dat;
       ext.replace_extension(".EXT");

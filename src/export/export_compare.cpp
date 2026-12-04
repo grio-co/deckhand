@@ -319,16 +319,16 @@ void compare_anlz(const Side& ref, const Side& ours, const std::string& key, con
     if (e.first++ == 0) e.second = key;
   };
   for (const char* ext : {"DAT", "EXT", "2EX"}) {
-    auto path_for = [&](const Side& sd, const NRow& r) {
+    auto read_for = [&](const Side& sd, const NRow& r, Bytes& out) {
       std::string p = r.f.at("s_analyze_path");
       p = p.size() > 2 ? p.substr(2) : p;
-      if (!p.empty() && p[0] == '/') p = p.substr(1);
-      fs::path fp = sd.root / p;
+      fs::path fp;
+      if (!stick_file(sd.root, p, fp)) return false;  // leaves the stick: treated as missing
       fp.replace_extension(ext);
-      return fp;
+      return read_all(fp, out, kMaxAnlzBytes);
     };
     Bytes rb, ob;
-    const bool rh = read_all(path_for(ref, rt), rb), oh = read_all(path_for(ours, ot), ob);
+    const bool rh = read_for(ref, rt, rb), oh = read_for(ours, ot, ob);
     const std::string e = std::string(".") + ext;
     if (rh != oh) {
       note(e + ": file only in the " + (rh ? "reference" : "ours"));

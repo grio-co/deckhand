@@ -26,10 +26,36 @@ struct View {
   std::uint32_t u8(std::size_t o) const { return ok(o, 1) ? d[base + o] : 0; }
 };
 
-inline bool read_all(const std::filesystem::path& p, Bytes& out) {
+// Size limits for files read whole. Real databases stay far below 1 GiB (20 000 tracks: tens of MiB) and analysis
+// files below a few MiB (a 3-hour track's .2EX is about 5 MiB).
+constexpr std::uint64_t kMaxPdbBytes = std::uint64_t{1} << 30;
+constexpr std::uint64_t kMaxAnlzBytes = std::uint64_t{64} << 20;
+
+// Reads a regular file (never a device, pipe or folder) of at most `max_bytes`. False when it is missing, not a
+// regular file, too large or unreadable.
+inline bool read_all(const std::filesystem::path& p, Bytes& out, std::uint64_t max_bytes = kMaxPdbBytes) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(p, ec)) return false;
+  const std::uintmax_t size = std::filesystem::file_size(p, ec);
+  if (ec || size > max_bytes) return false;
   std::ifstream f(p, std::ios::binary);
   if (!f) return false;
-  out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  out.resize(static_cast<std::size_t>(size));
+  if (size) f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size));
+  out.resize(static_cast<std::size_t>(f.gcount() > 0 ? f.gcount() : 0));  // the file may have shrunk meanwhile
+  return true;
+}
+
+// A path as stored on the stick ("/PIONEER/USBANLZ/...", "/Contents/..."), resolved below `root`. False when it
+// would leave the stick: ".." components, a drive or root name after the leading slashes.
+inline bool stick_file(const std::filesystem::path& root, const std::string& stick_path, std::filesystem::path& out) {
+  std::size_t skip = 0;
+  while (skip < stick_path.size() && stick_path[skip] == '/') ++skip;
+  const std::filesystem::path rel(stick_path.substr(skip));
+  if (rel.has_root_name() || rel.has_root_directory()) return false;
+  for (const auto& c : rel)
+    if (c == "..") return false;
+  out = root / rel;
   return true;
 }
 

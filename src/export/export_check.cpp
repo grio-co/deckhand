@@ -291,7 +291,7 @@ struct TrackInfo {
 
 void check_anlz_file(Ctx& c, const fs::path& path, const char* kind, const TrackInfo& t, bool required) {
   Bytes data;
-  if (!read_all(path, data)) {
+  if (!read_all(path, data, kMaxAnlzBytes)) {
     if (required) c.rep.add(Severity::Error, std::string("anlz.missing_") + kind, "track " + std::to_string(t.id) + ": cannot read " + path.string());
     return;
   }
@@ -554,20 +554,27 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
         rep.add(Severity::Error, "path.file_name", "track " + std::to_string(t.id) + ": file name string differs from the path");
       if (opt.check_audio) {
         std::error_code ec;
-        const fs::path ap = root / (t.file_path.empty() ? std::string() : t.file_path.substr(1));
-        const auto sz = fs::is_regular_file(ap, ec) ? fs::file_size(ap, ec) : static_cast<std::uintmax_t>(-1);
+        fs::path ap;
+        const bool inside = stick_file(root, t.file_path, ap);
+        const auto sz = inside && fs::is_regular_file(ap, ec) ? fs::file_size(ap, ec) : static_cast<std::uintmax_t>(-1);
         ++rep.files_checked;
-        if (sz == static_cast<std::uintmax_t>(-1) || ec) rep.add(Severity::Error, "audio.missing", "track " + std::to_string(t.id) + ": audio file missing: " + t.file_path);
+        if (!inside) rep.add(Severity::Error, "path.outside", "track " + std::to_string(t.id) + ": audio path leaves the stick: " + t.file_path);
+        else if (sz == static_cast<std::uintmax_t>(-1) || ec) rep.add(Severity::Error, "audio.missing", "track " + std::to_string(t.id) + ": audio file missing: " + t.file_path);
         else if (static_cast<std::uint32_t>(sz) != t.file_size) rep.add(Severity::Error, "audio.size", "track " + std::to_string(t.id) + ": audio size " + std::to_string(sz) + " != recorded " + std::to_string(t.file_size));
       }
       if (opt.check_anlz) {
-        const std::string rel = t.analyze_path.empty() || t.analyze_path[0] != '/' ? t.analyze_path : t.analyze_path.substr(1);
-        fs::path dat = root / rel, ex = dat, ex2 = dat;
+        fs::path dat;
+        const bool inside = stick_file(root, t.analyze_path, dat);
+        fs::path ex = dat, ex2 = dat;
         ex.replace_extension(".EXT");
         ex2.replace_extension(".2EX");
-        check_anlz_file(c, dat, "DAT", t, true);
-        check_anlz_file(c, ex, "EXT", t, true);
-        check_anlz_file(c, ex2, "2EX", t, false);
+        if (!inside) {
+          rep.add(Severity::Error, "path.outside", "track " + std::to_string(t.id) + ": analysis path leaves the stick: " + t.analyze_path);
+        } else {
+          check_anlz_file(c, dat, "DAT", t, true);
+          check_anlz_file(c, ex, "EXT", t, true);
+          check_anlz_file(c, ex2, "2EX", t, false);
+        }
         referenced_anlz.insert(lower(parent_of(t.analyze_path) + "/" + ex.filename().string()));
         referenced_anlz.insert(lower(parent_of(t.analyze_path) + "/" + ex2.filename().string()));
       }
