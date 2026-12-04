@@ -25,7 +25,9 @@ if [ -z "$IDENTITY" ] && [ "$SKIP_SIGN" = 0 ]; then
   exit 1
 fi
 
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+# The pinned OpenSSL (scripts/openssl.env), built once into a cache by build-openssl.sh.
+OSSL=$("$ROOT/scripts/build-openssl.sh")
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT="$OSSL" >/dev/null
 # Stop on any compile error: never bundle a stale library.
 LOG="$BUILD/build.log"
 if ! cmake --build "$BUILD" -j >"$LOG" 2>&1; then

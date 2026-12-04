@@ -1,10 +1,10 @@
 # Build and test environment for the Linux port (Ubuntu 24.04). Used by scripts/linux/docker-build.sh.
-# Ubuntu 24.04 has no SDL3 package, so it is built from a pinned release into /usr/local.
+# Ubuntu 24.04 has no SDL3 package, so it is built from a pinned release into /usr/local. OpenSSL is not installed here:
+# scripts/build-linux.sh builds the pinned version (scripts/openssl.env) inside the container.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential clang cmake ninja-build pkg-config git ca-certificates curl rsync \
-    libssl-dev \
+    build-essential clang cmake ninja-build pkg-config git ca-certificates curl rsync perl \
     libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libswscale-dev libasound2-dev \
     libpango1.0-dev libcairo2-dev libfontconfig-dev \
     libgl-dev libegl-dev libgles-dev libgbm-dev libdrm-dev libudev-dev libdbus-1-dev libxkbcommon-dev \

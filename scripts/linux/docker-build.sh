@@ -43,7 +43,8 @@ rsync -a --exclude='/.git' --exclude='/build*' --exclude='*.o' "$SRC"/ "$TMP"/
 COPYFILE_DISABLE=1 tar -C "$TMP" -cf - . |
   docker exec -i $CONTAINER sh -c 'rm -rf /work/src && mkdir -p /work/src && tar -x -C /work/src 2>/dev/null'
 
-docker exec -e BUILD_DIR=/work/build $CONTAINER sh -c 'cd /work/src && scripts/build-linux.sh --test'
+# The pinned OpenSSL is built once per container into /work/openssl (scripts/build-openssl.sh; /work/src is replaced each run).
+docker exec -e BUILD_DIR=/work/build -e DECKHAND_OPENSSL_CACHE=/work/openssl $CONTAINER sh -c 'cd /work/src && scripts/build-linux.sh --test'
 if [ "$SMOKE" = 1 ]; then
   docker exec $CONTAINER sh -c 'rm -rf /work/out && /work/src/scripts/linux/smoke.sh /work/build /work/out'
   mkdir -p "$OUT"
