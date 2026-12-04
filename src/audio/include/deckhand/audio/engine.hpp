@@ -639,6 +639,27 @@ struct InputStatus {
   std::uint64_t underruns = 0, overruns = 0;  // clock-drift buffer: expected 0
 };
 
+// Health of the output device callback (GET /v1/engine/health, the engine process's minute log line); see
+// deckhand/audio/callback_monitor.hpp for how each number is measured. Counters run for the engine's lifetime, across
+// device restarts. All zero until a device callback has run (offline rendering is not measured).
+struct EngineHealth {
+  std::uint64_t callbacks = 0;       // device callbacks so far
+  std::uint64_t xruns = 0;           // output dropouts inferred from the device timeline (expected 0)
+  std::uint64_t late_callbacks = 0;  // callbacks that took longer than their period (expected 0)
+  double callback_max_us = 0;        // longest callback
+  double callback_mean_us = 0;       // recent mean (about the last 256 callbacks)
+  double callback_busy_s = 0;        // all callback time so far (a mean over any interval = difference / callbacks)
+  double period_us = 0;              // the time one callback has: buffer_frames / sample_rate
+  std::uint32_t sample_rate = 0;
+  std::uint32_t buffer_frames = 0;   // frames per callback
+  std::uint64_t rss_bytes = 0;       // resident memory of the process running the engine; 0 = unknown
+  double uptime_s = 0;               // since the engine (process) started
+};
+// Resident memory of this process in bytes (0 when the system does not say). Not for the audio thread.
+std::uint64_t process_rss_bytes();
+// One log line summarising `now`; counts in brackets and the mean are since `prev` (the previous line's numbers).
+std::string health_log_line(const EngineHealth& now, const EngineHealth& prev);
+
 // The engine as the application sees it. Implemented by the in-process Engine below and by RemoteEngine
 // (deckhand/audio/remote_engine.hpp), a proxy for the engine running in its own process.
 class IEngine {
@@ -708,6 +729,9 @@ class IEngine {
   virtual void input_tap_enable(bool) {}
   virtual std::size_t input_tap_read(float*, std::size_t) { return 0; }
   virtual std::uint64_t input_tap_dropped() const { return 0; }
+
+  // Output device health (see EngineHealth). Default: nothing measured.
+  virtual EngineHealth health() const { return {}; }
 
   virtual std::uint64_t clock_frames() const = 0;
   virtual double clock_seconds() const = 0;
@@ -840,6 +864,11 @@ class Engine final : public IEngine {
   void input_tap_enable(bool on) override;
   std::size_t input_tap_read(float* interleaved_stereo, std::size_t max_frames) override;
   std::uint64_t input_tap_dropped() const override;
+
+  EngineHealth health() const override;
+  // Tests: busy-wait `us` microseconds inside every `every`-th device callback (0 = off), to provoke late callbacks
+  // and dropouts on purpose. Never set in the application.
+  void test_slow_callbacks(std::uint32_t us, std::uint32_t every);
 
   // ---- engine clock and sample-accurate scheduling ----
   // Output frames rendered so far (monotonic, any thread; advances once per callback).
