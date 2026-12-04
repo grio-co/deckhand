@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   system roots in the Keychain.
 
 ### Added
+- `deckhandctl compare-export REFERENCE OURS [--validate 1]`: compares another program's stick export with
+  DeckHand's field by field (reads both only; exit code 0 identical, 1 differences, 2 unreadable), so the reference
+  comparison in docs/EXPORT.md needs no code.
+- docs/hardware/CDJ-TEST-SHEET.md: printable step-by-step check of a DeckHand stick on a club player (formats,
+  names, cues and loops, conversion, stems, file systems), with what to photograph and what to bring back.
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
