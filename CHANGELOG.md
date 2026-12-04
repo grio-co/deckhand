@@ -12,6 +12,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   system roots in the Keychain.
 
 ### Added
+- Output health for soak tests: the engine measures every audio callback (no locks, relaxed atomics) and counts
+  dropouts (xruns, inferred from the device timeline because the audio backend reports none) and late callbacks
+  (longer than their period), with the longest and recent mean callback time. `GET /v1/engine/health` (scope
+  `read`; 223 operations) returns them with the period, rate, buffer size, the engine process's resident memory
+  and uptime; the engine process logs a summary once a minute and warns within a second of a dropout. Engine
+  protocol 15.
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting

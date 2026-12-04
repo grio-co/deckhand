@@ -43,6 +43,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Controllers: effect unit assignment, master cue, learn choices by name
 
 ## Next
+- [x] Soak instrumentation: xrun and late-callback counters, callback timing, engine memory and uptime in the engine
+      snapshot, `GET /v1/engine/health`, a minute summary in the engine log
+- [ ] 2-hour gig soak on the real interface: poll `GET /v1/engine/health`, expect 0 xruns, 0 late callbacks and flat
+      `engine_rss_bytes` (xruns are inferred from callback timing; CoreAudio's own overload reports are not read)
 - [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
