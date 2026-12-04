@@ -849,6 +849,11 @@ InputStatus RemoteEngine::input_status() const {
   return st;
 }
 
+EngineHealth RemoteEngine::health() const {
+  const auto l = link();
+  return l ? health_from_wire(l->sh->health.read()) : EngineHealth{};
+}
+
 std::uint64_t RemoteEngine::clock_frames() const {
   const auto l = link();
   return l ? l->sh->hdr.clock_frames.load(std::memory_order_acquire) : 0;

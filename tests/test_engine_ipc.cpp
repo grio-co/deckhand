@@ -591,6 +591,38 @@ void test_mic_wire() {
   note("microphone commands: validated on the wire");
 }
 
+// Output health crosses the segment unchanged; numbers the other process could have spoiled read as 0.
+void test_health_wire() {
+  EngineHealth h;
+  h.callbacks = 1234567;
+  h.xruns = 3;
+  h.late_callbacks = 5;
+  h.callback_max_us = 6100.5;
+  h.callback_mean_us = 412.25;
+  h.callback_busy_s = 509.75;
+  h.period_us = 5333.3;
+  h.sample_rate = 48000;
+  h.buffer_frames = 256;
+  h.rss_bytes = 91226112;
+  h.uptime_s = 7200.5;
+  auto* slot = new SeqSlot<HealthInfo>();
+  slot->write(health_to_wire(h));
+  const EngineHealth r = health_from_wire(slot->read());
+  CHECK(r.callbacks == h.callbacks && r.xruns == h.xruns && r.late_callbacks == h.late_callbacks);
+  CHECK(r.callback_max_us == h.callback_max_us && r.callback_mean_us == h.callback_mean_us && r.callback_busy_s == h.callback_busy_s);
+  CHECK(r.period_us == h.period_us && r.sample_rate == h.sample_rate && r.buffer_frames == h.buffer_frames);
+  CHECK(r.rss_bytes == h.rss_bytes && r.uptime_s == h.uptime_s);
+  HealthInfo bad = health_to_wire(h);
+  bad.callback_max_us = std::nan("");
+  bad.callback_mean_us = -1;
+  bad.period_us = HUGE_VAL;
+  const EngineHealth b = health_from_wire(bad);
+  CHECK(b.callback_max_us == 0 && b.callback_mean_us == 0 && b.period_us == 0 && b.xruns == 3);
+  delete slot;
+  CHECK(kProtocolVersion >= 15);
+  note("engine health: round trip through the segment");
+}
+
 #if !defined(_WIN32)
 // ================================================================== two processes, real engine binary
 struct Wav {
@@ -1060,6 +1092,27 @@ void test_mic_ipc(const std::string& base) {
   }, 3));
 }
 
+// The engine process measures its own output callback and publishes it with its memory and uptime.
+void test_health_ipc(const std::string& base) {
+  const std::string dir = base + "/data-health";
+  fs::create_directories(dir);
+  std::string error;
+  RemoteEngine eng(options_for(dir));
+  CHECK(eng.connect(error));
+  OutputConfig oc;
+  oc.period_frames = 256;
+  CHECK(eng.start(oc, error));
+  CHECK(wait_for([&] { return eng.health().callbacks >= 20; }, 5));
+  const EngineHealth a = eng.health();
+  CHECK(a.sample_rate > 0 && a.buffer_frames > 0 && a.period_us > 0 && a.rss_bytes > (1u << 20) && a.uptime_s > 0);
+  CHECK(a.callback_max_us > 0);
+  CHECK(wait_for([&] { return eng.health().uptime_s > a.uptime_s && eng.health().callbacks > a.callbacks; }, 3));
+  note("engine health through the engine process: %llu callbacks, %u frames at %u Hz, rss %.1f MB, xruns %llu",
+       static_cast<unsigned long long>(a.callbacks), a.buffer_frames, a.sample_rate, static_cast<double>(a.rss_bytes) / 1048576.0,
+       static_cast<unsigned long long>(a.xruns));
+  eng.shutdown_remote(50);
+}
+
 // An engine of another protocol version is asked to leave and a fresh one starts: no attach, no crash.
 void test_version_mismatch(const std::string& base) {
   const std::string dir = base + "/data-ver";
@@ -1134,6 +1187,7 @@ int main(int, char** argv) {
   test_blocks();
   test_commands_and_wire();
   test_mic_wire();
+  test_health_wire();
 #if defined(_WIN32)
   std::printf("engine ipc ok (portable parts; the fork and kill tests are POSIX-only, see platform/windows/tests/ipc_test.cpp)\n");
   return 0;
@@ -1151,6 +1205,7 @@ int main(int, char** argv) {
   test_sigterm_and_backoff(base);
   test_second_instance(base);
   test_mic_ipc(base);
+  test_health_ipc(base);
   test_prep_ipc(base);
   test_version_mismatch(base);
   fs::remove_all(base);
