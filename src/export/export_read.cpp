@@ -43,11 +43,11 @@ bool detail::parse_anlz(const Bytes& data, ReadTrack& rt, int kind, std::string&
   while (pos + 12 <= data.size()) {
     const std::string cc(data.begin() + pos, data.begin() + pos + 4);
     const std::size_t lh = v.be32(pos + 4), lt = v.be32(pos + 8);
-    if (lt < 12 || pos + lt > data.size()) {
+    if (lt < 12 || lh < 12 || lh > lt || pos + lt > data.size()) {
       error = "bad tag length";
       return false;
     }
-    const View t{data, pos};
+    const View t{data, pos, pos + lt};  // nothing of a tag is read past its end
     if (cc == "PPTH") {
       (kind == 0 ? rt.ppth_dat : rt.ppth_ext) = utf16be_z(t, lh, t.be32(0x0C));
     } else if (cc == "PVBR") {
@@ -150,7 +150,7 @@ bool detail::parse_ext_db(Bytes db, ReadExport& out) {
     for (const auto& row : t.rows) {
       if (!row.present) continue;
       ++valid;
-      const View r{f.data, row.abs};
+      const View r = f.row_view(row);
       if (t.type == 3) {
         ReadTag tag;
         const bool far = (r.le16(0) & 4) != 0;
@@ -185,6 +185,11 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
   std::map<std::uint32_t, std::pair<std::uint32_t, std::string>> albums;  // id -> artist, name
   struct Entry { std::uint32_t idx, track, list; };
   std::vector<Entry> entries;
+  detail::Budget budget{detail::keep_budget(db.size())};
+  auto over_budget = [&] {
+    error = "database rows exceed the size limit (rows sharing strings?)";
+    return false;
+  };
 
   for (std::size_t ti = 0; ti < ntab; ++ti) {
     const std::size_t tp = 0x1C + 16 * ti;
@@ -207,7 +212,7 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
           const std::size_t g = k / 16, i = k % 16, bs = page - 36 * g;
           if (bs < 6 + 2 * i || ((p.le16(bs - 4) >> i) & 1) == 0) continue;
           const std::size_t ro = 0x28 + p.le16(bs - 6 - 2 * i);
-          const View r{db, pg * page + ro};
+          const View r{db, pg * page + ro, (pg + 1) * page};  // rows and their strings stay inside the page
           if (ro >= page) {
             error = "row offset outside page";
             return false;
@@ -252,6 +257,9 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
               t.title = str(17);
               rt.rt.file_path = str(20);
               t.source_path = rt.rt.file_path;
+              if (!budget.spend(sizeof(RawTrack) + rt.rt.isrc.size() + rt.rt.analyze_path.size() + t.comment.size() +
+                                t.title.size() + 2 * rt.rt.file_path.size()))
+                return over_budget();
               raw.push_back(std::move(rt));
               break;
             }
@@ -280,6 +288,7 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
               pl.id = static_cast<int>(r.le32(0x0C));
               pl.is_folder = r.le32(0x10) != 0;
               dsql(r, 0x14, pl.name);
+              if (!budget.spend(sizeof(ExportPlaylist) + pl.name.size())) return over_budget();
               out.playlists.push_back(std::move(pl));
               break;
             }
@@ -289,6 +298,7 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
             default:
               break;
           }
+          if (!budget.spend(sizeof(Entry) + 2 * sizeof(std::string) + s.size())) return over_budget();
         }
       }
       if (pg == last) break;
@@ -297,16 +307,26 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
   }
 
   std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.idx < b.idx; });
-  for (const Entry& e : entries)
-    for (auto& pl : out.playlists)
-      if (static_cast<std::uint32_t>(pl.id) == e.list) pl.track_ids.push_back(static_cast<int>(e.track));
+  std::map<std::uint32_t, std::vector<std::size_t>> list_index;  // playlist id -> positions in out.playlists
+  for (std::size_t i = 0; i < out.playlists.size(); ++i) list_index[static_cast<std::uint32_t>(out.playlists[i].id)].push_back(i);
+  for (const Entry& e : entries) {
+    const auto it = list_index.find(e.list);
+    if (it == list_index.end()) continue;
+    if (!budget.spend(it->second.size() * sizeof(int))) return over_budget();
+    for (std::size_t i : it->second) out.playlists[i].track_ids.push_back(static_cast<int>(e.track));
+  }
 
+  auto name_of = [](const std::map<std::uint32_t, std::string>& m, std::uint32_t id) {
+    const auto it = m.find(id);
+    return it == m.end() ? std::string() : it->second;
+  };
   for (RawTrack& r : raw) {
     ExportTrack& t = r.rt.track;
-    t.artist = names[2][r.artist];
-    t.genre = names[1][r.genre];
-    t.key = names[5][r.key];
+    t.artist = name_of(names[2], r.artist);
+    t.genre = name_of(names[1], r.genre);
+    t.key = name_of(names[5], r.key);
     if (r.album && albums.count(r.album)) t.album = albums[r.album].second;
+    if (!budget.spend(t.artist.size() + t.genre.size() + t.key.size() + t.album.size())) return over_budget();
     out.tracks.push_back(std::move(r.rt));
   }
   return true;
@@ -338,7 +358,14 @@ bool read_export(const std::string& root_str, ReadExport& out, std::string& erro
       }
       return true;
     };
+    std::map<std::string, int> analysis_owner;  // each analysis file belongs to one track (as the writer and rekordbox do)
     for (ReadTrack& rt : out.tracks) {
+      const auto owner = analysis_owner.emplace(rt.analyze_path, rt.track.id);
+      if (!owner.second) {
+        error = "read_export: tracks " + std::to_string(owner.first->second) + " and " + std::to_string(rt.track.id) +
+                " share the analysis file " + rt.analyze_path;
+        return false;
+      }
       fs::path dat;
       if (!detail::stick_file(root, rt.analyze_path, dat)) {
         error = "read_export: analysis path leaves the stick: " + rt.analyze_path;

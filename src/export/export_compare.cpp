@@ -70,26 +70,47 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
     return false;
   }
   const PdbFile& f = s.pdb;
+  // What the rows keep is charged against a budget (keep_budget): rows sharing long strings must not multiply them.
+  const std::size_t limit = keep_budget(f.data.size());
+  std::size_t spent = 0;
+  auto txt = [&](const View& r, std::size_t off) {
+    std::string t = text_at(r, off);
+    spent += t.size();
+    return t;
+  };
+  auto str = [&](const View& r, std::size_t off, bool isrc = false) {
+    std::string t = str_at(r, off, isrc);
+    spent += t.size();
+    return t;
+  };
+  auto over = [&](std::size_t row_cost) {
+    spent += row_cost;
+    if (spent <= limit) return false;
+    error = "compare_exports: the rows of " + root + " hold far more data than the file (rows sharing strings?)";
+    return true;
+  };
   // Pass 1: dictionaries.
   for (const PdbTable& t : f.tables) {
     for (const PdbRow& row : t.rows) {
       if (!row.present) continue;
-      const View r{f.data, row.abs};
+      const View r = f.row_view(row);
       switch (t.type) {
-        case 1: s.genres[r.le32(0)] = text_at(r, 4); break;
-        case 4: s.labels[r.le32(0)] = text_at(r, 4); break;
-        case 5: s.keys[r.le32(0)] = text_at(r, 8); break;
-        case 6: s.colors[r.le16(5)] = text_at(r, 8); break;
-        case 2: s.artists[r.le32(4)] = text_at(r, (r.le16(0) & 4) ? r.le16(0x0A) : r.u8(9)); break;
+        case 1: s.genres[r.le32(0)] = txt(r, 4); break;
+        case 4: s.labels[r.le32(0)] = txt(r, 4); break;
+        case 5: s.keys[r.le32(0)] = txt(r, 8); break;
+        case 6: s.colors[r.le16(5)] = txt(r, 8); break;
+        case 2: s.artists[r.le32(4)] = txt(r, (r.le16(0) & 4) ? r.le16(0x0A) : r.u8(9)); break;
         default: break;
       }
+      if (over(64)) return false;
     }
   }
   for (const PdbTable& t : f.tables) {
     for (const PdbRow& row : t.rows) {
       if (!row.present) continue;
-      const View r{f.data, row.abs};
-      if (t.type == 3) s.albums[r.le32(0x0C)] = text_at(r, (r.le16(0) & 4) ? r.le16(0x16) : r.u8(0x15));
+      const View r = f.row_view(row);
+      if (t.type == 3) s.albums[r.le32(0x0C)] = txt(r, (r.le16(0) & 4) ? r.le16(0x16) : r.u8(0x15));
+      if (over(64)) return false;
     }
   }
   auto name_of = [](const std::map<std::uint32_t, std::string>& m, std::uint32_t id) {
@@ -103,7 +124,7 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
     if (t.type != 0) continue;
     for (const PdbRow& row : t.rows) {
       if (!row.present) continue;
-      const View r{f.data, row.abs};
+      const View r = f.row_view(row);
       NRow n;
       Fields& x = n.f;
       x["subtype"] = hx(r.le16(0), 4);
@@ -141,11 +162,15 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
                                             "autoload_hotcues", "str8", "str9", "date_added", "release_date", "mix_name",
                                             "str13", "analyze_path", "analyze_date", "comment", "title", "str18",
                                             "file_name", "file_path"};
-      for (int i = 0; i < 21; ++i) x[std::string("s_") + names[i]] = str_at(r, r.le16(0x5E + 2 * i), i == 0);
-      const std::string fname = lower(text_at(r, r.le16(0x5E + 2 * 19)));
+      for (int i = 0; i < 21; ++i) x[std::string("s_") + names[i]] = str(r, r.le16(0x5E + 2 * i), i == 0);
+      const std::string fname = lower(txt(r, r.le16(0x5E + 2 * 19)));
       n.key = fname;
       if (seen[n.key]++) n.key += "#" + std::to_string(seen[n.key]);
       s.track_names[r.le32(0x48)] = fname;
+      // About 50 fields of names and short values per row, plus the names resolved from the dictionaries.
+      std::size_t names_len = 0;
+      for (const char* k : {"composer", "key", "original_artist", "label", "remixer", "genre", "album", "artist"}) names_len += x[k].size();
+      if (over(4096 + names_len + 2 * fname.size())) return false;
       s.tracks.push_back(std::move(n));
     }
   }
@@ -156,20 +181,20 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
     std::size_t ordinal = 0;
     for (const PdbRow& row : t.rows) {
       if (!row.present) continue;
-      const View r{f.data, row.abs};
+      const View r = f.row_view(row);
       NRow n;
       switch (t.type) {
         case 1: case 4:
-          n.key = text_at(r, 4);
+          n.key = txt(r, 4);
           break;
         case 2:
-          n.key = text_at(r, (r.le16(0) & 4) ? r.le16(0x0A) : r.u8(9));
+          n.key = txt(r, (r.le16(0) & 4) ? r.le16(0x0A) : r.u8(9));
           n.f["subtype"] = hx(r.le16(0), 4);
           n.f["index_shift"] = hx(r.le16(2), 4);
           n.f["u08"] = dec(r.u8(8));
           break;
         case 3:
-          n.key = name_of(s.artists, r.le32(8)) + "/" + text_at(r, (r.le16(0) & 4) ? r.le16(0x16) : r.u8(0x15));
+          n.key = name_of(s.artists, r.le32(8)) + "/" + txt(r, (r.le16(0) & 4) ? r.le16(0x16) : r.u8(0x15));
           n.f["subtype"] = hx(r.le16(0), 4);
           n.f["index_shift"] = hx(r.le16(2), 4);
           n.f["u04"] = hx(r.le32(4), 8);
@@ -177,23 +202,25 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
           n.f["u14"] = dec(r.u8(0x14));
           break;
         case 5:
-          n.key = text_at(r, 8);
+          n.key = txt(r, 8);
           n.f["id_equals_id2"] = r.le32(0) == r.le32(4) ? "yes" : "no";
           break;
         case 6:
           n.key = dec(r.le16(5));
           n.f["unknown1"] = hx(r.le32(0), 8) + " " + hx(r.u8(4), 2);
           n.f["u7"] = dec(r.u8(7));
-          n.f["name"] = text_at(r, 8);
+          n.f["name"] = txt(r, 8);
           break;
         case 7: {
           const std::uint32_t id = r.le32(0x0C), parent = r.le32(0);
           n.f["unknown"] = hx(r.le32(4), 8);
           n.f["sort_order"] = dec(r.le32(8));
           n.f["is_folder"] = r.le32(0x10) ? "yes" : "no";
-          const std::string nm = text_at(r, 0x14);
+          const std::string nm = txt(r, 0x14);
           const auto pit = s.playlist_path.find(parent);
-          n.key = (parent && pit != s.playlist_path.end() ? pit->second : std::string()) + "/" + nm;
+          // Parent paths are capped: a row naming itself as parent, repeated, would grow the path with every row.
+          const std::string ppath = parent && pit != s.playlist_path.end() ? pit->second : std::string();
+          n.key = (ppath.size() > 4096 ? ppath.substr(0, 4096) + "..." : ppath) + "/" + nm;
           s.playlist_path[id] = n.key;
           break;
         }
@@ -206,16 +233,19 @@ bool load_side(const std::string& root, Side& s, std::string& error) {
           n.key = "#" + std::to_string(ordinal);
           n.f["u0"] = dec(r.le16(0));
           n.f["u1"] = hx(r.le16(2), 4);
-          n.f["name"] = text_at(r, 4);
+          n.f["name"] = txt(r, 4);
           break;
         case 13:
-          n.key = text_at(r, 4);
+          n.key = txt(r, 4);
           break;
         default:
           n.key = "#" + std::to_string(ordinal);
           break;
       }
       ++ordinal;
+      std::size_t row_cost = 512 + n.key.size();
+      for (const auto& [k, v] : n.f) row_cost += v.size();
+      if (over(row_cost)) return false;
       out.push_back(std::move(n));
     }
   }
@@ -348,10 +378,18 @@ void compare_anlz(const Side& ref, const Side& ours, const std::string& key, con
     for (const auto& t : ra.tags) ro += (ro.empty() ? "" : " ") + t.fourcc;
     for (const auto& t : oa.tags) oo += (oo.empty() ? "" : " ") + t.fourcc;
     if (ro != oo) note(e + ": tag order ref [" + ro + "] ours [" + oo + "]");
+    // n-th tag of each kind on both sides (indexed once: looking each up with find(cc, n) is quadratic).
+    std::map<std::string, std::vector<const AnlzTag*>> by_r, by_o;
+    for (const auto& t : ra.tags) by_r[t.fourcc].push_back(&t);
+    for (const auto& t : oa.tags) by_o[t.fourcc].push_back(&t);
+    auto nth = [](const std::map<std::string, std::vector<const AnlzTag*>>& m, const std::string& cc, std::size_t n) -> const AnlzTag* {
+      const auto it = m.find(cc);
+      return it != m.end() && n < it->second.size() ? it->second[n] : nullptr;
+    };
     std::map<std::string, std::size_t> nth_r, nth_o;
     for (const auto& rtag : ra.tags) {
       const std::size_t n = nth_r[rtag.fourcc]++;
-      const AnlzTag* otag = oa.find(rtag.fourcc.c_str(), n);
+      const AnlzTag* otag = nth(by_o, rtag.fourcc, n);
       const bool payload = rtag.fourcc == "PCOB" || rtag.fourcc == "PCO2" || rtag.fourcc == "PQTZ";
       if (!otag) {
         note(e + ": tag " + rtag.fourcc + " only in the reference: " + tag_desc(ra, rtag, true));
@@ -364,7 +402,7 @@ void compare_anlz(const Side& ref, const Side& ours, const std::string& key, con
     }
     for (const auto& otag : oa.tags) {
       const std::size_t n = nth_o[otag.fourcc]++;
-      if (!ra.find(otag.fourcc.c_str(), n)) note(e + ": tag " + otag.fourcc + " only in ours");
+      if (!nth(by_r, otag.fourcc, n)) note(e + ": tag " + otag.fourcc + " only in ours");
     }
   }
 }
@@ -464,6 +502,7 @@ bool compare_exports(const std::string& reference_root, const std::string& ours_
     for (const NRow& r : ref.tracks) ref_by_title.emplace(lower(r.f.at("s_title")), &r);
     std::set<const NRow*> used;
     std::map<std::string, std::pair<std::size_t, std::string>> anlz_agg;
+    std::set<std::string> anlz_pairs;
     static const std::set<std::string> skip = {"id", "s_date_added", "s_analyze_date", "artwork_id"};
     static const std::set<std::string> guessed = {"subtype", "bitmask", "u14", "u18", "u1a", "disc_number", "play_count", "sample_depth",
                                                   "u56", "u5c", "file_type", "s_isrc", "s_lyricist", "s_str2", "s_str3", "s_str4",
@@ -490,7 +529,9 @@ bool compare_exports(const std::string& reference_root, const std::string& ours_
         if (skip.count(name) || rv == ov) continue;
         rep.fields.push_back({"track '" + o.key + "'", name, rv, ov});
       }
-      compare_anlz(ref, ours, o.key, *r, o, anlz_agg);
+      // Each pair of analysis files once (a hostile database can point every track at the same files).
+      if (anlz_pairs.insert(r->f.at("s_analyze_path") + '\n' + o.f.at("s_analyze_path")).second)
+        compare_anlz(ref, ours, o.key, *r, o, anlz_agg);
     }
     for (const NRow& r : ref.tracks)
       if (!used.count(&r)) rep.unmatched_reference.push_back(r.key);
