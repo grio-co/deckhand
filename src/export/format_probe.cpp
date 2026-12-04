@@ -34,10 +34,14 @@ std::string fourcc(const U8* p) {
 // Bounded random-access reader over a file or a memory buffer.
 class Reader {
  public:
-  explicit Reader(const std::string& path) : f_(std::filesystem::path(path), std::ios::binary) {
+  // Regular files only: opening a FIFO would block, and a device has no meaningful size.
+  explicit Reader(const std::string& path) {
     std::error_code ec;
-    size_ = std::filesystem::file_size(std::filesystem::path(path), ec);
+    const std::filesystem::path p(path);
+    if (!std::filesystem::is_regular_file(p, ec)) return;
+    size_ = std::filesystem::file_size(p, ec);
     if (ec) size_ = 0;
+    f_.open(p, std::ios::binary);
     ok_ = f_.good();
   }
   Reader(const U8* data, std::size_t size) : mem_(data), size_(size), ok_(true) {}
