@@ -24,15 +24,18 @@ for a in "$@"; do
   esac
 done
 
+# The toolchain image is x86-64: Wine runs the x86-64 Windows executables (emulated by Docker on Apple silicon).
+PLATFORM=linux/amd64
 # shellcheck disable=SC1091
 . "$ROOT/scripts/openssl.env"
 # The image carries the pinned OpenSSL: rebuild it when scripts/openssl.env names another version.
 if [ "$REBUILD" = 0 ] && docker image inspect $IMAGE >/dev/null 2>&1 &&
-   [ "$(docker image inspect -f '{{index .Config.Labels "deckhand.openssl"}}' $IMAGE 2>/dev/null)" != "$OPENSSL_VERSION" ]; then
+   { [ "$(docker image inspect -f '{{index .Config.Labels "deckhand.openssl"}}' $IMAGE 2>/dev/null)" != "$OPENSSL_VERSION" ] ||
+     [ "$(docker image inspect -f '{{.Architecture}}' $IMAGE)" != amd64 ]; }; then
   REBUILD=1
 fi
 if [ "$REBUILD" = 1 ] || ! docker image inspect $IMAGE >/dev/null 2>&1; then
-  docker build -t $IMAGE --label deckhand.openssl="$OPENSSL_VERSION" \
+  docker build --platform "$PLATFORM" -t $IMAGE --label deckhand.openssl="$OPENSSL_VERSION" \
     --build-arg OPENSSL_VERSION="$OPENSSL_VERSION" --build-arg OPENSSL_SHA256="$OPENSSL_SHA256" "$ROOT/scripts/windows"
   docker rm -f $CONTAINER >/dev/null 2>&1 || true
 fi
@@ -41,7 +44,7 @@ if docker container inspect $CONTAINER >/dev/null 2>&1 &&
    [ "$(docker container inspect -f '{{.Image}}' $CONTAINER)" != "$(docker image inspect -f '{{.Id}}' $IMAGE)" ]; then
   docker rm -f $CONTAINER >/dev/null
 fi
-docker container inspect $CONTAINER >/dev/null 2>&1 || docker run -d --name $CONTAINER $IMAGE sleep infinity >/dev/null
+docker container inspect $CONTAINER >/dev/null 2>&1 || docker run -d --platform "$PLATFORM" --name $CONTAINER $IMAGE sleep infinity >/dev/null
 docker start $CONTAINER >/dev/null
 
 # Source goes to /work/src; build output stays in the container at /work/build (kept between runs).
