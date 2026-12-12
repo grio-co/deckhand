@@ -2,6 +2,7 @@
 // Dependency-free audio header sniffer used by the export compatibility check (docs/EXPORT.md, "Compatibility
 // check"). Reads only a bounded number of header bytes, never the whole file, and never throws or crashes on
 // truncated or hostile input: anything it cannot make sense of comes back with recognized=false or truncated=true.
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -48,6 +49,8 @@ struct FormatInfo {
 
 // Probes the file at `path`. Never throws.
 FormatInfo probe_format(const std::string& path);
+// Same for a file already in memory (file_size = size). Never throws.
+FormatInfo probe_format_bytes(const void* data, std::size_t size);
 
 // One-line description, e.g. "32-bit float WAV, 44100 Hz, 2 ch".
 std::string describe_format(const FormatInfo& f);

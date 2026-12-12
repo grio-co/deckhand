@@ -11,6 +11,10 @@
 #include "check.hpp"
 #include "deckhand/export/export_check.hpp"
 #include "deckhand/export/export_preflight.hpp"
+#include "deckhand/export/format_probe.hpp"
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 using namespace deckhand::usbexport;
 namespace fs = std::filesystem;
@@ -354,6 +358,19 @@ int main() {
     mp4bad[0] = mp4bad[1] = 0xFF;
     probe_bytes(src, mp4bad);
     CHECK(!probe_format((tmp / "nonexistent.wav").string()).recognized);
+    CHECK(!probe_format(src.string()).recognized);  // a folder
+#if !defined(_WIN32)
+    // A FIFO must not be opened (that would block until a writer appears).
+    const fs::path fifo = tmp / "pipe.wav";
+    fs::remove(fifo);
+    CHECK(mkfifo(fifo.c_str(), 0600) == 0);
+    CHECK(!probe_format(fifo.string()).recognized);
+    fs::remove(fifo);
+#endif
+    // The in-memory probe agrees with the file probe.
+    const FormatInfo fm = probe_format_bytes(fl.data(), fl.size());
+    CHECK(fm.recognized && fm.codec == Codec::Flac && fm.sample_rate == 44100 && fm.file_size == fl.size());
+    CHECK(!probe_format_bytes(nullptr, 0).recognized);
   }
 
   // ---- preflight report ------------------------------------------------------------------------------------
