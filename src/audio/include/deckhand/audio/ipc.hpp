@@ -25,6 +25,7 @@
 
 namespace deckhand::ipc {
 
+// 15: output health (Shared::health, HealthInfo: callback timing, xruns, late callbacks, engine memory and uptime).
 // 14: plug-in programs and preset files: PluginOpKind::ProgramList / ProgramSelect / PresetList / PresetLoad / PresetSave travel over
 //     kReqPluginOp (no new request).
 // 13: plug-in windows: PluginOpKind::EditorOpen / EditorClose / EditorQuery travel over kReqPluginOp (no new request), and the engine
@@ -48,7 +49,7 @@ namespace deckhand::ipc {
 // 2: microphone channel (Mic* ops, MixerView fields, InputInfo snapshot, input requests, include-mic flags).
 // Bump whenever a wire layout or the meaning of a request changes: a UI that finds an engine with another version
 // asks it to quit and starts a fresh one (RemoteEngine::establish), and the segment's fingerprint covers the sizes.
-constexpr std::uint32_t kProtocolVersion = 14;
+constexpr std::uint32_t kProtocolVersion = 15;
 constexpr int kBlockSlots = 64;  // track / sample blocks in flight at once
 
 // What the OS hands out for a file or socket: a descriptor on POSIX, a HANDLE / SOCKET on Windows (-1 = none).
@@ -394,6 +395,43 @@ struct InputInfo {  // the microphone input (InputStatus on the wire)
   std::uint64_t underruns = 0, overruns = 0;
   char name[128] = {};
 };
+struct HealthInfo {  // EngineHealth on the wire
+  std::uint64_t callbacks = 0, xruns = 0, late_callbacks = 0, rss_bytes = 0;
+  double callback_max_us = 0, callback_mean_us = 0, callback_busy_s = 0, period_us = 0, uptime_s = 0;
+  std::uint32_t sample_rate = 0, buffer_frames = 0;
+};
+inline HealthInfo health_to_wire(const EngineHealth& h) {
+  HealthInfo w;
+  w.callbacks = h.callbacks;
+  w.xruns = h.xruns;
+  w.late_callbacks = h.late_callbacks;
+  w.rss_bytes = h.rss_bytes;
+  w.callback_max_us = h.callback_max_us;
+  w.callback_mean_us = h.callback_mean_us;
+  w.callback_busy_s = h.callback_busy_s;
+  w.period_us = h.period_us;
+  w.uptime_s = h.uptime_s;
+  w.sample_rate = h.sample_rate;
+  w.buffer_frames = h.buffer_frames;
+  return w;
+}
+// The UI side: the segment is shared with another process, so non-finite or negative numbers read as 0.
+inline EngineHealth health_from_wire(const HealthInfo& w) {
+  const auto num = [](double v) { return std::isfinite(v) && v > 0 ? v : 0.0; };
+  EngineHealth h;
+  h.callbacks = w.callbacks;
+  h.xruns = w.xruns;
+  h.late_callbacks = w.late_callbacks;
+  h.rss_bytes = w.rss_bytes;
+  h.callback_max_us = num(w.callback_max_us);
+  h.callback_mean_us = num(w.callback_mean_us);
+  h.callback_busy_s = num(w.callback_busy_s);
+  h.period_us = num(w.period_us);
+  h.uptime_s = num(w.uptime_s);
+  h.sample_rate = w.sample_rate;
+  h.buffer_frames = w.buffer_frames;
+  return h;
+}
 struct RecInfo {
   RecorderStatus st;
   std::uint32_t path_len = 0;
@@ -450,6 +488,7 @@ struct Shared {
   SeqSlot<InputInfo> input;
   SeqSlot<PreviewView> preview;
   SeqSlot<StepSeqView> stepseq;
+  SeqSlot<HealthInfo> health;
   CmdRing<kCmdRingSize> cmd;
   SpscShared<WireEvent, kEventRingSize> events;
   StreamShared<kStreamFrames> stream;

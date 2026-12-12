@@ -14,7 +14,7 @@ MIN_MACOS=${DECKHAND_EMBED_MIN_MACOS:-14.4}
 OSSL=$("$ROOT/scripts/build-openssl.sh")
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT="$OSSL" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" >/dev/null
 LOG="$BUILD/build.log"
-cmake --build "$BUILD" -j >"$LOG" 2>&1 || { grep -E "error" -A3 "$LOG" | head -30 >&2; echo "core build failed ($LOG)" >&2; exit 1; }
+cmake --build "$BUILD" -j "${DECKHAND_JOBS:-$(sysctl -n hw.ncpu)}" >"$LOG" 2>&1 || { grep -E "error" -A3 "$LOG" | head -30 >&2; echo "core build failed ($LOG)" >&2; exit 1; }
 mkdir -p "$BUILD/embed"
 # One archive with every core library, so the package needs a single -l.
 libtool -static -o "$BUILD/embed/libdeckhand_core.a" \

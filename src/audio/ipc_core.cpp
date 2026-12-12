@@ -30,7 +30,7 @@ void fingerprint(std::uint32_t (&fp)[12]) {
   fp[7] = sizeof(WireCommand) * 100 + sizeof(WireEvent);
   fp[8] = static_cast<std::uint32_t>(sizeof(Shared));
   fp[9] = static_cast<std::uint32_t>(Op::Count) * 1000 + kMaxDecks * 100 + kSamplerSlots;
-  fp[10] = sizeof(InputInfo);
+  fp[10] = static_cast<std::uint32_t>(sizeof(InputInfo) * 1000 + sizeof(HealthInfo));
   fp[11] = sizeof(PreviewView);
 }
 }  // namespace

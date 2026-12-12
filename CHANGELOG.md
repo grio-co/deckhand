@@ -12,6 +12,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   system roots in the Keychain.
 
 ### Added
+- Gig soak tool (`tools/soak/soak.py`, docs/hardware/SOAK.md): samples a running app for hours through the API, can play a
+  playlist with automix while moving effects, records, and reports dropouts, late callbacks, memory trend, overlay
+  availability and lost or repeated buffers in the recording as PASS, FAIL or INCOMPLETE.
+- Output health for soak tests: the engine measures every audio callback (no locks, relaxed atomics) and counts
+  dropouts (xruns, inferred from the device timeline because the audio backend reports none) and late callbacks
+  (longer than their period), with the longest and recent mean callback time. `GET /v1/engine/health` (scope
+  `read`; 223 operations) returns them with the period, rate, buffer size, the engine process's resident memory
+  and uptime; the engine process logs a summary once a minute and warns within a second of a dropout. Engine
+  protocol 15.
 - `deckhandctl compare-export REFERENCE OURS [--validate 1]`: compares another program's stick export with
   DeckHand's field by field (reads both only; exit code 0 identical, 1 differences, 2 unreadable), so the reference
   comparison in docs/EXPORT.md needs no code.
@@ -319,6 +328,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- macOS build scripts no longer start an unlimited number of compilers: one job per core, or `DECKHAND_JOBS`.
 - Dropped files are easy to find: the status line says how many tracks were added and the list
   jumps to the last one (Collection view, no search text) instead of leaving them scattered.
 - Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while

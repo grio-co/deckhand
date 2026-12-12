@@ -30,7 +30,9 @@ OSSL=$("$ROOT/scripts/build-openssl.sh")
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT="$OSSL" >/dev/null
 # Stop on any compile error: never bundle a stale library.
 LOG="$BUILD/build.log"
-if ! cmake --build "$BUILD" -j >"$LOG" 2>&1; then
+# Never a bare -j: with make that means unlimited compilers at once, which swamps the machine.
+JOBS=${DECKHAND_JOBS:-$(sysctl -n hw.ncpu)}
+if ! cmake --build "$BUILD" -j "$JOBS" >"$LOG" 2>&1; then
   grep -E "error|Error " -A3 "$LOG" | head -40 >&2
   echo "error: core build failed (full log: $LOG)" >&2
   exit 1

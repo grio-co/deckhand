@@ -3623,6 +3623,21 @@ struct ApiBridge::Impl {
       if (!analysis.empty()) j.set("analysis", Json::parse(analysis));
       return Response::ok(std::move(j));
     });
+    s.add_route("GET", "/v1/engine/health", "read", [this](const Request&) {  // soak tests: dropouts, timing, memory
+      const EngineHealth h = host.api_engine().health();
+      Json j = Json::object();
+      j.set("xruns", static_cast<std::int64_t>(h.xruns));
+      j.set("late_callbacks", static_cast<std::int64_t>(h.late_callbacks));
+      j.set("callbacks", static_cast<std::int64_t>(h.callbacks));
+      j.set("callback_max_us", h.callback_max_us);
+      j.set("callback_mean_us", h.callback_mean_us);
+      j.set("period_us", h.period_us);
+      j.set("sample_rate", static_cast<std::int64_t>(h.sample_rate));
+      j.set("buffer_frames", static_cast<std::int64_t>(h.buffer_frames));
+      if (h.rss_bytes) j.set("engine_rss_bytes", static_cast<std::int64_t>(h.rss_bytes));
+      j.set("uptime_s", h.uptime_s);
+      return Response::ok(std::move(j));
+    });
     s.add_route("GET", "/v1/decks", "read", [this](const Request&) {
       Json a = Json::array();
       for (int i = 0; i < kMaxDecks; ++i) a.push_back(deck_json(i));

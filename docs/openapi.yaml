@@ -232,6 +232,31 @@ paths:
               example: {app: DeckHand, api: 1, status: "Audio running", audio_device: "Built-in Output", tracks: 1423}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/engine/health:
+    get:
+      tags: [Status]
+      operationId: getEngineHealth
+      summary: Audio output health (dropouts, callback timing, engine memory)
+      description: |
+        Required scope: `read`. For soak tests and monitoring: poll it and check that `xruns` and
+        `late_callbacks` stay 0 and `engine_rss_bytes` stays flat. Counters run for the engine's lifetime,
+        across output device changes; every number is 0 until the output device has run. With the separate
+        engine process the numbers are that process's, published about every 100 ms; it also writes them to
+        its log once a minute and warns within a second of a dropout.
+
+        `xruns` are inferred from the device timeline (the audio backend reports no under/overruns): a callback
+        that starts a whole device buffer later than the audio produced so far allows means the device played a
+        buffer that was not ready. `late_callbacks` counts callbacks that took longer than their period.
+      x-scope: read
+      responses:
+        "200":
+          description: Output health.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EngineHealth"}
+              example: {xruns: 0, late_callbacks: 0, callbacks: 675000, callback_max_us: 1210.5, callback_mean_us: 412.3, period_us: 5333.3, sample_rate: 48000, buffer_frames: 256, engine_rss_bytes: 91226112, uptime_s: 3600.2}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/decks:
     get:
       tags: [Decks]
@@ -4716,6 +4741,20 @@ components:
             code: {type: integer, description: HTTP status code.}
             message: {type: string}
       example: {error: {code: 401, message: "missing bearer token"}}
+    EngineHealth:
+      type: object
+      required: [xruns, late_callbacks, callbacks, callback_max_us, callback_mean_us, period_us, sample_rate, buffer_frames, uptime_s]
+      properties:
+        xruns: {type: integer, description: "Output dropouts (underruns) inferred from the device timeline. Expected 0."}
+        late_callbacks: {type: integer, description: "Audio callbacks that took longer than their period. Expected 0."}
+        callbacks: {type: integer, description: Audio callbacks so far.}
+        callback_max_us: {type: number, description: Longest audio callback in microseconds.}
+        callback_mean_us: {type: number, description: Mean audio callback duration over about the last 256 callbacks, in microseconds.}
+        period_us: {type: number, description: "The time one callback has: buffer_frames / sample_rate, in microseconds."}
+        sample_rate: {type: integer, description: Output sample rate in Hz (0 before the device ran).}
+        buffer_frames: {type: integer, description: Frames per audio callback.}
+        engine_rss_bytes: {type: integer, description: "Resident memory of the process running the engine (the separate engine process, or the application when the engine runs in it). Omitted when the system does not report it."}
+        uptime_s: {type: number, description: Seconds since the engine (process) started.}
     Status:
       type: object
       required: [app, api, status, audio_device, tracks]

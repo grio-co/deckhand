@@ -43,6 +43,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Controllers: effect unit assignment, master cue, learn choices by name
 
 ## Next
+- [x] Soak instrumentation: xrun and late-callback counters, callback timing, engine memory and uptime in the engine
+      snapshot, `GET /v1/engine/health`, a minute summary in the engine log
+- [ ] 2-hour gig soak on the real interface: poll `GET /v1/engine/health`, expect 0 xruns, 0 late callbacks and flat
+      `engine_rss_bytes` (xruns are inferred from callback timing; CoreAudio's own overload reports are not read)
 - [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
@@ -64,6 +68,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
+- [ ] Two-hour soak on a real sound card (docs/hardware/SOAK.md); so far only short silent runs on the null device
 - [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
       then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
