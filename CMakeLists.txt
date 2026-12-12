@@ -225,6 +225,11 @@ dh_lib(midi      DEPS core log audio)
 dh_lib(broadcast DEPS core log)
 dh_lib(sync      DEPS core log library)
 dh_lib(api       DEPS core log)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # iOS has no OpenSSL and no API server: it links dh_api only for the JSON type, so the TLS/server sources are left out
+  # (they include OpenSSL headers). The OpenSSL include/link lines further down then name nothing that is compiled.
+  set_property(TARGET dh_api PROPERTY SOURCES src/api/json.cpp src/api/fileio.cpp)
+endif()
 
 # Lighting: DMX output (Art-Net, sACN, serial widgets) and the automatic show. Plain C++ and sockets, no dependency;
 # every output is off until the user enables it. Off for builds that must not carry it (iOS).
@@ -252,6 +257,8 @@ endif()
 option(DECKHAND_WITH_PLUGINS "Host third-party audio effect plug-ins (Audio Units, VST3; stub on iOS)" ${_dh_plugins_default})
 option(DECKHAND_WITH_VST3 "Host VST3 effect plug-ins (needs DECKHAND_WITH_PLUGINS)" ON)
 dh_lib(plugins DEPS core log)
+# vst3_host.cpp is compiled on every platform (it is only the COM-style host objects), so the vendored header is always on the path.
+target_include_directories(dh_plugins SYSTEM PRIVATE third_party/vst3_c_api)
 if(DECKHAND_WITH_PLUGINS AND APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(dh_plugins PUBLIC "-framework AudioToolbox" "-framework CoreFoundation" "-framework CoreAudio" "-framework AppKit")
   # Plug-in windows (src/plugins/editor.hpp): the floating panel and the Audio Unit view code are Objective-C++ (ARC).
