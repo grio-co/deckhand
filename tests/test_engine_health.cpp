@@ -217,8 +217,19 @@ void test_engine_null_device() {
   CHECK(h.callback_max_us >= stall_us && h.callbacks > calls0);
   CHECK(h.xruns == 0);
   e.stop();
-  const EngineHealth after = e.health();  // counters survive the device closing
-  CHECK(after.late_callbacks == h.late_callbacks && after.xruns == 0);
+  // Counters survive the device closing. The device ran on between the reading above and stop(), so a few more callbacks
+  // may have been counted, some of them late on a busy machine; once stopped, nothing moves.
+  const EngineHealth after = e.health();
+  std::printf("after stop: callbacks %llu (was %llu), late %llu (was %llu), xruns %llu\n",
+              static_cast<unsigned long long>(after.callbacks), static_cast<unsigned long long>(h.callbacks),
+              static_cast<unsigned long long>(after.late_callbacks), static_cast<unsigned long long>(h.late_callbacks),
+              static_cast<unsigned long long>(after.xruns));
+  CHECK(after.callbacks >= h.callbacks && after.late_callbacks >= h.late_callbacks);
+  CHECK(after.late_callbacks - h.late_callbacks <= after.callbacks - h.callbacks);
+  CHECK(after.xruns == 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  const EngineHealth later = e.health();
+  CHECK(later.callbacks == after.callbacks && later.late_callbacks == after.late_callbacks);
 }
 
 }  // namespace
