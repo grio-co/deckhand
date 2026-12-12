@@ -144,6 +144,7 @@ class Host final : public ControlSink {
   void publish_device();
   void publish_input();
   void publish_hub();
+  void publish_health(std::uint64_t now);
   void hub_tick();
   void leave_if_abandoned(std::uint64_t now);
   bool open_device(OutputConfig cfg, std::string& error);
@@ -175,6 +176,8 @@ class Host final : public ControlSink {
   std::atomic<bool> ui_alive_{false}, stream_on_{false}, input_tap_on_{false};
   UiLiveness liveness_;  // service thread only
   std::uint64_t start_ns_ = 0;
+  EngineHealth health_logged_, health_seen_;     // service thread only: at the last summary line / the last check
+  std::uint64_t health_log_ns_ = 0, health_check_ns_ = 0;
   std::atomic<bool> attached_once_{false};  // some UI attached since this engine started (crash survival: then it never leaves by itself)
   std::atomic<bool> quit_{false}, service_stop_{false}, server_stop_{false}, recheck_{false}, reset_request_{false};
   std::atomic<int> quit_fade_ms_{120};
@@ -502,6 +505,27 @@ void Host::publish_input() {
   sh_->input.write(in);
 }
 
+// Output health for the UI (GET /v1/engine/health) ten times a second, a summary line in the log once a minute, and a
+// warning within a second of any dropout or late callback. Uptime is the engine process's.
+void Host::publish_health(std::uint64_t now) {
+  EngineHealth h = engine_.health();
+  h.uptime_s = static_cast<double>(now - start_ns_) / 1e9;
+  sh_->health.write(health_to_wire(h));
+  if (now - health_check_ns_ >= 1000000000ull) {
+    health_check_ns_ = now;
+    if (h.xruns > health_seen_.xruns || h.late_callbacks > health_seen_.late_callbacks)
+      DH_LOG(Warn, "audio: %llu dropout(s) (xruns) and %llu late callback(s) in the last second (max callback %.0f us, period %.0f us)",
+             static_cast<unsigned long long>(h.xruns - health_seen_.xruns),
+             static_cast<unsigned long long>(h.late_callbacks - health_seen_.late_callbacks), h.callback_max_us, h.period_us);
+    health_seen_ = h;
+  }
+  if (now - health_log_ns_ >= 60000000000ull) {
+    if (health_log_ns_ != 0) DH_LOG(Info, "%s", health_log_line(h, health_logged_).c_str());
+    health_log_ns_ = now;
+    health_logged_ = h;
+  }
+}
+
 void Host::publish_hub() {
   if (!hub_) return;
   std::lock_guard<std::mutex> lock(hub_mutex_);
@@ -538,7 +562,7 @@ void Host::hub_tick() {
 }
 
 void Host::service_main() {
-  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0, last_idle = 0;
+  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0, last_idle = 0, last_health = 0;
   constexpr std::uint64_t ms = 1000000ull;
   while (!service_stop_) {
     const std::uint64_t t = now_ns();
@@ -560,6 +584,10 @@ void Host::service_main() {
     if (t - last_gc >= 100 * ms) {
       engine_.collect_garbage();
       last_gc = t;
+    }
+    if (t - last_health >= 100 * ms) {
+      publish_health(t);
+      last_health = t;
     }
     sh_->hdr.engine_heartbeat_ns.store(t, std::memory_order_relaxed);
     const std::uint32_t ui = sh_->hdr.ui_pid.load(std::memory_order_relaxed);

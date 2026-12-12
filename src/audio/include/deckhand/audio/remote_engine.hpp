@@ -121,6 +121,7 @@ class RemoteEngine final : public IEngine {
   void close_input() override;
   std::vector<std::string> input_devices() override;
   InputStatus input_status() const override;
+  EngineHealth health() const override;  // as the engine process last published it (about every 100 ms)
   void input_tap_enable(bool on) override;
   std::size_t input_tap_read(float* interleaved_stereo, std::size_t max_frames) override;
   std::uint64_t input_tap_dropped() const override;

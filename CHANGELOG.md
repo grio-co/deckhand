@@ -17,6 +17,20 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   validator, comparison); real libFuzzer builds with `DECKHAND_FUZZ=ON` (ASan + UBSan), and a portable
   standalone driver (corpus replay plus deterministic and seeded mutations) that ctest runs on every platform.
   Seeds come from DeckHand's own writer. Build option `DECKHAND_SANITIZE` builds everything with ASan + UBSan.
+- Gig soak tool (`tools/soak/soak.py`, docs/hardware/SOAK.md): samples a running app for hours through the API, can play a
+  playlist with automix while moving effects, records, and reports dropouts, late callbacks, memory trend, overlay
+  availability and lost or repeated buffers in the recording as PASS, FAIL or INCOMPLETE.
+- Output health for soak tests: the engine measures every audio callback (no locks, relaxed atomics) and counts
+  dropouts (xruns, inferred from the device timeline because the audio backend reports none) and late callbacks
+  (longer than their period), with the longest and recent mean callback time. `GET /v1/engine/health` (scope
+  `read`; 223 operations) returns them with the period, rate, buffer size, the engine process's resident memory
+  and uptime; the engine process logs a summary once a minute and warns within a second of a dropout. Engine
+  protocol 15.
+- `deckhandctl compare-export REFERENCE OURS [--validate 1]`: compares another program's stick export with
+  DeckHand's field by field (reads both only; exit code 0 identical, 1 differences, 2 unreadable), so the reference
+  comparison in docs/EXPORT.md needs no code.
+- docs/hardware/CDJ-TEST-SHEET.md: printable step-by-step check of a DeckHand stick on a club player (formats,
+  names, cues and loops, conversion, stems, file systems), with what to photograph and what to bring back.
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
@@ -328,6 +342,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   lookups in analysis files, parent-folder walks of very long paths, and comparison playlist paths growing with
   self-parented rows. `read_export` refuses two tracks sharing one analysis file; the validator lists at most
   100 000 issues (the rest are counted); `probe_format` no longer opens FIFOs (which can block) or folders.
+- macOS build scripts no longer start an unlimited number of compilers: one job per core, or `DECKHAND_JOBS`.
 - Dropped files are easy to find: the status line says how many tracks were added and the list
   jumps to the last one (Collection view, no search text) instead of leaving them scattered.
 - Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while

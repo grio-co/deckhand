@@ -289,7 +289,9 @@ int probe_main(int argc, char** argv) {
   // A helper that faults, aborts or cannot load a module must end at once with an exit code: no error-reporting dialog, no
   // "bad image" / "missing DLL" box, no CRT assertion window. The parent kills it at its deadline in any case.
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+#if defined(_MSC_VER)  // MSVC CRT only: MinGW declares it but its msvcrt import library has no such export (link error)
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
   _set_error_mode(_OUT_TO_STDERR);
 #if defined(_DEBUG)
   for (int t : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {

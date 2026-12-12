@@ -862,6 +862,31 @@ void test_mixer_metadata(StubHost& host, const fs::path& dir) {
   CHECK(tr->urls.size() == n);
 }
 
+// ---- output health (soak tests) -----------------------------------------------------------------------------------------------
+void test_engine_health(StubHost& host) {
+  const char* fields[] = {"xruns", "late_callbacks", "callbacks", "callback_max_us", "callback_mean_us", "period_us", "sample_rate",
+                          "buffer_frames", "engine_rss_bytes", "uptime_s"};
+  // offline engine: nothing measured yet, but memory and uptime are there
+  Http h = ok("GET", "/v1/engine/health", "/v1/engine/health", "", 200);
+  for (const char* k : fields) CHECK(has_key(h.json(), k));
+  CHECK(h.json()["callbacks"].as_int() == 0 && h.json()["xruns"].as_int() == 0 && h.json()["engine_rss_bytes"].as_int() > 0);
+  // on miniaudio's null device the callback is measured
+  OutputConfig oc;
+  oc.null_backend = true;
+  oc.period_frames = 256;
+  std::string error;
+  CHECK(host.engine.start(oc, error));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (host.engine.health().callbacks < 20 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  h = ok("GET", "/v1/engine/health", "/v1/engine/health", "", 200);
+  const Json j = h.json();
+  CHECK(j["callbacks"].as_int() >= 20 && j["buffer_frames"].as_int() > 0 && j["sample_rate"].as_int() > 0);
+  CHECK(j["period_us"].as_double() > 0 && j["callback_max_us"].as_double() > 0 && j["uptime_s"].as_double() > 0);
+  CHECK(j["late_callbacks"].is_number() && j["callback_mean_us"].is_number());
+  host.engine.stop();
+  host.engine.configure_offline(48000, 2);
+}
+
 // ---- recording from an input -------------------------------------------------------------------------------------------------
 void wait_frames(StubHost& host, std::uint64_t at_least) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -1253,6 +1278,7 @@ int main() {
       test_capture(host, dir);
       test_mixer_metadata(host, dir);
       test_video(host, dir);
+      test_engine_health(host);
       // every operation this test is about was called
       for (const char* k : {"GET /v1/fx/chains/{target}/units/{id}/plugin", "GET /v1/fx/chains/{target}/units/{id}/plugin/window", "POST /v1/fx/chains/{target}/units/{id}/plugin/window", "GET /v1/fx/plugins", "POST /v1/fx/plugins/rescan", "GET /v1/fx/presets", "POST /v1/fx/presets/delete",
                             "POST /v1/fx/chains/{target}/presets", "POST /v1/fx/chains/{target}/presets/load", "GET /v1/browser", "PUT /v1/browser/split",
@@ -1268,7 +1294,8 @@ int main() {
                             "GET /v1/mixer/laws", "PUT /v1/mixer/laws", "GET /v1/metadata", "PUT /v1/metadata", "POST /v1/metadata/lookup", "POST /v1/metadata/cancel",
                             "POST /v1/metadata/review", "POST /v1/metadata/apply", "POST /v1/metadata/undo",
                             "GET /v1/video/settings", "PUT /v1/video/settings", "POST /v1/video/output/open", "POST /v1/video/output/fullscreen", "GET /v1/video/links",
-                            "PUT /v1/video/links/{track_id}", "DELETE /v1/video/links/{track_id}", "POST /v1/decks/{deck}/video/load", "DELETE /v1/decks/{deck}/video"})
+                            "PUT /v1/video/links/{track_id}", "DELETE /v1/video/links/{track_id}", "POST /v1/decks/{deck}/video/load", "DELETE /v1/decks/{deck}/video",
+                            "GET /v1/engine/health"})
         if (g_plugin_unit_ran || (std::strcmp(k, "GET /v1/fx/chains/{target}/units/{id}/plugin") != 0)) {
           if (!g_called.count(k)) std::fprintf(stderr, "never called: %s\n", k);
           CHECK(g_called.count(k));  // the 200 answer needs a hosted plug-in
