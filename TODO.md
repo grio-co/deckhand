@@ -69,8 +69,8 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
 - [ ] Two-hour soak on a real sound card (docs/hardware/SOAK.md); so far only short silent runs on the null device
-- [ ] USB export: run `compare_exports` against a reference stick (docs/EXPORT.md says how to make one),
-      then the CDJ-3000 test; 11 format details are still undocumented guesses
+- [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
+      then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
 - [ ] iOS app: feature parity with the desktop build is the goal (owner, 2026-11-26); pull request
       open; merge main into the iOS branch, touch layout, `design/icon/ios/AppIcon.appiconset`

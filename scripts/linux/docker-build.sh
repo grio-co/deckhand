@@ -23,16 +23,31 @@ for a in "$@"; do
   esac
 done
 
+# The build targets x86-64 Linux (the tested and packaged architecture, as in CI). Docker on Apple silicon runs it
+# emulated; DECKHAND_DOCKER_PLATFORM=linux/arm64 builds natively for arm64 instead.
+PLATFORM=${DECKHAND_DOCKER_PLATFORM:-linux/amd64}
+ARCH=${PLATFORM#linux/}
+if [ "$REBUILD" = 0 ] && docker image inspect $IMAGE >/dev/null 2>&1 &&
+   [ "$(docker image inspect -f '{{.Architecture}}' $IMAGE)" != "$ARCH" ]; then
+  REBUILD=1  # an image for another architecture
+fi
 if [ "$REBUILD" = 1 ] || ! docker image inspect $IMAGE >/dev/null 2>&1; then
-  docker build -t $IMAGE "$ROOT/scripts/linux"
+  docker build --platform "$PLATFORM" -t $IMAGE "$ROOT/scripts/linux"
   docker rm -f $CONTAINER >/dev/null 2>&1 || true
+fi
+# A container made from an older image would keep the old toolchain: recreate it when the image changed.
+if docker container inspect $CONTAINER >/dev/null 2>&1 &&
+   [ "$(docker container inspect -f '{{.Image}}' $CONTAINER)" != "$(docker image inspect -f '{{.Id}}' $IMAGE)" ]; then
+  docker rm -f $CONTAINER >/dev/null
 fi
 if ! docker container inspect $CONTAINER >/dev/null 2>&1; then
   # --shm-size: the engine process keeps decoded tracks in /dev/shm (about 21 MB per minute of audio); Docker's
   # default of 64 MB is too small for the engine IPC test. /dev/snd gives the MIDI test a real ALSA sequencer when the Docker host has one; optional.
   docker rm -f $CONTAINER >/dev/null 2>&1 || true
-  docker run -d --name $CONTAINER --init --shm-size=1g --device /dev/snd $IMAGE sleep infinity >/dev/null 2>&1 ||
-    docker run -d --name $CONTAINER --init --shm-size=1g $IMAGE sleep infinity >/dev/null
+  # Docker Desktop on macOS has no /dev/snd: the failed run leaves a created container behind, so remove it first.
+  docker run -d --platform "$PLATFORM" --name $CONTAINER --init --shm-size=1g --device /dev/snd $IMAGE sleep infinity >/dev/null 2>&1 ||
+    { docker rm -f $CONTAINER >/dev/null 2>&1 || true
+      docker run -d --platform "$PLATFORM" --name $CONTAINER --init --shm-size=1g $IMAGE sleep infinity >/dev/null; }
 fi
 docker start $CONTAINER >/dev/null
 

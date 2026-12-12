@@ -19,6 +19,7 @@
 #include "deckhand/library/library.hpp"
 #include "deckhand/midi/controller.hpp"
 #include "deckhand/log/log.hpp"
+#include "deckhand/export/export_check.hpp"
 #include "deckhand/export/export_device.hpp"
 #include "deckhand/export/export_stems.hpp"
 #include "deckhand/services/usb_export.hpp"
@@ -71,6 +72,7 @@ int usage() {
                "  export DIR [--playlist ID] [--no-copy 1] [--convert 1] [--profile ID] [--data DIR]   write a club-player USB export\n"
                "         [--stems off|acapella+instrumental|all|LIST] [--stem-bits 16|24] [--stems-inline 1] [--stems-folder NAME]   stems as extra tracks\n"
                "  verify-device DIR [--no-audio 1]   pre-gig check of an exported stick\n"
+               "  compare-export REFERENCE OURS [--validate 1]   field-by-field comparison with another program's export (reads both only)\n"
                "  backup-device DIR BACKUPS [--audio 1]   dated, verified backup of the stick's library (and audio)\n"
                "  restore-device BACKUP DIR [--force 1] [--no-audio 1]   put a backup back (refuses over an existing library)\n"
                "  list-device-backups BACKUPS\n"
@@ -137,6 +139,24 @@ int main(int argc, char** argv) {
     usbexport::verify_device(argv[2], rep, vo);
     std::printf("%s", rep.text().c_str());
     return rep.ok ? 0 : 1;
+  }
+  if (cmd == "compare-export" && argc >= 4) {
+    // Reads both trees only. Exit code: 0 identical, 1 differences, 2 a tree could not be read.
+    usbexport::CompareReport rep;
+    std::string error;
+    if (!usbexport::compare_exports(argv[2], argv[3], rep, error)) {
+      std::fprintf(stderr, "error: %s\n", error.c_str());
+      return 2;
+    }
+    std::printf("%s", rep.text().c_str());
+    if (std::atoi(arg_value(argc, argv, "--validate", "0"))) {
+      for (int i = 2; i <= 3; ++i) {
+        usbexport::ValidationReport vr;
+        usbexport::validate_export(argv[i], vr);
+        std::printf("\n== validate %s\n%s", argv[i], vr.text().c_str());
+      }
+    }
+    return rep.identical() ? 0 : 1;
   }
   if (cmd == "backup-device" && argc >= 4) {
     usbexport::BackupOptions bo;

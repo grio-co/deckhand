@@ -548,6 +548,8 @@ if(DECKHAND_WITH_PLUGINS AND DECKHAND_WITH_VST3 AND NOT CMAKE_SYSTEM_NAME STREQU
       set(_dest ${_root}/MacOS/${bundle})
     elseif(WIN32)
       set(_dest ${_root}/${_dh_v3_dir}/${bundle}.vst3)
+      # MinGW's linker appends .exe to an output without an extension (even a DLL), so give the raw module its real one.
+      set_target_properties(${target} PROPERTIES SUFFIX ".vst3")
     else()
       set(_dest ${_root}/${_dh_v3_dir}/${bundle}.so)
     endif()
