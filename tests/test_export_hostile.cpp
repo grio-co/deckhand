@@ -2,6 +2,7 @@
 // commit as fuzz corpus files (tests/fuzz/corpus holds the small ones), built here. Each case once made a reader
 // hang, run in quadratic time or allocate thousands of times the file size; now each must finish quickly with a
 // bounded result. See docs/EXPORT.md, "Fuzzing".
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -199,14 +200,14 @@ int main() {
   }
 
   // 4. Analysis files made of 43 000 empty PCOB / PCO2 tags: the validator and the comparison looked up the n-th tag
-  //    of a kind by scanning from the start each time (quadratic). Two tracks share them, which read_export refuses
+  //    of a kind by scanning from the start each time (quadratic). Two tracks share them (spelt differently), which read_export refuses
   //    and the validator checks once.
   {
     const std::size_t ps = 4096;
     Bytes d = pdb(ps, 2, {{0, 1, 1}});
     Bytes heap = track_row(1, {{14, "/PIONEER/USBANLZ/P000/00000001/ANLZ0000.DAT"}, {20, "/Contents/a.mp3"}});
     const std::uint32_t second = static_cast<std::uint32_t>(heap.size());
-    const Bytes r2 = track_row(2, {{14, "/PIONEER/USBANLZ/P000/00000001/ANLZ0000.DAT"}, {20, "/Contents/b.mp3"}});
+    const Bytes r2 = track_row(2, {{14, "//pioneer/./USBANLZ/P000/00000001/ANLZ0000.DAT"}, {20, "/Contents/b.mp3"}});
     heap.insert(heap.end(), r2.begin(), r2.end());
     data_page(d, ps, 1, 0, 2, heap, 2, {0, second});
     const fs::path stick = tmp / "many_tags";

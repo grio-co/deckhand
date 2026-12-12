@@ -358,9 +358,9 @@ bool read_export(const std::string& root_str, ReadExport& out, std::string& erro
       }
       return true;
     };
-    std::map<std::string, int> analysis_owner;  // each analysis file belongs to one track (as the writer and rekordbox do)
+    std::map<std::string, int> analysis_owner;  // each analysis file may belong to one track only
     for (ReadTrack& rt : out.tracks) {
-      const auto owner = analysis_owner.emplace(rt.analyze_path, rt.track.id);
+      const auto owner = analysis_owner.emplace(detail::stick_key(rt.analyze_path), rt.track.id);
       if (!owner.second) {
         error = "read_export: tracks " + std::to_string(owner.first->second) + " and " + std::to_string(rt.track.id) +
                 " share the analysis file " + rt.analyze_path;

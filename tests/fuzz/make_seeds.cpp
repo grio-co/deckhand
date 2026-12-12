@@ -5,6 +5,7 @@
 //
 // The writer uses 4096-byte pages; to keep the seeds small the databases are re-paged to the smallest power-of-two
 // page size (>= 512) that holds every page's header, heap and row index. See docs/EXPORT.md, "Fuzzing".
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>

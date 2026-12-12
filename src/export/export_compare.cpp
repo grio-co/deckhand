@@ -530,7 +530,7 @@ bool compare_exports(const std::string& reference_root, const std::string& ours_
         rep.fields.push_back({"track '" + o.key + "'", name, rv, ov});
       }
       // Each pair of analysis files once (a hostile database can point every track at the same files).
-      if (anlz_pairs.insert(r->f.at("s_analyze_path") + '\n' + o.f.at("s_analyze_path")).second)
+      if (anlz_pairs.insert(stick_key(r->f.at("s_analyze_path").substr(2)) + '\n' + stick_key(o.f.at("s_analyze_path").substr(2))).second)
         compare_anlz(ref, ours, o.key, *r, o, anlz_agg);
     }
     for (const NRow& r : ref.tracks)

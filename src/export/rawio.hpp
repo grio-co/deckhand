@@ -79,6 +79,16 @@ inline bool stick_file(const std::filesystem::path& root, const std::string& sti
   return true;
 }
 
+// One key for every spelling of a stick path ("/A/b", "//a/./B"): sticks are FAT/exFAT, so case does not matter.
+inline std::string stick_key(const std::string& stick_path) {
+  const std::size_t start = stick_path.find_first_not_of('/');
+  if (start == std::string::npos) return {};
+  std::string k = std::filesystem::path(stick_path.substr(start)).lexically_normal().generic_string();
+  for (char& c : k)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return k;
+}
+
 // ---- DeviceSQL strings -------------------------------------------------------------------------------------
 
 enum class StrKind { Bad, ShortAscii, LongAscii, Utf16, Utf8, Isrc };

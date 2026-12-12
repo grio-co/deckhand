@@ -573,7 +573,7 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
           break;
         }
       }
-      const auto ao = analyze_owner.emplace(t.analyze_path, t.id);
+      const auto ao = analyze_owner.emplace(stick_key(t.analyze_path), t.id);
       const bool first_user = ao.second;  // the files of a shared analysis path are checked once
       if (!ao.second) rep.add(Severity::Error, "anlz.dup_path", "tracks " + std::to_string(ao.first->second) + " and " + std::to_string(t.id) + " share an analysis path");
       referenced_anlz.insert(lower(t.analyze_path));
