@@ -316,11 +316,14 @@ each field DeckHand guesses next to what DeckHand writes.
 3. Copy the whole stick contents to a folder (e.g. `~/reference-stick`). Do not edit anything.
 4. In DeckHand export the same 5-10 tracks as one playlist to another empty folder or stick
    (`~/deckhand-stick`; the same file names matter: tracks are matched by audio file name).
-5. Run the comparison (a few lines of C++ against the library, or from a unit test):
-   `compare_exports("~/reference-stick", "~/deckhand-stick", report, error)` then print `report.text()`; and run
-   `validate_export` on both (the reference is expected to produce a few warnings only). The histogram section
+5. Run the comparison: `deckhandctl compare-export ~/reference-stick ~/deckhand-stick --validate 1`
+   (the C++ entry point is `compare_exports`, then `report.text()`; `--validate 1` also runs `validate_export` on
+   both, and the reference is expected to produce a few warnings only). The histogram section
    lists, per guessed field, every value the reference uses; update the writer's constants from it and add the
    reference's tag inventories to the tests.
+
+## Hardware check
+The player test itself is a printable sheet: [hardware/CDJ-TEST-SHEET.md](hardware/CDJ-TEST-SHEET.md).
 
 ## Robustness results
 20 000 synthetic tracks (8 beats, one cue, 30 s each, no waveform data supplied so 4 500 waveform samples are
