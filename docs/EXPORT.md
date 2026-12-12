@@ -398,8 +398,10 @@ mutations (`fuzz_<target>` tests) on every platform. On macOS use a sanitizer bu
 | `probe` | 1 000 000 | 3 s |
 | `stick` | 100 177 systematic, 180 752 random | 600 s, 1200 s |
 
-The driver found no crash, memory error, undefined behaviour or hang. It has no coverage feedback, so this is
-weaker evidence than a long libFuzzer run. Code review while writing the targets found these, all fixed: an
+The driver found no crash, memory error, undefined behaviour or hang. It has no coverage feedback, so the same
+readers also ran under libFuzzer (ASan + UBSan, coverage-guided, clang 18 on Linux x86-64) for 2 hours per target, also
+without findings: `pdb` 780 295 runs, `stick` 114 297, `anlz_ext` 15.6 million, `anlz_2ex` 26.6 million, `anlz_dat`
+88.6 million, `probe` 202.5 million. Code review while writing the targets found these, all fixed: an
 analysis path leaving the stick made all three readers read `/dev/zero` (`regress-anlz-path-dev-zero`); rows
 sharing strings decoded a 128 KB database into gigabytes; quadratic playlist-entry matching (38 s for a 12 KB
 file), validator row/page loop (17 s, 4.6 million issues), n-th tag lookups (38 s for 2 MB of ANLZ), comparison
