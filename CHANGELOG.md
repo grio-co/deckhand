@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   system roots in the Keychain.
 
 ### Added
+- Fuzzing for the USB export readers (`tests/fuzz`, docs/EXPORT.md "Fuzzing"): targets for the export.pdb
+  page/table parsers, the ANLZ parser (.DAT, .EXT, .2EX), the audio header sniffer and a whole stick (read-back,
+  validator, comparison); real libFuzzer builds with `DECKHAND_FUZZ=ON` (ASan + UBSan), and a portable
+  standalone driver (corpus replay plus deterministic and seeded mutations) that ctest runs on every platform.
+  Seeds come from DeckHand's own writer. Build option `DECKHAND_SANITIZE` builds everything with ASan + UBSan.
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
@@ -314,6 +319,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- USB export readers on hostile sticks (found by code review while writing the fuzz targets): an analysis path
+  climbing out of the stick (`../../dev/zero`) made `read_export`, `validate_export` and `compare_exports` read a
+  device until memory ran out; files are now read only when regular, below a size cap and inside the stick
+  (validator code `path.outside`). Rows sharing long strings could make a small database decode into gigabytes; what the readers
+  keep is now bounded (twice the file size plus 64 MiB; validator code `pdb.row_budget`). Quadratic work removed:
+  playlist entries matched against every playlist, the validator comparing every row with every page, n-th tag
+  lookups in analysis files, parent-folder walks of very long paths, and comparison playlist paths growing with
+  self-parented rows. `read_export` refuses two tracks sharing one analysis file; the validator lists at most
+  100 000 issues (the rest are counted); `probe_format` no longer opens FIFOs (which can block) or folders.
 - Dropped files are easy to find: the status line says how many tracks were added and the list
   jumps to the last one (Collection view, no search text) instead of leaving them scattered.
 - Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while

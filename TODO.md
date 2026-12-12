@@ -64,6 +64,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
+- [x] USB export readers fuzzed (`tests/fuzz`, standalone driver with ASan + UBSan on macOS; ctest runs a
+      short pass everywhere); hangs, unbounded allocations and quadratic work on hostile sticks fixed
+- [ ] USB export fuzzing: run the libFuzzer targets (`DECKHAND_FUZZ=ON`) on Linux for hours, coverage-guided;
+      only the blind standalone driver has run so far
 - [ ] USB export: run `compare_exports` against a reference stick (docs/EXPORT.md says how to make one),
       then the CDJ-3000 test; 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks

@@ -288,7 +288,9 @@ Reads the stick only. Errors (stable codes in `ValidationReport::issues`): `pdb.
 beat numbers cycle 1-4), `anlz.cue_entry|cue_range|loop_range|hot_slot`, `anlz.waveform_size`, `anlz.dup_path`;
 paths `fat.path` (component > 255 UTF-16 units, forbidden characters, trailing dot/space, reserved names, empty
 components, > 500 bytes), `fat.case_collision` (paths or folders differing only by case), `path.absolute`,
-`path.file_name`; `audio.missing|size` (skip with `ValidateOptions::check_audio=false`); `export.leftover`
+`path.file_name`, `path.outside` (an audio or analysis path that leaves the stick: `..`, drive or root names;
+such files are never opened), `pdb.row_budget` (rows decode into far more data than the file holds, e.g. many
+rows sharing long strings; the remaining rows are not checked); `audio.missing|size` (skip with `ValidateOptions::check_audio=false`); `export.leftover`
 (`.dhtmp`/`.dhold`). Warnings: `pdb.row_align`, `pdb.orphan_page`, `pdb.next_unused`, `anlz.orphan`,
 `anlz.beatgrid_range|tempo`, `anlz.waveform_length`. `tests/test_export.cpp` validates every export it writes and
 corrupts a written export in 30 targeted ways, asserting each one is flagged.
@@ -333,3 +335,74 @@ pages are streamed to disk one page at a time; the track list given by the calle
 Reader: `read_export` parses what the writer emits plus UTF-8 (`0x20`) strings and ISRC strings (kind 0x90 whose
 body starts with 03 in the first string slot) and `exportExt.pdb`; it is not a general parser for arbitrary vendor
 exports (use `compare_exports` / `validate_export` for those).
+
+## Fuzzing
+The readers take files from sticks made by other software, so they are fuzzed: they must never crash, hang, read
+out of bounds or allocate without bound. Sources in `tests/fuzz/`; each target has the libFuzzer entry point
+`LLVMFuzzerTestOneInput` and a seed corpus in `tests/fuzz/corpus/<target>/`:
+
+| target | input | code under test |
+|---|---|---|
+| `pdb` | an export.pdb / exportExt.pdb | `detail::parse_export_pdb`, `detail::parse_ext_db`, `PdbFile` page walk and strings |
+| `anlz_dat`, `anlz_ext`, `anlz_2ex` | one ANLZ file | `detail::parse_anlz` (kind 0/1/2), `AnlzInfo` tag walk |
+| `probe` | an audio file | `probe_format_bytes`, `describe_format` |
+| `stick` | length-prefixed parts: export.pdb, .DAT, .EXT, .2EX, exportExt.pdb | `read_export`, `validate_export`, `compare_exports` on a stick written to a per-process folder under the system temp folder (analysis files at the paths the database names, confined) |
+
+In-memory entry points (`src/export/readback.hpp`, `probe_format_bytes`) let all but `stick` run without files.
+Seeds are generated from DeckHand's own writer, never from vendor files: `fuzz_make_seeds tests/fuzz/corpus`
+exports two synthetic tracks with tags and re-pages the databases to 1024-byte pages to keep them small; it also
+writes small hand-built audio headers (WAV, RF64, AIFF/AIFC, FLAC, MP3, M4A, Ogg, WMA). Inputs that once broke a
+reader are kept beside the seeds as `regress-*`; inputs too large to commit are built by
+`tests/test_export_hostile.cpp`.
+
+**libFuzzer (Linux, clang with libFuzzer)**: a separate build folder with `DECKHAND_FUZZ=ON` instruments everything
+with ASan + UBSan and builds `fuzz_<target>_libfuzzer`:
+
+    cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DDECKHAND_FUZZ=ON \
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo   # plus the usual OpenSSL arguments (scripts/build-linux.sh)
+    cmake --build build-fuzz --target deckhand_fuzz
+    mkdir -p /tmp/fuzz-pdb && build-fuzz/fuzz_pdb_libfuzzer -max_total_time=3600 -rss_limit_mb=2048 \
+          /tmp/fuzz-pdb tests/fuzz/corpus/pdb      # new corpus entries go to the first folder
+    build-fuzz/fuzz_pdb_libfuzzer crash-<hash>     # reproduce
+
+Configuring with `DECKHAND_FUZZ=ON` fails with a clear message when the compiler has no libFuzzer (Apple clang).
+
+**Standalone driver (any compiler)**: `tests/fuzz/standalone_driver.cpp` gives every target a `main`
+(`fuzz_<target>`, always built). It replays the given corpus files and folders, then runs `-runs=N` mutations:
+up to half systematic (truncation at every offset, boundary values such as 0, 0x7FFFFFFF, 0x80000000 and
+0xFFFFFFFF in both byte orders at every even offset, every bit flip; thinned out evenly to fit), the rest seeded
+random stacks of bit flips, byte inserts/deletes, truncations, boundary values (including the input size),
+block copies and splices. It has no coverage feedback. Flags follow libFuzzer's: `-runs=`, `-seed=`, `-max_len=`,
+`-max_total_time=`, `-timeout=` (per input, default 25 s), `-rss_limit_mb=` (peak, default 2048, 0 = off),
+`-artifact_prefix=`, `-systematic=0`. A sanitizer report, a hang or a peak RSS over the limit writes the input to
+`<prefix>crash-|timeout-|oom-<hash>` and exits non-zero; run the program on that file to reproduce. With a short
+`-timeout`, a sanitizer report whose stack trace is slow to symbolise can be labelled `timeout-`; the report is
+on stderr. The peak RSS is that of the whole run, so replay an `oom-` file alone before blaming the input;
+sanitizer builds of the driver use a 16 MB ASan quarantine (the default 256 MB made one `pdb` run trip a 1500 MB
+limit although a release build peaks at 5 MB over the same million inputs). ctest runs each target for 300-5000
+mutations (`fuzz_<target>` tests) on every platform. On macOS use a sanitizer build:
+
+    cmake -S . -B build-asan -DDECKHAND_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENSSL_ROOT="$(scripts/build-openssl.sh)"
+    cmake --build build-asan --target deckhand_fuzz
+    build-asan/fuzz_stick -runs=100000 -max_total_time=600 tests/fuzz/corpus/stick
+
+**Results** (2026-12-11, Apple clang 21, ASan + UBSan, standalone driver):
+
+| target | mutations | wall time |
+|---|---|---|
+| `pdb` | 10 882 577 | 900 s |
+| `anlz_dat` / `anlz_ext` / `anlz_2ex` | 1 000 000 each | 6 s / 24 s / 9 s |
+| `probe` | 1 000 000 | 3 s |
+| `stick` | 100 177 systematic, 180 752 random | 600 s, 1200 s |
+
+The driver found no crash, memory error, undefined behaviour or hang. It has no coverage feedback, so this is
+weaker evidence than a long libFuzzer run. Code review while writing the targets found these, all fixed: an
+analysis path leaving the stick made all three readers read `/dev/zero` (`regress-anlz-path-dev-zero`); rows
+sharing strings decoded a 128 KB database into gigabytes; quadratic playlist-entry matching (38 s for a 12 KB
+file), validator row/page loop (17 s, 4.6 million issues), n-th tag lookups (38 s for 2 MB of ANLZ), comparison
+playlist paths (21 s, 2 GB) and long-path parent walks (3 s, 1.6 GB); ANLZ tag headers longer than the tag
+(wrong values only); `probe_format` opening FIFOs, which can block. In a release build each input in
+`tests/test_export_hostile.cpp` now finishes in under a second.
+Bounds: files are read whole only when regular and at most 1 GiB (databases) / 64 MiB (analysis files); what a
+reader keeps from a database is at most twice its size plus 64 MiB; rows and their strings are read inside their
+page, tag fields inside their tag.
