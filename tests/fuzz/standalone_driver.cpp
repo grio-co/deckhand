@@ -29,6 +29,14 @@
 #endif
 #if defined(DH_FUZZ_SANITIZER)
 #include <sanitizer/common_interface_defs.h>
+
+// ASan keeps freed blocks in a quarantine (256 MB by default, and the pages come back late), so after thousands
+// of small inputs the peak RSS says nothing about any one of them and -rss_limit_mb can trip at random. 16 MB
+// still outlasts a typical input. ASAN_OPTIONS overrides this.
+extern "C" const char* __asan_default_options();
+extern "C" __attribute__((used, no_sanitize("address", "undefined"))) const char* __asan_default_options() {
+  return "quarantine_size_mb=16";
+}
 #endif
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size);
