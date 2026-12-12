@@ -68,6 +68,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
+- [ ] Two-hour soak on a real sound card (docs/hardware/SOAK.md); so far only short silent runs on the null device
 - [ ] USB export: run `compare_exports` against a reference stick (docs/EXPORT.md says how to make one),
       then the CDJ-3000 test; 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
