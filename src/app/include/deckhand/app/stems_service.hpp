@@ -93,6 +93,7 @@ class StemService {
  private:
   void watch();
   void apply_pause();
+  void apply_pause_locked();
   void emit(const std::string& type, const std::string& id, const std::string& state, float progress, const std::string& error);
   bool ensure_queue(std::string& error, std::unique_ptr<stems::StemQueue>& old);
   void job_changed(const stems::JobInfo& j);

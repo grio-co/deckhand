@@ -333,6 +333,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Separating stems no longer hangs: queueing the first track after a start waited for a lock its own thread held, which
+  blocked that request and every later stem request.
 - USB export readers on hostile sticks (found by code review while writing the fuzz targets): an analysis path
   climbing out of the stick (`../../dev/zero`) made `read_export`, `validate_export` and `compare_exports` read a
   device until memory ran out; files are now read only when regular, below a size cap and inside the stick
