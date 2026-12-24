@@ -68,6 +68,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
+- [x] USB export readers fuzzed (`tests/fuzz`, standalone driver with ASan + UBSan on macOS; ctest runs a
+      short pass everywhere); hangs, unbounded allocations and quadratic work on hostile sticks fixed
+- [x] USB export fuzzing, coverage-guided: libFuzzer targets (`DECKHAND_FUZZ=ON`) on Linux x86-64, 2 hours each,
+      no findings (pdb 780 000 runs, whole stick 114 000, the others 15 to 200 million)
 - [ ] Two-hour soak on a real sound card (docs/hardware/SOAK.md); so far only short silent runs on the null device
 - [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
       then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses

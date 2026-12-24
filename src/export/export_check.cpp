@@ -19,18 +19,24 @@ namespace fs = std::filesystem;
 // ---- report ------------------------------------------------------------------------------------------------
 
 std::size_t ValidationReport::errors() const {
-  return static_cast<std::size_t>(std::count_if(issues.begin(), issues.end(), [](const Issue& i) { return i.severity == Severity::Error; }));
+  return dropped_errors + static_cast<std::size_t>(std::count_if(issues.begin(), issues.end(), [](const Issue& i) { return i.severity == Severity::Error; }));
 }
-std::size_t ValidationReport::warnings() const { return issues.size() - errors(); }
+std::size_t ValidationReport::warnings() const { return issues.size() + dropped_errors + dropped_warnings - errors(); }
 bool ValidationReport::has(const std::string& code) const {
   return std::any_of(issues.begin(), issues.end(), [&](const Issue& i) { return i.code == code; });
 }
 void ValidationReport::add(Severity s, std::string code, std::string message) {
+  if (issues.size() >= kMaxIssues) {  // a hostile file can produce an issue per row; keep the report bounded
+    if (s == Severity::Error) ++dropped_errors;
+    else ++dropped_warnings;
+    return;
+  }
   issues.push_back({s, std::move(code), std::move(message)});
 }
 std::string ValidationReport::text() const {
   std::string s;
   for (const Issue& i : issues) s += std::string(i.severity == Severity::Error ? "ERROR   " : "warning ") + i.code + ": " + i.message + "\n";
+  if (dropped_errors + dropped_warnings) s += "(" + std::to_string(dropped_errors + dropped_warnings) + " more issues not listed)\n";
   s += std::to_string(errors()) + " errors, " + std::to_string(warnings()) + " warnings; " + std::to_string(tables_checked) +
        " tables, " + std::to_string(tracks_checked) + " tracks, " + std::to_string(files_checked) + " files checked\n";
   return s;
@@ -144,7 +150,7 @@ namespace {
 // Bytes a present row occupies, from its type's fixed part and string pointers. 0 = unknown row type.
 std::size_t row_extent(const PdbFile& f, std::uint32_t type, bool ext, const PdbRow& row, bool& ok) {
   ok = true;
-  const View r{f.data, row.abs};
+  const View r = f.row_view(row);
   auto str_end = [&](std::size_t off, bool isrc = false) {
     const DsqlStr s = dsql_read(r, off, isrc);
     if (!s.ok()) {
@@ -213,7 +219,12 @@ void check_pages(Ctx& c, const PdbFile& f, bool ext) {
       for (std::size_t i = 1; i < t.chain.size(); ++i)
         if (f.pages[t.chain[i]].flags & 0x40) c.rep.add(Severity::Error, "pdb.data_page_flag", tn + ": data page carries the index flag");
     }
-    // Per page.
+    // Per page. Rows are stored page by page; index them so each page looks at its own rows only.
+    std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> page_rows;  // page -> [first, last) in t.rows
+    for (std::size_t i = 0; i < t.rows.size(); ++i) {
+      auto& span = page_rows.try_emplace(t.rows[i].page, i, i).first->second;
+      span.second = i + 1;
+    }
     for (std::uint32_t pg : t.chain) {
       const PdbPage& g = f.pages[pg];
       if (g.seq >= f.seq) c.rep.add(Severity::Error, "pdb.page_seq", tn + ": page " + std::to_string(pg) + " sequence is not below the database sequence");
@@ -244,7 +255,11 @@ void check_pages(Ctx& c, const PdbFile& f, bool ext) {
       // Rows: bounds and overlap.
       std::vector<std::pair<std::size_t, std::size_t>> spans;  // start, end
       std::size_t max_end = 0;
-      for (const PdbRow& row : t.rows) {
+      const auto pr = page_rows.find(pg);
+      const std::size_t row_begin = pr == page_rows.end() ? 0 : pr->second.first;
+      const std::size_t row_end = pr == page_rows.end() ? 0 : pr->second.second;
+      for (std::size_t ri = row_begin; ri < row_end; ++ri) {
+        const PdbRow& row = t.rows[ri];
         if (row.page != pg || !row.present) continue;
         if (row.ofs % 4) c.rep.add(Severity::Warning, "pdb.row_align", tn + ": row offset not 4-byte aligned on page " + std::to_string(pg));
         if (row.ofs >= heap_cap) {
@@ -291,7 +306,7 @@ struct TrackInfo {
 
 void check_anlz_file(Ctx& c, const fs::path& path, const char* kind, const TrackInfo& t, bool required) {
   Bytes data;
-  if (!read_all(path, data)) {
+  if (!read_all(path, data, kMaxAnlzBytes)) {
     if (required) c.rep.add(Severity::Error, std::string("anlz.missing_") + kind, "track " + std::to_string(t.id) + ": cannot read " + path.string());
     return;
   }
@@ -354,7 +369,9 @@ void check_anlz_file(Ctx& c, const fs::path& path, const char* kind, const Track
   }
   auto cues = [&](const char* cc, std::size_t count_off, std::size_t time_off, std::size_t loop_off, std::size_t type_off,
                   std::size_t min_len, const char* magic, std::size_t count_w) {
-    for (std::size_t nth = 0; const AnlzTag* p = a.find(cc, nth); ++nth) {
+    for (const AnlzTag& tag : a.tags) {
+      if (tag.fourcc != cc) continue;
+      const AnlzTag* p = &tag;
       const View tv{a.data, p->pos};
       const std::size_t n = count_w == 2 ? tv.be16(count_off) : 0;
       std::size_t e = p->len_header;
@@ -439,11 +456,18 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
     std::map<std::uint32_t, Node> tree;
     struct Entry { std::uint32_t idx, track, list; };
     std::vector<Entry> entries;
+    Budget budget{keep_budget(f.data.size())};
+    bool over_budget = false;
     for (const PdbTable& t : f.tables) {
-      if (!t.chain_ok) continue;
+      if (!t.chain_ok || over_budget) continue;
       for (const PdbRow& row : t.rows) {
         if (!row.present) continue;
-        const View r{f.data, row.abs};
+        if (!budget.spend(sizeof(TrackInfo))) {
+          rep.add(Severity::Error, "pdb.row_budget", "rows hold far more data than the file (rows sharing strings?); the rest is not checked");
+          over_budget = true;
+          break;
+        }
+        const View r = f.row_view(row);
         switch (t.type) {
           case 0: {
             TrackInfo ti;
@@ -455,6 +479,7 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
             ti.title = dsql_read(r, r.le16(0x5E + 34)).text;
             ti.file_name = dsql_read(r, r.le16(0x5E + 38)).text;
             ti.file_path = dsql_read(r, r.le16(0x5E + 40)).text;
+            budget.spend(ti.analyze_path.size() + ti.title.size() + ti.file_name.size() + ti.file_path.size());
             tracks.push_back(std::move(ti));
             break;
           }
@@ -540,34 +565,43 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
       auto lower = [](std::string s) { for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); return s; };
       const auto sp = path_spelling.emplace(lower(t.file_path), t.file_path);
       if (sp.first->second != t.file_path) rep.add(Severity::Error, "fat.case_collision", "paths differ only by case: " + sp.first->second + " / " + t.file_path);
-      for (std::string d = parent_of(t.file_path); !d.empty(); d = parent_of(d)) {
+      // (Paths over 500 bytes are already an error; walking their parents could cost the square of their length.)
+      for (std::string d = t.file_path.size() > 500 ? std::string() : parent_of(t.file_path); !d.empty(); d = parent_of(d)) {
         const auto ds = dir_spelling.emplace(lower(d), d);
         if (ds.first->second != d) {
           rep.add(Severity::Error, "fat.case_collision", "folders differ only by case: " + ds.first->second + " / " + d);
           break;
         }
       }
-      const auto ao = analyze_owner.emplace(t.analyze_path, t.id);
+      const auto ao = analyze_owner.emplace(stick_key(t.analyze_path), t.id);
+      const bool first_user = ao.second;  // the files of a shared analysis path are checked once
       if (!ao.second) rep.add(Severity::Error, "anlz.dup_path", "tracks " + std::to_string(ao.first->second) + " and " + std::to_string(t.id) + " share an analysis path");
       referenced_anlz.insert(lower(t.analyze_path));
       if (!t.file_path.empty() && t.file_name != fs::path(t.file_path).filename().string())
         rep.add(Severity::Error, "path.file_name", "track " + std::to_string(t.id) + ": file name string differs from the path");
       if (opt.check_audio) {
         std::error_code ec;
-        const fs::path ap = root / (t.file_path.empty() ? std::string() : t.file_path.substr(1));
-        const auto sz = fs::is_regular_file(ap, ec) ? fs::file_size(ap, ec) : static_cast<std::uintmax_t>(-1);
+        fs::path ap;
+        const bool inside = stick_file(root, t.file_path, ap);
+        const auto sz = inside && fs::is_regular_file(ap, ec) ? fs::file_size(ap, ec) : static_cast<std::uintmax_t>(-1);
         ++rep.files_checked;
-        if (sz == static_cast<std::uintmax_t>(-1) || ec) rep.add(Severity::Error, "audio.missing", "track " + std::to_string(t.id) + ": audio file missing: " + t.file_path);
+        if (!inside) rep.add(Severity::Error, "path.outside", "track " + std::to_string(t.id) + ": audio path leaves the stick: " + t.file_path);
+        else if (sz == static_cast<std::uintmax_t>(-1) || ec) rep.add(Severity::Error, "audio.missing", "track " + std::to_string(t.id) + ": audio file missing: " + t.file_path);
         else if (static_cast<std::uint32_t>(sz) != t.file_size) rep.add(Severity::Error, "audio.size", "track " + std::to_string(t.id) + ": audio size " + std::to_string(sz) + " != recorded " + std::to_string(t.file_size));
       }
       if (opt.check_anlz) {
-        const std::string rel = t.analyze_path.empty() || t.analyze_path[0] != '/' ? t.analyze_path : t.analyze_path.substr(1);
-        fs::path dat = root / rel, ex = dat, ex2 = dat;
+        fs::path dat;
+        const bool inside = stick_file(root, t.analyze_path, dat);
+        fs::path ex = dat, ex2 = dat;
         ex.replace_extension(".EXT");
         ex2.replace_extension(".2EX");
-        check_anlz_file(c, dat, "DAT", t, true);
-        check_anlz_file(c, ex, "EXT", t, true);
-        check_anlz_file(c, ex2, "2EX", t, false);
+        if (!inside) {
+          rep.add(Severity::Error, "path.outside", "track " + std::to_string(t.id) + ": analysis path leaves the stick: " + t.analyze_path);
+        } else if (first_user) {
+          check_anlz_file(c, dat, "DAT", t, true);
+          check_anlz_file(c, ex, "EXT", t, true);
+          check_anlz_file(c, ex2, "2EX", t, false);
+        }
         referenced_anlz.insert(lower(parent_of(t.analyze_path) + "/" + ex.filename().string()));
         referenced_anlz.insert(lower(parent_of(t.analyze_path) + "/" + ex2.filename().string()));
       }
@@ -604,7 +638,7 @@ bool validate_export(const std::string& root_str, ValidationReport& rep, const V
           if (!t.chain_ok) continue;
           for (const PdbRow& row : t.rows) {
             if (!row.present) continue;
-            const View r{e.data, row.abs};
+            const View r = e.row_view(row);
             if (t.type == 3) {
               const std::uint32_t id = r.le32(0x14);
               const bool is_cat = r.le32(0x18) != 0;

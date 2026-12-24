@@ -13,11 +13,14 @@
 
 namespace deckhand::usbexport::detail {
 
+// Bounds-checked reads relative to `base`; nothing at or past `lim` (default: the end of the data) is read, out of
+// range reads return 0. Database rows use the end of their page as `lim`.
 struct View {
   const Bytes& d;
   std::size_t base = 0;
+  std::size_t lim = static_cast<std::size_t>(-1);
   bool ok(std::size_t off, std::size_t n) const {
-    return base + off >= base && base + off + n >= base + off && base + off + n <= d.size();
+    return base + off >= base && base + off + n >= base + off && base + off + n <= d.size() && base + off + n <= lim;
   }
   std::uint32_t le16(std::size_t o) const { return ok(o, 2) ? d[base + o] | (d[base + o + 1] << 8) : 0; }
   std::uint32_t le32(std::size_t o) const { return ok(o, 4) ? le16(o) | (le16(o + 2) << 16) : 0; }
@@ -26,11 +29,64 @@ struct View {
   std::uint32_t u8(std::size_t o) const { return ok(o, 1) ? d[base + o] : 0; }
 };
 
-inline bool read_all(const std::filesystem::path& p, Bytes& out) {
+// Size limits for files read whole. Real databases stay far below 1 GiB (20 000 tracks: tens of MiB) and analysis
+// files below a few MiB (a 3-hour track's .2EX is about 5 MiB).
+constexpr std::uint64_t kMaxPdbBytes = std::uint64_t{1} << 30;
+constexpr std::uint64_t kMaxAnlzBytes = std::uint64_t{64} << 20;
+
+// Reads a regular file (never a device, pipe or folder) of at most `max_bytes`. False when it is missing, not a
+// regular file, too large or unreadable.
+inline bool read_all(const std::filesystem::path& p, Bytes& out, std::uint64_t max_bytes = kMaxPdbBytes) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(p, ec)) return false;
+  const std::uintmax_t size = std::filesystem::file_size(p, ec);
+  if (ec || size > max_bytes) return false;
   std::ifstream f(p, std::ios::binary);
   if (!f) return false;
-  out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  out.resize(static_cast<std::size_t>(size));
+  if (size) f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size));
+  out.resize(static_cast<std::size_t>(f.gcount() > 0 ? f.gcount() : 0));  // the file may have shrunk meanwhile
   return true;
+}
+
+// Upper bound for what a reader keeps from one database (decoded strings plus a fixed charge per row): 64 MiB plus
+// twice the file size. A real database needs about its own size (names repeated per track included); a hostile one
+// whose rows all point at the same long strings would otherwise need thousands of times its size.
+inline std::size_t keep_budget(std::size_t file_bytes) { return (std::size_t{64} << 20) + 2 * file_bytes; }
+
+struct Budget {
+  std::size_t left;
+  bool spend(std::size_t n) {
+    if (n > left) {
+      left = 0;
+      return false;
+    }
+    left -= n;
+    return true;
+  }
+};
+
+// A path as stored on the stick ("/PIONEER/USBANLZ/...", "/Contents/..."), resolved below `root`. False when it
+// would leave the stick: ".." components, a drive or root name after the leading slashes.
+inline bool stick_file(const std::filesystem::path& root, const std::string& stick_path, std::filesystem::path& out) {
+  std::size_t skip = 0;
+  while (skip < stick_path.size() && stick_path[skip] == '/') ++skip;
+  const std::filesystem::path rel(stick_path.substr(skip));
+  if (rel.has_root_name() || rel.has_root_directory()) return false;
+  for (const auto& c : rel)
+    if (c == "..") return false;
+  out = root / rel;
+  return true;
+}
+
+// One key for every spelling of a stick path ("/A/b", "//a/./B"): sticks are FAT/exFAT, so case does not matter.
+inline std::string stick_key(const std::string& stick_path) {
+  const std::size_t start = stick_path.find_first_not_of('/');
+  if (start == std::string::npos) return {};
+  std::string k = std::filesystem::path(stick_path.substr(start)).lexically_normal().generic_string();
+  for (char& c : k)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return k;
 }
 
 // ---- DeviceSQL strings -------------------------------------------------------------------------------------
@@ -121,7 +177,8 @@ struct PdbPage {
 struct PdbRow {
   std::uint32_t page = 0, slot = 0, ofs = 0;  // ofs: heap offset (bytes past the page header)
   bool present = false;
-  std::size_t abs = 0;  // absolute file offset of the row
+  std::size_t abs = 0;       // absolute file offset of the row
+  std::size_t page_end = 0;  // absolute file offset of the end of its page (rows and their strings stay inside)
 };
 
 struct PdbTable {
@@ -144,6 +201,7 @@ struct PdbFile {
   bool usable = false;  // header parsed; tables may still have problems
 
   View view(std::size_t abs = 0) const { return View{data, abs}; }
+  View row_view(const PdbRow& r) const { return View{data, r.abs, r.page_end}; }
   const PdbTable* table(std::uint32_t type) const {
     for (const auto& t : tables)
       if (t.type == type) return &t;
@@ -265,6 +323,7 @@ struct PdbFile {
           r.ofs = pv.le16(bs - 6 - 2 * i);
           r.present = ((pv.le16(bs - 4) >> i) & 1) != 0;
           r.abs = pbase + kHeapStart + r.ofs;
+          r.page_end = pbase + page_size;
           t.rows.push_back(r);
         }
       }
