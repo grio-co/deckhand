@@ -140,6 +140,7 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
       42 MB of memory per minute per deck). The RoFormer vocal model and the RoFormer + Demucs recipe run (slower than
       real time; unheard). A stems pad mode for
       controllers and stems on the USB stick exist (untested on hardware)
+      Queueing a track in the running app is checked end to end (one synthetic track, silent output; it used to hang)
 - [~] Fluid beat grid: drifting tempo, live drummers and tempo jumps become as many sections as
       needed (within ~10 ms on synthetic tests); untested on real recordings
 - [x] Cues follow the grid (API and confirm dialog; dialog unseen)
