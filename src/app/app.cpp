@@ -284,6 +284,7 @@ void App::setup_engine(const std::vector<std::string>& mapping_folders) {
       });
       remote->set_ui_request_handler([this](const RemoteEngine::UiRequest& r) {
         switch (r.kind) {
+          case RemoteEngine::UiRequest::ControlUsed: mark_used(command_control_name(r.command)); break;
           case RemoteEngine::UiRequest::Browse: browse(r.value); break;
           case RemoteEngine::UiRequest::BrowsePress: browse_press(); break;
           case RemoteEngine::UiRequest::LoadSelected: load_selected(r.value); break;

@@ -961,6 +961,20 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
     case skin::Kind::Tree: host.draw_custom(w, t, st, r); break;
     default: break;
   }
+
+  // ---- "you just touched this": a ring round the control, on top so it shows on any skin
+  if (t.type == Target::Type::Control && (w.kind == skin::Kind::Button || w.kind == skin::Kind::Knob ||
+                                          w.kind == skin::Kind::Fader || w.kind == skin::Kind::PathFader)) {
+    float lit = host.activity(t);
+    if (active_ == i && in.down && w.kind != skin::Kind::Button) lit = 1.0f;  // a button already shows its pressed state
+    if (lit > 0.01f) {
+      const gfx::Color c = t.deck >= 0 && t.deck < 4 ? theme_.deck[t.deck] : theme_.accent;
+      const auto with = [&](float a) { return (c & 0x00FFFFFFu) | (static_cast<gfx::Color>(std::lround(a * lit * 255.0f)) << 24); };
+      const float rad = w.kind == skin::Kind::Knob ? std::min(r.w, r.h) / 2 : std::max(st.radius, 4.0f);
+      dl_.rrect(r.x, r.y, r.w, r.h, rad, with(0.22f));
+      dl_.rrect_outline(r.x - 1, r.y - 1, r.w + 2, r.h + 2, rad + 1, with(0.95f), 2.0f);
+    }
+  }
 }
 
 void SkinView::frame(SkinHost& host, const Input& in, double now_s) {

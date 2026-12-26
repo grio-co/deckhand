@@ -67,6 +67,8 @@ class SkinHost {
   virtual void set_number(const Target&, double v) = 0;
   // Seconds since the last beat of the deck the widget is bound to (negative if none).
   virtual double beat_age_ms(const Target&) = 0;
+  // How brightly to light the widget bound to this control because it was just used (0 = not at all, 1 = fully).
+  virtual float activity(const Target&) { return 0.0f; }
   virtual void draw_custom(const skin::ResolvedWidget&, const Target&, const skin::Style&, const skin::Rect&) = 0;
 };
 

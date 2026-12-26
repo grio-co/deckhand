@@ -978,6 +978,27 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
   }
 }
 
+void App::mark_used(const std::string& control) {
+  if (control.empty()) return;
+  std::lock_guard<std::mutex> lock(used_mutex_);
+  used_[control] = std::chrono::steady_clock::now();
+}
+
+float App::used_glow(const std::string& control) {
+  constexpr float kHold = 0.15f, kFade = 0.35f;  // seconds: full, then fading out
+  std::lock_guard<std::mutex> lock(used_mutex_);
+  const auto it = used_.find(control);
+  if (it == used_.end()) return 0.0f;
+  const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - it->second).count();
+  if (age >= kHold + kFade) {
+    used_.erase(it);
+    return 0.0f;
+  }
+  return age <= kHold ? 1.0f : 1.0f - (age - kHold) / kFade;
+}
+
+float App::activity(const ui::Target& t) { return used_glow(t.name); }
+
 void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Rect& r, const skin::Style& st) {
   int cols = 4, rows = 2;
   if (w.props.count("cols")) cols = std::clamp(std::atoi(w.props.at("cols").c_str()), 1, 8);
@@ -1006,6 +1027,8 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
     dl_.rrect(pr.x, pr.y, pr.w, pr.h, std::min(st.radius, 5.0f), fill);
     const float fs = std::min(12.0f, std::max(8.0f, pr.h * 0.5f));
     const std::string pad_text = set && !pinfo.hot_label[k].empty() ? std::to_string(k + 1) + " " + pinfo.hot_label[k] : std::to_string(k + 1);
+    if (const float lit = used_glow("deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1)); lit > 0.01f)
+      dl_.rrect_outline(pr.x - 1, pr.y - 1, pr.w + 2, pr.h + 2, std::min(st.radius, 5.0f) + 1, mix(fill, rgba(255, 255, 255), lit), 2.0f);
     dl_.text(pr.x + pr.w / 2, pr.y + (pr.h - fs * 1.25f) / 2, skin_->fit(pad_text, fs, 1, pr.w - 4), fs, set ? theme_.bg : theme_.dim, Align::Center, pr.w - 4, 1);
     if (clicked(pr) && set && raw_.shift) {  // shift-click on a set pad: name, colour, loop
       open_cue_editor(di, k, -1);

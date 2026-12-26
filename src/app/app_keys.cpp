@@ -223,6 +223,7 @@ void App::run_key_call(const KeyCall& c) {
     return;
   }
   if (!apply_control(*engine_, c.control, c.has_value, c.value, error)) status_note_ = error;
+  else mark_used(c.control);
 }
 
 void App::do_ui_action(const std::string& name, bool has_value, double value) {

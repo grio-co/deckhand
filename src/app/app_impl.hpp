@@ -1,5 +1,6 @@
 #pragma once
 // Private header shared by the App translation units (app.cpp, app_skin.cpp, app_panels.cpp, app_legacy.cpp).
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -472,8 +473,16 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     return audio_label_;
   }
 
+  std::mutex used_mutex_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> used_;
   // ControlSink (called from the controller thread)
-  void command(const Command& c) override { engine_->send(c); }
+  void command(const Command& c) override {
+    engine_->send(c);
+    if (c.op != Op::JogTurn && c.op != Op::JogTouch) mark_used(command_control_name(c));
+  }
+  // A control was used by a controller or a shortcut: its widget lights up for a moment (any thread).
+  void mark_used(const std::string& control);
+  float used_glow(const std::string& control);  // 1 just used .. 0 not lit
   void browse(int steps) override;
   void browse_press() override;
   void load_selected(int deck) override;
@@ -486,6 +495,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void release(const ui::Target& t) override;
   void set_number(const ui::Target& t, double v) override;
   double beat_age_ms(const ui::Target& t) override;
+  float activity(const ui::Target& t) override;
   void draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const skin::Style& st, const Rect& r) override;
 
  private:

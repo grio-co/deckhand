@@ -294,6 +294,7 @@ enum WireEventKind : std::uint32_t {
   kEvBrowseSteps = 100,   // slot = steps (controller browse knob)
   kEvBrowsePress = 101,
   kEvLoadSelected = 102,  // deck = target deck
+  kEvControlUsed = 103,   // a controller used a control: slot = Op, deck = deck, pad = Command::i
   kEvLoadResult = 110,    // deck, slot = block slot, sched_id = block generation, clock_frame = 0 ok / error code
   kEvPluginEditor = 120,  // slot = chain target, deck = unit id, sched_id = 0 window closed by the user, 1 closed by the engine, 2 plug-in edited a parameter
 };

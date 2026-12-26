@@ -47,7 +47,10 @@ them in [CHANGELOG.md](CHANGELOG.md).
       snapshot, `GET /v1/engine/health`, a minute summary in the engine log
 - [ ] 2-hour gig soak on the real interface: poll `GET /v1/engine/health`, expect 0 xruns, 0 late callbacks and flat
       `engine_rss_bytes` (xruns are inferred from callback timing; CoreAudio's own overload reports are not read)
-- [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
+- [x] Embedding (docs/EMBEDDING.md): input, audio through the engine, Pop Out, start/stop tested inside Rig with a
+      DDJ-FLX4 attached (mouse and keyboard driven; audio checked by meters and engine health, not by ear)
+- [ ] Embedding: listen to the audio inside Rig; trackpad pinch; install the updated Rig build
+- [ ] Controls light up on use: confirm with the physical DDJ-FLX4 (buttons, knobs, faders, pads)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
       DPI change while running; run the manual list in docs/SHELL-WINDOWS.md (dialogs, video window, shortcuts, single instance)

@@ -110,6 +110,13 @@ const Def kSampler[] = {
     {"sync", Kind::Value, Op::SamplerSync, 0, 1, "0 off, 1 on", "Follow the master tempo"},
 };
 
+template <std::size_t N>
+const Def* def_for(const Def (&defs)[N], Op op) {
+  for (const Def& d : defs)
+    if (d.op == op) return &d;
+  return nullptr;
+}
+
 const char* kind_name(Kind k) {
   switch (k) {
     case Kind::Trigger: return "trigger";
@@ -912,6 +919,26 @@ bool build_control(const IEngine& engine, std::string_view name, bool has_value,
     }
   }
   return false;
+}
+
+std::string command_control_name(const Command& c) {
+  Op op = c.op;
+  if (op == Op::CueUp) op = Op::CueDown;
+  if (op == Op::HotCueUp) op = Op::HotCueDown;
+  const int deck = c.deck;
+  if (const Def* d = def_for(kFx, op)) {
+    const std::string slot = ".fx" + std::to_string(c.i + 1) + "." + d->name;
+    if (deck == kFxMaster) return "mixer" + slot;
+    return deck < kMaxDecks ? "deck" + std::to_string(deck + 1) + slot : std::string();
+  }
+  if (const Def* d = def_for(kMixer, op)) return std::string("mixer.") + d->name;
+  if (const Def* d = def_for(kDeck, op)) {
+    if (deck >= kMaxDecks) return {};
+    std::string name = "deck" + std::to_string(deck + 1) + "." + d->name;
+    if (d->slot) name += "." + std::to_string(c.i + 1);
+    return name;
+  }
+  return {};
 }
 
 bool apply_control(IEngine& engine, std::string_view name, bool has_value, double value, std::string& error) {

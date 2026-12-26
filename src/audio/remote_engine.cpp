@@ -959,6 +959,11 @@ bool RemoteEngine::poll(EngineEvent& out) {
       req.value = e.slot;
     } else if (e.kind == kEvBrowsePress) {
       req.kind = UiRequest::BrowsePress;
+    } else if (e.kind == kEvControlUsed) {
+      req.kind = UiRequest::ControlUsed;
+      req.command.op = static_cast<Op>(e.slot);
+      req.command.deck = static_cast<std::uint8_t>(e.deck);
+      req.command.i = static_cast<std::int32_t>(e.pad);
     } else if (e.kind == kEvLoadSelected) {
       req.kind = UiRequest::LoadSelected;
       req.value = static_cast<int>(e.deck);

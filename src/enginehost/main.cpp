@@ -12,6 +12,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <map>
+#include <chrono>
 #include <windows.h>
 #else
 #include <signal.h>
@@ -112,12 +114,36 @@ class Host final : public ControlSink {
   void run();
 
   // ControlSink: the hub drives the engine directly; browsing is the UI's business.
-  void command(const Command& c) override { engine_.send(c); }
+  void command(const Command& c) override {
+    engine_.send(c);
+    control_used(c);
+  }
   void browse(int steps) override { ui_event(kEvBrowseSteps, steps, 0); }
   void browse_press() override { ui_event(kEvBrowsePress, 0, 0); }
   void load_selected(int deck) override { ui_event(kEvLoadSelected, 0, deck); }
 
  private:
+  // Tells the screen which control was used, so it can light up. A turning knob sends a stream of messages: at most one
+  // event per control each 100 ms. Jog movement is left out (the platter already turns on screen).
+  void control_used(const Command& c) {
+    if (c.op == Op::JogTurn || c.op == Op::JogTouch || !ui_alive_.load()) return;
+    const std::uint32_t key = static_cast<std::uint32_t>(c.op) << 24 | static_cast<std::uint32_t>(c.deck) << 16 |
+                              (static_cast<std::uint32_t>(c.i) & 0xFFFF);
+    const auto now = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lock(used_mutex_);
+      auto& last = used_[key];
+      if (now - last < std::chrono::milliseconds(100)) return;
+      last = now;
+    }
+    WireEvent e;
+    e.kind = kEvControlUsed;
+    e.slot = static_cast<std::int32_t>(c.op);
+    e.deck = c.deck;
+    e.pad = static_cast<std::uint32_t>(c.i);
+    push_event(e);
+  }
+
   void ui_event(std::uint32_t kind, int slot, int deck) {
     if (!ui_alive_.load()) return;  // nobody to ask: ignore, never block
     WireEvent e;
@@ -164,6 +190,8 @@ class Host final : public ControlSink {
   std::unique_ptr<HidIO> hid_;
 
   std::mutex dev_mutex_, rec_mutex_, event_mutex_, hub_mutex_, input_mutex_, input_pub_mutex_;
+  std::mutex used_mutex_;  // control_used() throttle
+  std::map<std::uint32_t, std::chrono::steady_clock::time_point> used_;
   std::mutex edit_mutex_;  // plug-in windows: units whose plug-in changed a parameter itself since the last event (target, unit id)
   std::set<std::pair<int, int>> edited_;
   std::uint64_t last_edit_event_ns_ = 0;

@@ -38,6 +38,11 @@ bool parse_lighting_control(std::string_view name, std::string& action);
 // after "video.".
 bool parse_video_control(std::string_view name, std::string& action);
 
+// The control name an engine command belongs to ("deck1.play", "mixer.crossfader", "deck2.hotcue.3"), for showing on
+// screen what a controller just touched. A release maps to the same name as its press. Empty for commands with no control
+// of their own (jog movement, loading, internal ones).
+std::string command_control_name(const Command& c);
+
 // Applies a control. has_value = false means "press" for triggers/buttons and "toggle" for toggles.
 // Returns false and sets error when the name or value is not valid.
 bool apply_control(IEngine& engine, std::string_view name, bool has_value, double value, std::string& error);

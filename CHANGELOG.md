@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- Controls light up on screen when used: a button, knob, fader or hot-cue pad touched on a controller or from the
+  keyboard gets a ring in its deck's colour that fades after half a second; a knob or fader dragged with the mouse is
+  ringed while held. Jog movement is left out (the platter already turns).
+
+### Fixed
+- Embedded view (Rig and other hosts): keyboard shortcuts now work, and the view takes the keyboard when shown, so keys
+  no longer go to the host's sidebar. A host can read why DeckHand did not start (`DeckHandSession.lastStartError`).
+
 ### Changed
 - OpenSSL: every platform links one pinned version, OpenSSL 3.5.10 (LTS), built from source as static libraries
   (`scripts/openssl.env`, `scripts/build-openssl.sh`, docs/OPENSSL.md) instead of Homebrew's on macOS and the
