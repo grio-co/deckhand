@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- DDJ-FLX4: the BEAT FX channel switch now picks the right channel (2 went to the master, 1&2 to deck 2), so the
+  effect controls reach deck 2.
 - DDJ-FLX4: the MASTER LEVEL knob sets the master level, so it works when the sound comes from another device.
 - Embedded view (Rig and other hosts): keyboard shortcuts now work, and the view takes the keyboard when shown, so keys
   no longer go to the host's sidebar. A host can read why DeckHand did not start (`DeckHandSession.lastStartError`).

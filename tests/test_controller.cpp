@@ -525,6 +525,32 @@ in abs B0 04 tempo deck=1
     CHECK(std::fabs(k.last().f) < 1e-4f);
   }
 
+  // ---- DDJ-FLX4 BEAT FX channel switch: the packets a real unit sends for each position ----
+  {
+    Rig r(flx, "DDJ-FLX4");
+    const auto move = [&](bool one, bool two) {
+      const std::uint8_t on1 = one ? 0x7F : 0x00, on2 = two ? 0x7F : 0x00;
+      const std::uint8_t msg[12] = {0x94, 0x10, on1, 0x94, 0x11, 0x00, 0x95, 0x10, 0x00, 0x95, 0x11, on2};
+      r.hub->midi(r.dev, msg, sizeof msg);
+    };
+    const auto select_goes_to = [&] {
+      r.send(0x94, 0x63, 0x7F);
+      r.send(0x94, 0x63, 0x00);
+      CHECK(r.sink.last().op == Op::FxSelect);
+      return static_cast<int>(r.sink.last().deck);
+    };
+    move(true, false);
+    CHECK(select_goes_to() == 0);
+    move(false, true);
+    CHECK(select_goes_to() == 1);
+    move(true, true);
+    CHECK(select_goes_to() == kFxMaster);
+    move(false, true);
+    CHECK(select_goes_to() == 1);
+    move(true, false);
+    CHECK(select_goes_to() == 0);
+  }
+
   // ---- effect unit assignment, master cue, colour-fx LED, learn choices ----
   {
     Rig r(make(R"(

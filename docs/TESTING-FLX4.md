@@ -60,17 +60,13 @@ Expected for each: pads act as described, and the mode button lights. Report whi
 - Beat FX FX SELECT steps the effect (SHIFT + press steps back); BEAT left / right shorten /
   lengthen the time; ON/OFF toggles it on the assigned channel; LEVEL/DEPTH turns the wet amount.
   DeckHand starts with the beat FX unit on the master bus until the switch is moved once.
-- **Beat FX channel switch (to confirm on hardware).** The list we have does not say which note is which
-  position. The mapping assumes 94 10 = CH1 (deck 1), 94 11 = CH2 (deck 2), 95 10 and 95 11 = CH1&CH2 (master).
-  Move the switch through 1, 2, 1&2 with an effect on: the effect should stop on the old channel and
-  the new channel should get the same effect, wet and time (switched off; press ON again). Report which
-  position moves the effect to which channel and which notes the log shows (wrong guesses: swap the
-  `fx_assign` lines in the file). ON/OFF must work in all three positions (position 2 sends 95 47).
+- **Beat FX channel switch.** Positions recorded from a real unit: 1 = deck 1, 2 = deck 2, 1&2 = master. Still to
+  check with the switch on 2 and on 1&2: FX SELECT, BEAT, LEVEL/DEPTH and FX ON (only position 1 was recorded). The
+  screen has no control for effects on the master.
 - MASTER CUE: press, the headphones should switch to the master mix (head mix full master); press again
   restores the previous head mix. The LED note is assumed to be 96 63 too: report if it stays dark.
   Moving the headphone mix knob afterwards takes over. SHIFT + MASTER CUE is not mapped. MIC LEVEL (B6 05/25) is mapped to `mic_level`: turning it should move the microphone channel level once the engine build has the mic commands.
-- **LEVEL/DEPTH** is the one control whose published status byte and channel column disagree. If the
-  knob does nothing, look at the log for the control change it sends (B4 or B5, number 02/22) and report it.
+- **LEVEL/DEPTH.** B4 02/22 confirmed with the channel switch on 1. Report if it does nothing with the switch on 2.
 - SMART CFX button: steps the colour effect the CFX knobs drive (both decks); SHIFT steps back. Report
   what the CFX knob then does. Its LED (assumed 96 00, lit while a non-default colour effect is on deck 1)
   is unconfirmed. Not mapped: Smart Fader, mono/stereo switch.
