@@ -20,8 +20,10 @@ that differs. Mapping file: `controllers/ddj-flx4.dhmap`.
 - **Tempo fader direction.** Toward "+" should speed up. If reversed, report it (fix: `invert=1`).
 - **Output channel order.** Master on the main outputs, headphones (CUE) on the phones. If swapped or
   silent, report the log's "audio:" line (mapping has `master=1 phones=3`).
-- **Master level and headphone level knobs.** Currently unmapped because the unit may apply them itself.
-  Turn each: does the volume change with no software mapping? Report yes/no per knob.
+- **Master level knob.** Mapped to the master level (the unit did not change the volume by itself). Turn it: the
+  volume and the on-screen MASTER knob should follow.
+- **Headphone level knob.** Currently unmapped because the unit may apply it itself. Turn it: does the headphone volume
+  change with no software mapping? Report yes/no.
 
 ## 2. Basics
 - Browse knob scrolls the list, SHIFT + turn scrolls fast; pressing it switches panes; LOAD loads

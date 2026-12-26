@@ -503,10 +503,10 @@ in button 91 3F modifier name=shift deck=2
 # ---- mixer and browse -----------------------------------------------------------
 in abs14  B6 1F 3F crossfader                  # 0 at the left
 in abs14  B6 0C 2C head_mix
-# MASTER LEVEL (B6 08/28) and HEADPHONE LEVEL (B6 0D/2D) send 14-bit MIDI (confirmed in the list), but the
-# list does not say whether the unit also applies them in hardware. Left unmapped to avoid applying
-# them twice; if those knobs do nothing, uncomment the two lines below.
-# in abs14 B6 08 28 master_level
+# MASTER LEVEL (B6 08/28) and HEADPHONE LEVEL (B6 0D/2D) send 14-bit MIDI (confirmed in the list). On a real unit
+# MASTER LEVEL alone did not change the volume, so it drives DeckHand's master level. HEADPHONE LEVEL is not tried yet
+# and stays unmapped in case the unit applies it itself; uncomment it if that knob does nothing.
+in abs14  B6 08 28 master_level
 # in abs14 B6 0D 2D head_level
 in rel2   B6 40 browse
 in rel2   B6 64 browse scale=10                # SHIFT + turn
