@@ -19,9 +19,22 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     registerForDraggedTypes([.fileURL])
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
                                    owner: self, userInfo: nil))
+    NotificationCenter.default.addObserver(self, selector: #selector(windowLostKey(_:)),
+                                           name: NSWindow.didResignKeyNotification, object: nil)
   }
 
   public required init(coder: NSCoder) { fatalError("not used") }
+
+  /// Take the keyboard when the view appears, so shortcuts work before the first click. In a host app the focus
+  /// would otherwise stay where it was (a sidebar, say) and keys would act there. Deferred: the host's own layout
+  /// pass can still move the focus while the view is being added.
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.window else { return }
+      window.makeFirstResponder(self)
+    }
+  }
 
   /// Where DeckHand keeps its data and finds its resources. The defaults suit the standalone app; a host that
   /// embeds DeckHand passes its own folders (and the helper, if it is not beside the host executable).
@@ -150,21 +163,47 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
   // MARK: keyboard
   public override func flagsChanged(with event: NSEvent) {
     guard let core else { return }
+    dh_app_modifiers(core, modifiers(event))
+  }
+
+  /// The shortcuts see every key (including releases, for held cues). A key a shortcut takes is not typed or navigated.
+  private func sendKey(_ event: NSEvent, down: Bool) -> Bool {
+    guard let core else { return false }
+    flagsChanged(with: event)
+    let character = event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0
+    return dh_app_key_event(core, hidFromMacKey[event.keyCode] ?? 0, character < 0xF700 ? character : 0,
+                            modifiers(event), down, down && event.isARepeat)
+  }
+
+  private func modifiers(_ event: NSEvent) -> UInt32 {
     var mods: UInt32 = 0
     if event.modifierFlags.contains(.shift) { mods |= UInt32(DH_MOD_SHIFT) }
     if event.modifierFlags.contains(.command) { mods |= UInt32(DH_MOD_COMMAND) }
     if event.modifierFlags.contains(.option) { mods |= UInt32(DH_MOD_ALT) }
     if event.modifierFlags.contains(.control) { mods |= UInt32(DH_MOD_CONTROL) }
-    dh_app_modifiers(core, mods)
+    return mods
+  }
+
+  /// A key still held (cue) must not stay down when the keyboard goes elsewhere.
+  private func releaseKeys() {
+    if let core { dh_app_key_release_all(core) }
+  }
+  public override func resignFirstResponder() -> Bool {
+    releaseKeys()
+    return super.resignFirstResponder()
+  }
+  @objc private func windowLostKey(_ note: Notification) {
+    if note.object as? NSWindow === window { releaseKeys() }
+  }
+
+  public override func keyUp(with event: NSEvent) {
+    if !sendKey(event, down: false) { super.keyUp(with: event) }
   }
 
   public override func keyDown(with event: NSEvent) {
     guard let core else { return }
-    var mods: UInt32 = 0
-    if event.modifierFlags.contains(.shift) { mods |= UInt32(DH_MOD_SHIFT) }
-    if event.modifierFlags.contains(.command) { mods |= UInt32(DH_MOD_COMMAND) }
-    if event.modifierFlags.contains(.option) { mods |= UInt32(DH_MOD_ALT) }
-    if event.modifierFlags.contains(.control) { mods |= UInt32(DH_MOD_CONTROL) }
+    if sendKey(event, down: true) { return }
+    let mods = modifiers(event)
     let keys: [UInt16: dh_key] = [126: DH_KEY_UP, 125: DH_KEY_DOWN, 123: DH_KEY_LEFT, 124: DH_KEY_RIGHT,
                                   36: DH_KEY_ENTER, 76: DH_KEY_ENTER, 53: DH_KEY_ESCAPE, 51: DH_KEY_BACKSPACE,
                                   48: DH_KEY_TAB]
