@@ -643,6 +643,13 @@ void App::draw_search(const Rect& r, const skin::Style& st, const std::string& h
 
 namespace {
 Color rgb_of(int c) { return rgba((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+// Waveform bands, told apart by hue (the deck is shown by the bar at the left edge, not by the waveform).
+const Color kWaveLow = rgba(45, 112, 232), kWaveMid = rgba(240, 148, 38), kWaveHigh = rgba(244, 244, 236);
+
+// The analysis stores band peaks square-rooted, which flattens them into a block; raising them again lets kicks and
+// quiet passages stand apart. 0..1.
+float wave_height(std::uint8_t v) { return std::pow(static_cast<float>(v) / 255.0f, 1.6f); }
 }  // namespace
 
 namespace {
@@ -731,7 +738,6 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   const float col = std::max(px_per_point * static_cast<float>(step), 1.0f) + 0.5f;
   long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(a.wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
   i0 -= i0 % step;  // columns stay put while the track scrolls
-  const Color c_low = mix(base, th.bg, 0.55f), c_high = mix(base, rgba(255, 255, 255), 0.7f);
   for (long i = i0; i < i1; i += step) {
     WavePoint p = a.wave[static_cast<std::size_t>(i)];
     for (long k = 1; k < step && i + k < static_cast<long>(a.wave.size()); ++k) {
@@ -741,11 +747,10 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
       p.high = std::max(p.high, q.high);
     }
     const float x = x_of(static_cast<double>(i) * per_point);
-    const float hl = half * p.low / 255.0f, hm = half * 0.8f * p.mid / 255.0f, hh = half * 0.55f * p.high / 255.0f;
-    const float tall = std::max(hl, std::max(hm, hh));
-    dl_.rect(x, mid - tall, col, tall * 2, c_low);
-    if (hm > 0.5f) dl_.rect(x, mid - hm, col, hm * 2, base);
-    if (hh > 0.5f) dl_.rect(x, mid - hh, col, hh * 2, c_high);
+    const float hl = half * wave_height(p.low), hm = half * 0.8f * wave_height(p.mid), hh = half * 0.6f * wave_height(p.high);
+    if (hl > 0.25f) dl_.rect(x, mid - hl, col, hl * 2, kWaveLow);
+    if (hm > 0.25f) dl_.rect(x, mid - hm, col, hm * 2, kWaveMid);
+    if (hh > 0.25f) dl_.rect(x, mid - hh, col, hh * 2, kWaveHigh);
   }
   // Beat grid, over the waveform. In edit mode it is the point of the view: heavier lines, bar numbers, downbeats in colour.
   {
@@ -897,8 +902,14 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
   for (std::size_t i = 0; i < n; ++i) {
     const WavePoint& p = info.overview[i];
     const float x = ov.x + static_cast<float>(i) * cw;
-    const float h = std::max(1.0f, ov.h * std::max(p.low, std::max(p.mid, p.high)) / 255.0f);
-    dl_.rect(x, ov.y + (ov.h - h) / 2, cw + 0.5f, h, x - ov.x < played ? mix(base, th.bg, 0.6f) : base);
+    const auto bar = [&](float part, Color c) {
+      const float h = ov.h * part;
+      if (h > 0.25f) dl_.rect(x, ov.y + (ov.h - h) / 2, cw + 0.5f, h, x - ov.x < played ? mix(c, th.bg, 0.65f) : c);
+    };
+    dl_.rect(x, ov.y + ov.h / 2 - 0.5f, cw + 0.5f, 1.0f, base);  // a centre line in the deck's colour, also through silence
+    bar(wave_height(p.low), kWaveLow);
+    bar(0.8f * wave_height(p.mid), kWaveMid);
+    bar(0.6f * wave_height(p.high), kWaveHigh);
   }
   const auto x_at = [&](double frame) { return ov.x + static_cast<float>(frame / v.length) * ov.w; };
   draw_phrase_bands(info, ov.x, ov.y, ov.w, std::min(4.0f, ov.h * 0.3f), 0, v.length / std::max(1u, info.audio ? info.audio->sample_rate : 1u) * 1000.0, false, th);
