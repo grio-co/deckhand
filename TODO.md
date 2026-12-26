@@ -50,7 +50,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Embedding (docs/EMBEDDING.md): input, audio through the engine, Pop Out, start/stop tested inside Rig with a
       DDJ-FLX4 attached (mouse and keyboard driven; audio checked by meters and engine health, not by ear)
 - [ ] Embedding: listen to the audio inside Rig; trackpad pinch; install the updated Rig build
-- [ ] Controls light up on use: confirm with the physical DDJ-FLX4 (buttons, knobs, faders, pads)
+- [x] Controls light up on use: confirmed by the owner on a physical DDJ-FLX4 (stand-alone app)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
       DPI change while running; run the manual list in docs/SHELL-WINDOWS.md (dialogs, video window, shortcuts, single instance)
