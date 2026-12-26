@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- A master effect row in the default skin's mixer (effect, ON, level): the beat FX of a two-deck controller shows
+  there with its channel switch on 1&2.
 - Controls light up on screen when used: a button, knob, fader or hot-cue pad touched on a controller or from the
   keyboard gets a ring in its deck's colour that fades after half a second; a knob or fader dragged with the mouse is
   ringed while held. Jog movement is left out (the platter already turns).

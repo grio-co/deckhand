@@ -226,6 +226,22 @@ Target map_binding(std::string_view n) {
       const std::string k = s[3].name;
       if (k == "high" || k == "mid" || k == "low") return control("deck" + std::to_string(d + 1) + ".eq_" + k, d, 0, 1, 0.5);
     }
+    if (s.size() == 4 && s[1].name == "master" && s[2].name == "fx" && s[2].idx >= 0) {  // the master bus's effect slots
+      const std::string fx = "mixer.fx" + std::to_string(s[2].idx + 1) + ".";
+      Target t;
+      if (s[3].name == "select") {
+        t = control(fx + "select", -1, 0, 14, 0);
+        t.special = Special::FxSelect;
+      } else if (s[3].name == "on") {
+        t = control(fx + "on");
+      } else if (s[3].name == "wet") {
+        t = control(fx + "wet", -1, 0, 1, 0);
+      } else {
+        return {};
+      }
+      t.index = s[2].idx;
+      return t;
+    }
     const std::string k = rest(1);
     if (k == "crossfader") return control("mixer.crossfader", -1, 0, 1, 0.5);
     if (k == "headphone.volume") return control("mixer.head_level", -1, 0, 1, 0.8);

@@ -453,6 +453,20 @@ window main size=1280x800 min=960x600 title="@app.title" {
           fader bind="mixer.mic.level" orientation=horizontal color=text bg=panel radius=2
           meter bind="mixer.mic.meter" orientation=horizontal w=48 bg=panel
         }
+        // Effect slot 1 of the master bus: where a controller's beat FX goes with its channel switch on both.
+        row h=20 gap=3 {
+          label text="@mixer.master" font=small color=dim w=48
+          button bind="mixer.master.fx[1].select" font=small bg=panel radius=r flex=3 {
+            state hover { bg=hover }
+            state pressed { bg=press }
+          }
+          button bind="mixer.master.fx[1].on" text="@fx.on" font=small bg=panel radius=r w=36 transition=90 {
+            state hover { bg=hover }
+            state pressed { bg=press }
+            state on { bg=accent color=bg }
+          }
+          fader bind="mixer.master.fx[1].wet" orientation=horizontal color=accent bg=panel radius=2 flex=3
+        }
         label text="@mixer.crossfader" font=small color=dim h=12 text_align=center
         fader bind="mixer.crossfader" orientation=horizontal color=accent bg=panel radius=2 h=26
         row h=44 gap=6 {
@@ -509,6 +523,20 @@ window four size=1440x900 min=1100x680 title="@app.title" {
           }
           fader bind="mixer.mic.level" orientation=horizontal color=text bg=panel radius=2
           meter bind="mixer.mic.meter" orientation=horizontal w=48 bg=panel
+        }
+        // Effect slot 1 of the master bus: where a controller's beat FX goes with its channel switch on both.
+        row h=20 gap=3 {
+          label text="@mixer.master" font=small color=dim w=48
+          button bind="mixer.master.fx[1].select" font=small bg=panel radius=r flex=3 {
+            state hover { bg=hover }
+            state pressed { bg=press }
+          }
+          button bind="mixer.master.fx[1].on" text="@fx.on" font=small bg=panel radius=r w=36 transition=90 {
+            state hover { bg=hover }
+            state pressed { bg=press }
+            state on { bg=accent color=bg }
+          }
+          fader bind="mixer.master.fx[1].wet" orientation=horizontal color=accent bg=panel radius=2 flex=3
         }
         label text="@mixer.crossfader" font=small color=dim h=12 text_align=center
         fader bind="mixer.crossfader" orientation=horizontal color=accent bg=panel radius=2 h=24

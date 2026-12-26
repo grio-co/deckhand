@@ -175,6 +175,12 @@ bool App::read_text(const ui::Target& t, std::string& out) {
     } else return false;
     return true;
   }
+  if (t.type == ui::Target::Type::Control && d < 0 && t.special == ui::Special::FxSelect && t.index >= 0 && t.index < kFxSlots) {
+    const FxSlotView& f = mixer_.fx[t.index];
+    const EffectInfo* fi = effect_info(f.kind);
+    out = fi && f.kind != EffectKind::None ? fi->name : "FX " + std::to_string(t.index + 1);
+    return true;
+  }
   if (deck_ok && t.type == ui::Target::Type::Control) {
     const DeckView& v = views_[d];
     if (n.size() > 6 && n.compare(n.size() - 6, 6, ".tempo") == 0) {

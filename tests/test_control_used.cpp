@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "deckhand/app/controls.hpp"
+#include "skin_view.hpp"
 
 using namespace deckhand;
 
@@ -42,6 +43,16 @@ int main() {
     for (const ControlInfo& info : list) known = known || info.name == name;
     if (!known) {
       std::printf("FAIL op %d gives unknown control '%s'\n", op, name.c_str());
+      ++failures;
+    }
+  }
+  // The master effect row in the skin binds to the same names a controller's commands light up.
+  for (const auto& [binding, want] : {std::pair{"mixer.master.fx[1].select", "mixer.fx1.select"},
+                                      std::pair{"mixer.master.fx[1].on", "mixer.fx1.on"},
+                                      std::pair{"mixer.master.fx[1].wet", "mixer.fx1.wet"}}) {
+    const ui::Target t = ui::map_binding(binding);
+    if (t.type != ui::Target::Type::Control || t.name != want) {
+      std::printf("FAIL binding %s gives '%s', want '%s'\n", binding, t.name.c_str(), want);
       ++failures;
     }
   }
