@@ -60,9 +60,9 @@ Expected for each: pads act as described, and the mode button lights. Report whi
 - Beat FX FX SELECT steps the effect (SHIFT + press steps back); BEAT left / right shorten /
   lengthen the time; ON/OFF toggles it on the assigned channel; LEVEL/DEPTH turns the wet amount.
   DeckHand starts with the beat FX unit on the master bus until the switch is moved once.
-- **Beat FX channel switch.** Positions recorded from a real unit: 1 = deck 1, 2 = deck 2, 1&2 = master. Still to
-  check with the switch on 2 and on 1&2: FX SELECT, BEAT, LEVEL/DEPTH and FX ON (only position 1 was recorded). The
-  mixer's MASTER row shows effects on the master.
+- **Beat FX channel switch.** Positions recorded from a real unit: 1 = deck 1, 2 = deck 2, 1&2 = master. Positions 1
+  and 1&2 confirmed on screen by the owner; still to check: the controls with the switch on 2. The mixer's MASTER row
+  shows effects on the master.
 - MASTER CUE: press, the headphones should switch to the master mix (head mix full master); press again
   restores the previous head mix. The LED note is assumed to be 96 63 too: report if it stays dark.
   Moving the headphone mix knob afterwards takes over. SHIFT + MASTER CUE is not mapped. MIC LEVEL (B6 05/25) is mapped to `mic_level`: turning it should move the microphone channel level once the engine build has the mic commands.
