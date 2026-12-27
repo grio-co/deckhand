@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: platform/ios/build.sh [sim|device] [run]
-# sim: builds for the iOS Simulator (ad-hoc simulator signing is inherent to the sim; no device identity applies)
+# sim: builds for the iOS Simulator, signed with the Apple Development identity (DECKHAND_SIGN_IDENTITY overrides)
 # device: signs with the Apple Development identity from ~/.claude/CLAUDE.md. Requires a provisioning profile
 #         (set DEVELOPMENT_TEAM) -- not verifiable without a physical device.
 set -euo pipefail
@@ -11,7 +11,7 @@ scripts/build-core.sh $([ "$mode" = sim ] && echo sim || echo device)
 OUT="$PWD/build"
 if [ "$mode" = sim ]; then
   xcodebuild -project DeckHand.xcodeproj -scheme DeckHand -configuration Debug -sdk iphonesimulator \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$OUT" CODE_SIGNING_ALLOWED=NO build | tail -n 5
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$OUT" CODE_SIGN_IDENTITY="${DECKHAND_SIGN_IDENTITY:-Apple Development}" CODE_SIGN_STYLE=Manual build
   APP="$OUT/Build/Products/Debug-iphonesimulator/DeckHand.app"
   if [ "${2:-}" = run ]; then
     DEV=${SIM_DEVICE:-$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -o '[0-9A-F-]\{36\}')}
@@ -24,5 +24,5 @@ else
   xcodebuild -project DeckHand.xcodeproj -scheme DeckHand -configuration Debug -sdk iphoneos \
     -destination 'generic/platform=iOS' -derivedDataPath "$OUT" \
     CODE_SIGN_IDENTITY="Apple Development" ${DEVELOPMENT_TEAM:+DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM} \
-    CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates build | tail -n 5
+    CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates build
 fi

@@ -116,7 +116,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         guard let f = core.frame(dt: 1.0 / 60) else { return }
         renderer.draw(frame: f.pointee, in: deck)
         if f.pointee.wants_text_input != deck.isFirstResponder {
-            if f.pointee.wants_text_input { deck.becomeFirstResponder() } else { deck.resignFirstResponder() }
+            _ = f.pointee.wants_text_input ? deck.becomeFirstResponder() : deck.resignFirstResponder()
         }
     }
 

@@ -6,6 +6,8 @@ settings:
     ONLY_ACTIVE_ARCH: NO
     ARCHS: arm64
     CODE_SIGN_STYLE: Manual
+    LM_FILTER_WARNINGS: YES
+    LM_SKIP_METADATA_EXTRACTION: YES
 targets:
   DeckHand:
     type: application
@@ -33,7 +35,7 @@ targets:
       configs:
         Debug:
           CODE_SIGN_IDENTITY[sdk=iphoneos*]: "Apple Development"
-          CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "-"
+          CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "Apple Development"
     info:
       path: Info.plist
       properties:
