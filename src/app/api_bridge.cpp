@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/app/api_bridge.hpp"
 #include "deckhand/app/lighting_bridge.hpp"
 #include "deckhand/core/key_math.hpp"
@@ -1199,7 +1200,7 @@ struct ApiBridge::Impl {
       a->flush_events();
       return Response::ok(queue_json(*a));
     });
-    s.add_route("DELETE", "/v1/queue/entries/{id}", "control", [this, svc](const Request& r) {
+    s.add_route("DELETE", "/v1/queue/entries/{id}", "control", [svc](const Request& r) {
       AutomixService* a = svc();
       std::int64_t id = 0;
       if (!a) return Response::error(503, "automix is not available");
@@ -1207,7 +1208,7 @@ struct ApiBridge::Impl {
       a->flush_events();
       return Response::ok();
     });
-    s.add_route("PATCH", "/v1/queue/entries/{id}", "control", [this, svc](const Request& r) {
+    s.add_route("PATCH", "/v1/queue/entries/{id}", "control", [svc](const Request& r) {
       AutomixService* a = svc();
       std::int64_t id = 0;
       if (!a) return Response::error(503, "automix is not available");
@@ -1233,7 +1234,7 @@ struct ApiBridge::Impl {
       j.set("overrides", points_json(p));
       return Response::ok(std::move(j));
     });
-    s.add_route("POST", "/v1/queue/clear", "control", [this, svc](const Request&) {
+    s.add_route("POST", "/v1/queue/clear", "control", [svc](const Request&) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       a->queue().clear();
@@ -1285,7 +1286,7 @@ struct ApiBridge::Impl {
       j.set("items", std::move(items));
       return Response::ok(std::move(j));
     });
-    s.add_route("GET", "/v1/queue/settings", "read", [this, svc](const Request&) {
+    s.add_route("GET", "/v1/queue/settings", "read", [svc](const Request&) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       const QueuePolicy pol = a->queue().policy();
@@ -1296,7 +1297,7 @@ struct ApiBridge::Impl {
       j.set("endless", settings_json(st)["endless"]);
       return Response::ok(std::move(j));
     });
-    s.add_route("PATCH", "/v1/queue/settings", "control", [this, svc](const Request& r) {
+    s.add_route("PATCH", "/v1/queue/settings", "control", [svc](const Request& r) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       QueuePolicy pol = a->queue().policy();
@@ -1322,7 +1323,7 @@ struct ApiBridge::Impl {
     });
 
     // ---- automix ----
-    s.add_route("GET", "/v1/automix", "read", [this, svc](const Request&) {
+    s.add_route("GET", "/v1/automix", "read", [svc](const Request&) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       Json j = status_json(a->status());
@@ -1339,12 +1340,12 @@ struct ApiBridge::Impl {
       if (!ok) return Response::error(409, error);
       return Response::ok(status_json(a->status()));
     });
-    s.add_route("GET", "/v1/automix/settings", "read", [this, svc](const Request&) {
+    s.add_route("GET", "/v1/automix/settings", "read", [svc](const Request&) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       return Response::ok(settings_json(a->settings()));
     });
-    s.add_route("PATCH", "/v1/automix/settings", "control", [this, svc](const Request& r) {
+    s.add_route("PATCH", "/v1/automix/settings", "control", [svc](const Request& r) {
       AutomixService* a = svc();
       if (!a) return Response::error(503, "automix is not available");
       AutomixSettings st = a->settings();
@@ -2080,7 +2081,7 @@ struct ApiBridge::Impl {
       for (std::size_t i = 0; i < r.body["folders"].size(); ++i) {
         const std::string f = r.body["folders"].at(i).as_string();
         std::error_code ec;
-        if (!absolute_path(f) || !std::filesystem::is_directory(std::filesystem::u8path(f), ec)) return Response::error(400, "every folder must be an existing absolute directory");
+        if (!absolute_path(f) || !std::filesystem::is_directory(deckhand::utf8_path(f), ec)) return Response::error(400, "every folder must be an existing absolute directory");
         o.folders.push_back(f);
       }
       if (r.body.contains("duration_tolerance_ms")) o.duration_tolerance_ms = std::clamp(r.body["duration_tolerance_ms"].as_double(1500), 0.0, 60000.0);
@@ -2118,7 +2119,7 @@ struct ApiBridge::Impl {
       const std::string path = r.body["path"].as_string();
       if (!int_param(r, "id", id)) return Response::error(404, "no such track");
       std::error_code ec;
-      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute file");
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(deckhand::utf8_path(path), ec)) return Response::error(400, "path must be an existing absolute file");
       RelocateResult res;
       {
         std::lock_guard<std::mutex> lock(lib_mutex);
@@ -2137,7 +2138,7 @@ struct ApiBridge::Impl {
       const std::string path = r.body["path"].as_string();
       if (!int_param(r, "id", id)) return Response::error(404, "no such track");
       std::error_code ec;
-      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute file");
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(deckhand::utf8_path(path), ec)) return Response::error(400, "path must be an existing absolute file");
       std::lock_guard<std::mutex> lock(lib_mutex);
       if (!lib.track(id)) return Response::error(404, "no such track");
       return Response::ok(relocate_report_json(lib.relink_siblings(id, path)));
@@ -2196,7 +2197,7 @@ struct ApiBridge::Impl {
       if (b.contains("music_folder")) {
         std::error_code ec;
         const std::string f = b["music_folder"].as_string();
-        if (!b["music_folder"].is_string() || (!f.empty() && (!absolute_path(f) || !std::filesystem::is_directory(std::filesystem::u8path(f), ec))))
+        if (!b["music_folder"].is_string() || (!f.empty() && (!absolute_path(f) || !std::filesystem::is_directory(deckhand::utf8_path(f), ec))))
           return Response::error(400, "music_folder must be an existing absolute directory, or \"\" for no import");
       }
       std::vector<std::int64_t> ids;
@@ -2452,7 +2453,7 @@ struct ApiBridge::Impl {
       if (!c) return bad;
       std::error_code ec;
       const std::string path = r.body["path"].as_string();
-      if (!absolute_path(path) || !std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return Response::error(400, "path must be an existing absolute WAV file");
+      if (!absolute_path(path) || !std::filesystem::is_regular_file(deckhand::utf8_path(path), ec)) return Response::error(400, "path must be an existing absolute WAV file");
       std::string error;
       if (!c->load(path, error)) return Response::error(409, error);
       return Response::ok(capture_status_json(*c));
@@ -2593,7 +2594,7 @@ struct ApiBridge::Impl {
       const std::string dir = r.body["dir"].as_string();
       if (!absolute_path(dir)) return Response::error(400, "dir must be an absolute folder (it is created when missing)");
       std::error_code ec;
-      if (std::filesystem::exists(std::filesystem::u8path(dir), ec) && !std::filesystem::is_directory(std::filesystem::u8path(dir), ec)) return Response::error(400, "dir is a file");
+      if (std::filesystem::exists(deckhand::utf8_path(dir), ec) && !std::filesystem::is_directory(deckhand::utf8_path(dir), ec)) return Response::error(400, "dir is a file");
       const auto res = c->export_pieces(dir, es, r.body["contiguous"].as_bool(false), error);
       if (res.empty()) return Response::error(409, error.empty() ? "nothing to export" : error);
       Json items = Json::array();
@@ -2698,7 +2699,7 @@ struct ApiBridge::Impl {
   // ---- video decks (docs/VIDEO.md): settings, output window, track-to-clip links, clips on decks ----
   static bool video_file_exists(const std::string& p) {
     std::error_code ec;
-    return std::filesystem::is_regular_file(std::filesystem::u8path(p), ec);
+    return std::filesystem::is_regular_file(deckhand::utf8_path(p), ec);
   }
   static Json video_clip_json(int deck, const VideoService::Clip& c) {
     Json j = Json::object();
@@ -2762,13 +2763,13 @@ struct ApiBridge::Impl {
       if (!v) bad = Response::error(404, "video decks are not available");
       return v;
     };
-    s.add_route("GET", "/v1/video/settings", "read", [this, svc](const Request&) {
+    s.add_route("GET", "/v1/video/settings", "read", [svc](const Request&) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
       return Response::ok(video_json(*v));
     });
-    s.add_route("PUT", "/v1/video/settings", "control", [this, svc](const Request& r) {
+    s.add_route("PUT", "/v1/video/settings", "control", [svc](const Request& r) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2798,7 +2799,7 @@ struct ApiBridge::Impl {
       if (!v->apply_settings(st, error)) return Response::error(400, error);
       return Response::ok(video_json(*v));
     });
-    s.add_route("POST", "/v1/video/output/open", "control", [this, svc](const Request&) {
+    s.add_route("POST", "/v1/video/output/open", "control", [svc](const Request&) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2806,7 +2807,7 @@ struct ApiBridge::Impl {
       if (!v->output_open(error)) return Response::error(409, error);
       return Response::ok(video_json(*v));
     });
-    s.add_route("POST", "/v1/video/output/fullscreen", "control", [this, svc](const Request& r) {
+    s.add_route("POST", "/v1/video/output/fullscreen", "control", [svc](const Request& r) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2816,7 +2817,7 @@ struct ApiBridge::Impl {
       if (!v->output_set_fullscreen(on, error)) return Response::error(409, error);
       return Response::ok(video_json(*v));
     });
-    s.add_route("GET", "/v1/video/links", "read", [this, svc](const Request&) {
+    s.add_route("GET", "/v1/video/links", "read", [svc](const Request&) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2857,7 +2858,7 @@ struct ApiBridge::Impl {
       v->find_link(id, l);
       return Response::ok(video_link_json(l));
     });
-    s.add_route("DELETE", "/v1/video/links/{track_id}", "library:write", [this, svc](const Request& r) {
+    s.add_route("DELETE", "/v1/video/links/{track_id}", "library:write", [svc](const Request& r) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2867,7 +2868,7 @@ struct ApiBridge::Impl {
       ok.status = 204;
       return ok;
     });
-    s.add_route("POST", "/v1/decks/{deck}/video/load", "control", [this, svc](const Request& r) {
+    s.add_route("POST", "/v1/decks/{deck}/video/load", "control", [svc](const Request& r) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -2887,7 +2888,7 @@ struct ApiBridge::Impl {
       }
       return Response::ok(video_clip_json(static_cast<int>(deck - 1), v->clip(static_cast<int>(deck - 1))));
     });
-    s.add_route("DELETE", "/v1/decks/{deck}/video", "control", [this, svc](const Request& r) {
+    s.add_route("DELETE", "/v1/decks/{deck}/video", "control", [svc](const Request& r) {
       Response bad;
       VideoService* v = svc(bad);
       if (!v) return bad;
@@ -4579,7 +4580,7 @@ struct ApiBridge::Impl {
       j.set("summary", std::move(sum));
       return j;
     };
-    s.add_route("GET", "/v1/library/shared-playlists", "library:read", [this, shared_config](const Request& r) {
+    s.add_route("GET", "/v1/library/shared-playlists", "library:read", [shared_config](const Request& r) {
       sync::SharedConfig cfg;
       std::string error;
       if (!shared_config(Json::object(), r.query.count("folder") ? r.query.at("folder") : std::string(), cfg, error)) return Response::error(400, error);
@@ -5018,7 +5019,7 @@ struct ApiBridge::Impl {
     });
 
     // ---- the stick itself: pre-gig check, dated backup of its library, restore (docs/EXPORT.md) ----
-    s.add_route("POST", "/v1/export/verify_device", "export", [this](const Request& r) {
+    s.add_route("POST", "/v1/export/verify_device", "export", [](const Request& r) {
       const std::string path = r.body["path"].as_string();
       if (path.empty() || path[0] != '/') return Response::error(400, "path must be the absolute path of the stick");
       usbexport::VerifyOptions vo;

@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/plugins/preset.hpp"
 
 #include <algorithm>
@@ -54,7 +55,7 @@ bool fail(std::string* err, const char* m) {
   return false;
 }
 
-fs::path to_path(const std::string& s) { return fs::u8path(s); }
+fs::path to_path(const std::string& s) { return deckhand::utf8_path(s); }
 std::string u8(const fs::path& p) {
   const auto s = p.u8string();
   return std::string(s.begin(), s.end());

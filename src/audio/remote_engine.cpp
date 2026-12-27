@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/remote_engine.hpp"
 
 #include <algorithm>
@@ -163,7 +164,7 @@ bool RemoteEngine::establish(std::string& error, bool allow_spawn, bool& spawned
     args.push_back("--exit-unattached");
     args.push_back(std::to_string(opt_.start_wait_s + 15));
     std::error_code rm_ec;
-    std::filesystem::remove(std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon", rm_ec);  // a note from an earlier run
+    std::filesystem::remove(deckhand::utf8_path(opt_.data_dir) / "deckhand-engine.abandon", rm_ec);  // a note from an earlier run
     std::uint32_t child = 0;
     if (!spawn_detached(helper, args, opt_.data_dir + "/deckhand-engine.out", child, error)) return false;
     spawned = true;
@@ -204,7 +205,7 @@ bool RemoteEngine::establish(std::string& error, bool allow_spawn, bool& spawned
       if (error.empty()) {
         error = "the engine did not start in time";
         // Tell the late helper to go: it checks for this note once it runs, and also leaves by itself (see above).
-        const std::filesystem::path note = std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon";
+        const std::filesystem::path note = deckhand::utf8_path(opt_.data_dir) / "deckhand-engine.abandon";
         std::ofstream(note, std::ios::binary | std::ios::trunc) << child;  // closed at the end of the statement
       }
       return false;

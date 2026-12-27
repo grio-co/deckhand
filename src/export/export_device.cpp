@@ -341,7 +341,7 @@ std::vector<BackupInfo> list_device_backups(const std::string& backup_dir) {
   if (!fs::is_directory(backup_dir, ec)) return out;
   for (auto it = fs::directory_iterator(backup_dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
     const std::string name = it->path().filename().string();
-    if (!it->is_directory(ec) || name.rfind("DeckHand-device-", 0) != 0 || name.size() > 4 && name.substr(name.size() - 6) == ".dhtmp") continue;
+    if (!it->is_directory(ec) || name.rfind("DeckHand-device-", 0) != 0 || (name.size() > 4 && name.substr(name.size() - 6) == ".dhtmp")) continue;
     BackupInfo b;
     b.path = it->path().string();
     b.name = name;

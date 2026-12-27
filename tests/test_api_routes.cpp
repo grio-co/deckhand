@@ -22,6 +22,7 @@
 #include <mutex>
 
 #include "check.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/api/auth.hpp"
 #include "deckhand/api/json.hpp"
 #include "deckhand/api/test_client.hpp"
@@ -920,7 +921,7 @@ void test_capture(StubHost& host, const fs::path& dir) {
   h = ok("POST", "/v1/capture/start", "/v1/capture/start", "{\"name\":\"side-a\",\"format\":\"pcm16\"}", 200);
   CHECK(h.json()["state"].as_string() == "recording" && h.json()["sample_rate"].as_int() == 44100);
   const std::string rec_path = h.json()["path"].as_string();
-  CHECK(fs::exists(fs::u8path(rec_path)));
+  CHECK(fs::exists(deckhand::utf8_path(rec_path)));
   fails("POST", "/v1/capture/start", "/v1/capture/start", "{}", 409);  // already recording
   fails("POST", "/v1/capture/load", "/v1/capture/load", "{\"path\":\"" + jesc(rec_path) + "\"}", 409);
   std::uint64_t fed = 0;
@@ -1019,16 +1020,16 @@ void test_capture(StubHost& host, const fs::path& dir) {
   std::int64_t tid = 0;
   {
     Library lib2((dir / "library.db").string());
-    tid = add(lib2, fs::u8path(rec_path), "Rec");
+    tid = add(lib2, deckhand::utf8_path(rec_path), "Rec");
   }
   CHECK(tid > 0);
   const fs::path edit = dir / "edited.wav";
   h = ok("POST", "/v1/library/tracks/{id}/export-edit", "/v1/library/tracks/" + std::to_string(tid) + "/export-edit",
          "{\"out\":\"" + edit.generic_string() + "\",\"start\":1,\"end\":3,\"cleanup\":{\"fade_in_ms\":50,\"fade_out_ms\":50}}", 200);
   CHECK(h.json()["ok"].as_bool() && h.json()["frames"].as_int() > 80000 && h.json()["frames"].as_int() < 96000 && fs::exists(edit));
-  const auto source_size = fs::file_size(fs::u8path(rec_path));
+  const auto source_size = fs::file_size(deckhand::utf8_path(rec_path));
   fails("POST", "/v1/library/tracks/{id}/export-edit", "/v1/library/tracks/" + std::to_string(tid) + "/export-edit", "{\"out\":\"" + jesc(rec_path) + "\"}", 409);  // never over the original
-  CHECK(fs::file_size(fs::u8path(rec_path)) == source_size);
+  CHECK(fs::file_size(deckhand::utf8_path(rec_path)) == source_size);
   fails("POST", "/v1/library/tracks/{id}/export-edit", "/v1/library/tracks/" + std::to_string(tid) + "/export-edit", "{\"out\":\"" + edit.generic_string() + "\"}", 409);  // not over another file
   fails("POST", "/v1/library/tracks/{id}/export-edit", "/v1/library/tracks/" + std::to_string(tid) + "/export-edit", "{\"out\":\"x.wav\"}", 400);
   fails("POST", "/v1/library/tracks/{id}/export-edit", "/v1/library/tracks/" + std::to_string(tid) + "/export-edit", "{\"out\":\"" + (dir / "e2.wav").generic_string() + "\",\"start\":5,\"end\":2}", 400);

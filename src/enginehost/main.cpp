@@ -34,6 +34,7 @@
 #include <set>
 #include <thread>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
@@ -641,7 +642,7 @@ void Host::service_main() {
 // One that a UI attached to once is never touched: audio and controllers must survive a UI that crashed or restarts.
 void Host::leave_if_abandoned(std::uint64_t now) {
   if (attached_once_.load() || quit_.load()) return;
-  const std::filesystem::path file = std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon";
+  const std::filesystem::path file = deckhand::utf8_path(opt_.data_dir) / "deckhand-engine.abandon";
   bool told = false;
   {
     std::ifstream f(file, std::ios::binary);  // closed before the file is removed below
@@ -919,7 +920,7 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       const std::string path = rd.str();
       std::string error;
       bool ok = rd.ok() && deck < kMaxDecks && !path.empty() && path.size() <= 1024 && path.find('\0') == std::string::npos;
-      const std::filesystem::path p = std::filesystem::u8path(path);
+      const std::filesystem::path p = deckhand::utf8_path(path);
       ok = ok && p.extension() == ".dhstems";  // only stem cache files, whatever the UI asks for
       if (ok) ok = engine_.stems_attach(deck, track_id, path, error);
       else if (error.empty()) error = "bad request";

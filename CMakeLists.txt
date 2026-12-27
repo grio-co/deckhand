@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.25)
 project(DeckHand VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(POLICY CMP0156)
+  cmake_policy(SET CMP0156 NEW)  # list each static library once on the link line (Apple's linker warns otherwise)
+endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -166,6 +169,7 @@ endif()
 
 add_library(dh_miniaudio STATIC third_party/miniaudio/miniaudio_impl.c)
 target_include_directories(dh_miniaudio SYSTEM PUBLIC third_party/miniaudio)
+include_directories(src/core/include)  # header-only basics (UTF-8 paths, the protocol model), usable everywhere
 target_compile_definitions(dh_miniaudio PUBLIC MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION
   MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE)
 target_compile_options(dh_miniaudio PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)

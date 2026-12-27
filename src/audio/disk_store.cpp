@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/track_storage.hpp"
 #include "deckhand/log/log.hpp"
 
@@ -252,7 +253,7 @@ struct DiskArray::FileImpl {
   void close_and_remove(const std::string& path) {
     if (!path.empty()) {
       std::error_code ec;
-      fs::remove(fs::u8path(path), ec);  // unlink first: the open descriptor stays valid until closed
+      fs::remove(deckhand::utf8_path(path), ec);  // unlink first: the open descriptor stays valid until closed
     }
     if (fd >= 0) close(fd);
     fd = -1;
@@ -262,12 +263,12 @@ struct DiskArray::FileImpl {
 
 bool DiskArray::open_file(const std::string& dir, std::string& error) {
   std::error_code ec;
-  fs::create_directories(fs::u8path(dir), ec);
+  fs::create_directories(deckhand::utf8_path(dir), ec);
   if (ec) {
     error = "cannot create the cache folder: " + ec.message();
     return false;
   }
-  const fs::path p = fs::u8path(dir) / (std::string(kPrefix) + std::to_string(pid_now()) + "-" + std::to_string(serial_) + ".cache");
+  const fs::path p = deckhand::utf8_path(dir) / (std::string(kPrefix) + std::to_string(pid_now()) + "-" + std::to_string(serial_) + ".cache");
   path_ = path_u8(p);
   file_ = std::make_unique<FileImpl>();
 #if defined(_WIN32)
@@ -413,8 +414,8 @@ std::shared_ptr<DiskArray> DiskArray::create(std::uint32_t frame_bytes, std::int
     return nullptr;
   }
   std::error_code ec;
-  fs::create_directories(fs::u8path(cfg.cache_dir), ec);
-  const auto sp = fs::space(fs::u8path(cfg.cache_dir), ec);
+  fs::create_directories(deckhand::utf8_path(cfg.cache_dir), ec);
+  const auto sp = fs::space(deckhand::utf8_path(cfg.cache_dir), ec);
   if (!ec && sp.available < a->file_bytes_ + (256ull << 20)) {
     error = "not enough free disk space for the cache file";
     note_fallback(error);
@@ -590,7 +591,7 @@ std::size_t sweep_stale(const std::string& dir) {
   std::size_t removed = 0;
   std::error_code ec;
   if (dir.empty()) return 0;
-  for (fs::directory_iterator it(fs::u8path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+  for (fs::directory_iterator it(deckhand::utf8_path(dir), ec), end; !ec && it != end; it.increment(ec)) {
     const std::string name = path_u8(it->path().filename());
     if (name.compare(0, std::strlen(kPrefix), kPrefix) != 0 || name.size() < 6 || name.substr(name.size() - 6) != ".cache") continue;
     const std::size_t a = std::strlen(kPrefix), b = name.find('-', a);

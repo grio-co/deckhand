@@ -930,7 +930,7 @@ std::string take_backup(Dev& d) {
 void test_restored_backup() {
   Scenario s("restore");
   Dev& a = s.add("A");
-  Dev& b = s.add("B");
+  s.add("B");  // the third library only takes part in the sync
   add_track(a, 1, "One");
   add_track(a, 2, "Two");
   sync_all(s);

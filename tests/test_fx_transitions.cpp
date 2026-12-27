@@ -80,14 +80,6 @@ double crossings_per_s(const std::vector<float>& b, double from_s, double to_s) 
 std::unique_ptr<LoadedTrack> sine_track(double hz, double s = 30, double bpm = 120) {
   return make_track(s, [=](std::uint64_t i) { return 0.5f * static_cast<float>(std::sin(2 * kPi * hz * static_cast<double>(i) / kSr)); }, bpm);
 }
-// First sample at or after `from` (frames) whose magnitude is above `thr`.
-std::size_t peak_near(const std::vector<float>& o, std::size_t centre, std::size_t radius, float& v) {
-  std::size_t best = centre;
-  v = 0;
-  for (std::size_t i = centre > radius ? centre - radius : 0; i < std::min(o.size() / kCh, centre + radius); ++i)
-    if (std::fabs(o[i * kCh]) > v) v = std::fabs(o[i * kCh]), best = i;
-  return best;
-}
 
 
 double rms_ch(const std::vector<float>& b, int ch, double from_s, double to_s) {

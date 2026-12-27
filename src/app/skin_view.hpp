@@ -170,7 +170,6 @@ class SkinView {
   int hot_ = -1, active_ = -1;
   float drag_y_ = 0, drag_x_ = 0;
   double drag_start_ = 0;
-  bool drag_moved_ = false;
   double last_now_ = 0;
 };
 

@@ -425,7 +425,6 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
 
 // ---- columns panel ---------------------------------------------------------------------------------------------------------
 void App::draw_columns_panel(const Rect& m) {
-  const ui::Theme& th = theme_;
   float y = m.y + 46;
   const float x = m.x + 18;
   bool changed = false;

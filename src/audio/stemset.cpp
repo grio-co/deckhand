@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/track_storage.hpp"
 #include "deckhand/log/log.hpp"
 #include "disk_store.hpp"
@@ -80,7 +81,7 @@ bool stemset_load_file(const std::string& path, StemSet& out, std::string& error
   namespace fs = std::filesystem;
   std::FILE* f =
 #if defined(_WIN32)
-      _wfopen(fs::u8path(path).c_str(), L"rb");
+      _wfopen(deckhand::utf8_path(path).c_str(), L"rb");
 #else
       std::fopen(path.c_str(), "rb");
 #endif
@@ -107,7 +108,7 @@ bool stemset_load_file(const std::string& path, StemSet& out, std::string& error
   const std::size_t bps = static_cast<std::size_t>(bits / 8);
   const std::uint64_t expect = kHeader + std::uint64_t(kStems) * 2 * frames * bps + kTrailer;
   std::error_code ec;
-  if (fs::file_size(fs::u8path(path), ec) != expect || ec) {
+  if (fs::file_size(deckhand::utf8_path(path), ec) != expect || ec) {
     error = "stem file has the wrong size";
     return false;
   }

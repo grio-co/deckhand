@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/app/capture_service.hpp"
 
 #include <algorithm>
@@ -77,9 +78,9 @@ bool CaptureService::start(const StartArgs& a, std::string& error) {
   for (char& ch : name)
     if (ch == '/' || ch == '\\' || ch == ':') ch = '-';
   std::error_code ec;
-  fs::create_directories(fs::u8path(folder_), ec);
-  fs::path file = fs::u8path(folder_) / fs::u8path(name + ".wav");
-  for (int n = 2; fs::exists(file, ec) && n < 1000; ++n) file = fs::u8path(folder_) / fs::u8path(name + "-" + std::to_string(n) + ".wav");
+  fs::create_directories(deckhand::utf8_path(folder_), ec);
+  fs::path file = deckhand::utf8_path(folder_) / deckhand::utf8_path(name + ".wav");
+  for (int n = 2; fs::exists(file, ec) && n < 1000; ++n) file = deckhand::utf8_path(folder_) / deckhand::utf8_path(name + "-" + std::to_string(n) + ".wav");
   auto session = std::make_unique<CaptureSession>();
   CaptureConfig cfg;
   cfg.path = file.string();
@@ -424,7 +425,7 @@ std::vector<ExportResult> CaptureService::export_pieces(const std::string& dir, 
   WavSource src;
   if (!src.open(path, error)) return {};
   std::error_code ec;
-  fs::create_directories(fs::u8path(dir), ec);
+  fs::create_directories(deckhand::utf8_path(dir), ec);
   return capture::export_pieces(src, ps, tags, dir, s);
 }
 

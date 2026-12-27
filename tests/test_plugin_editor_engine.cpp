@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
 #include "deckhand/audio/plugin_host.hpp"
@@ -88,7 +89,7 @@ double norm_of(const std::string& info, const std::string& name) {
   return std::atof(info.c_str() + n + 7);
 }
 std::string read_all(const std::string& path) {
-  std::ifstream in(fs::u8path(path), std::ios::binary);
+  std::ifstream in(deckhand::utf8_path(path), std::ios::binary);
   std::stringstream ss;
   ss << in.rdbuf();
   return ss.str();
@@ -182,10 +183,10 @@ void test_in_process(const std::string& dir) {
 
   // crash containment: a window that was open when the process died is remembered, and then refused
   {
-    std::ofstream(fs::u8path(marker), std::ios::binary) << kGainId << "\n";
+    std::ofstream(deckhand::utf8_path(marker), std::ios::binary) << kGainId << "\n";
     const auto crashed = plugin_host_editor_recover();
     CHECK(crashed.size() == 1 && crashed[0] == kGainId);
-    CHECK(!fs::exists(fs::u8path(marker)));
+    CHECK(!fs::exists(deckhand::utf8_path(marker)));
     const int again = insert_plugin(e, 2, kGainId, &err);
     CHECK(again > 0);
     CHECK(!op(e, PluginOpKind::EditorOpen, 2, again, nullptr, &err) && contains(err, "crashed"));
@@ -288,7 +289,7 @@ void test_helper(const std::string& dir, const std::string& helper) {
   const int back = eng.fx_chain(0).unit[0].id;
   CHECK(op(eng, PluginOpKind::EditorQuery, 0, back, &data) && contains(data, "\"open\":false"));
   CHECK(!op(eng, PluginOpKind::EditorOpen, 0, back, nullptr, &err) && contains(err, "crashed"));
-  CHECK(fs::exists(fs::u8path(data_dir + "/plugins/plugins.editor.blocklist")));
+  CHECK(fs::exists(deckhand::utf8_path(data_dir + "/plugins/plugins.editor.blocklist")));
   // the plug-in itself still loads and plays (generic parameters keep working)
   CHECK(op(eng, PluginOpKind::Info, 0, back, &data) && contains(data, "\"loaded\":true"));
   eng.shutdown_remote(0);

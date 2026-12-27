@@ -167,7 +167,7 @@ struct TreeItem {
   int depth = 0;
   std::string name;
   int count = 0;
-  std::string path;  // DiskFolder: the directory
+  std::string path{};  // DiskFolder: the directory
 };
 
 inline std::int64_t wall_ms() {

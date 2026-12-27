@@ -216,7 +216,7 @@ void op_arith(OpCtx& c, const NodeProto& n, const Tensor* const* in, int nin) {
   } else throw GraphError(n.op_type + ": unsupported operand type");
 }
 
-void op_pow(OpCtx& c, const NodeProto& n, const Tensor* const* in, int nin) {
+void op_pow(OpCtx& c, const NodeProto&, const Tensor* const* in, int nin) {
   const Tensor& a = need(in, nin, 0, "Pow");
   Tensor b = need(in, nin, 1, "Pow");
   if (a.dt != DType::F32) throw GraphError("Pow: only a float base is supported");

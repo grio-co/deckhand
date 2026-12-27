@@ -1,5 +1,6 @@
 // The recording panel (ui.capture): pick an input, record a side with a level meter, then see the side's envelope with
 // draggable split points, name the tracks, choose the clean-up and export. The work is CaptureService's; this is the view.
+#include "deckhand/core/utf8_path.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -315,7 +316,7 @@ void App::draw_capture_panel(const Rect& m) {
     es.cleanup.click_repair = u.declick;
     es.cleanup.normalise = u.normalise;
     if (u.fades) es.cleanup.fade_in_ms = es.cleanup.fade_out_ms = 20;
-    const std::string stem = std::filesystem::path(std::filesystem::u8path(st.path)).stem().string();
+    const std::string stem = std::filesystem::path(deckhand::utf8_path(st.path)).stem().string();
     const std::string dir = capture_->folder() + "/" + stem + "-tracks";
     std::string e;
     const auto res = capture_->export_pieces(dir, es, false, e);

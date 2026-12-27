@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/app/plugin_service.hpp"
 
 #include <filesystem>
@@ -93,7 +94,7 @@ void PluginService::run(bool force) {
     dir = dir_;
   }
   std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  std::filesystem::create_directories(deckhand::utf8_path(dir), ec);
   plugins::PluginCatalog cat(dir + "/plugins.cache");
   if (force) cat.scan();
   else cat.refresh(false);

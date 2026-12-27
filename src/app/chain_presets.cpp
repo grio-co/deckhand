@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/app/chain_presets.hpp"
 
 #include <algorithm>
@@ -11,7 +12,7 @@ namespace {
 std::mutex g_mx;
 std::string g_dir;
 namespace fs = std::filesystem;
-fs::path file_of(const std::string& clean) { return fs::u8path(g_dir) / fs::u8path(clean + ".json"); }
+fs::path file_of(const std::string& clean) { return deckhand::utf8_path(g_dir) / deckhand::utf8_path(clean + ".json"); }
 }  // namespace
 
 void chain_presets_set_dir(const std::string& dir) {
@@ -46,7 +47,7 @@ std::vector<std::string> chain_presets_list() {
   std::vector<std::string> out;
   if (g_dir.empty()) return out;
   std::error_code ec;
-  for (fs::directory_iterator it(fs::u8path(g_dir), ec), end; !ec && it != end; it.increment(ec)) {
+  for (fs::directory_iterator it(deckhand::utf8_path(g_dir), ec), end; !ec && it != end; it.increment(ec)) {
     std::error_code e2;
     if (!it->is_regular_file(e2) || it->path().extension() != ".json") continue;
     const auto u = it->path().stem().u8string();
@@ -62,7 +63,7 @@ bool chain_preset_save(const std::string& name, const std::string& json, std::st
   std::lock_guard<std::mutex> lk(g_mx);
   if (g_dir.empty()) return error = "no folder for presets", false;
   std::error_code ec;
-  fs::create_directories(fs::u8path(g_dir), ec);
+  fs::create_directories(deckhand::utf8_path(g_dir), ec);
   const fs::path tmp = file_of(clean + ".tmp");
   {
     std::ofstream o(tmp, std::ios::binary | std::ios::trunc);

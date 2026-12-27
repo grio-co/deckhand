@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/plugins/plugin.hpp"
 #include "deckhand/plugins/preset.hpp"
 
@@ -188,13 +189,13 @@ void test_folders(const fs::path& root) {
   CHECK(!fs::exists(ov));
   std::string err;
   const std::string p = preset_save_path(info, "My: Preset?", &err);
-  CHECK(fs::u8path(p) == ov / "My_ Preset_.vstpreset");
+  CHECK(deckhand::utf8_path(p) == ov / "My_ Preset_.vstpreset");
   CHECK(preset_save_path(info, "..", &err).empty() && !err.empty());
   CHECK(preset_save_path(info, "", &err).empty());
   const std::string full = (root / "x" / "plain.dat").string();
-  CHECK(fs::u8path(preset_save_path(info, full, &err)).filename() == "plain.dat.vstpreset");
+  CHECK(deckhand::utf8_path(preset_save_path(info, full, &err)).filename() == "plain.dat.vstpreset");
   info.format = Format::AudioUnit;
-  CHECK(fs::u8path(preset_save_path(info, "A", &err)).extension() == ".aupreset");
+  CHECK(deckhand::utf8_path(preset_save_path(info, "A", &err)).extension() == ".aupreset");
   info.format = Format::Vst3;
   write_bytes(ov / "b.vstpreset", {1});
   write_bytes(ov / "sub" / "a.VSTPRESET", {1});
@@ -304,10 +305,10 @@ void test_files(const PluginInfo& info, const fs::path& root) {
   CHECK(a->set_norm((std::uint32_t)gain, 0.3) && a->set_norm((std::uint32_t)mode, 0.5));
 
   const std::string path = preset_save_path(info, "My Sound", &err);
-  CHECK(fs::u8path(path) == dir / "My Sound.vstpreset");
+  CHECK(deckhand::utf8_path(path) == dir / "My Sound.vstpreset");
   CHECK(a->save_preset_file(path, "My Sound", &err));
-  CHECK(fs::exists(fs::u8path(path)) && !fs::exists(fs::u8path(path + ".tmp")));
-  const Bytes raw = read_bytes(fs::u8path(path));
+  CHECK(fs::exists(deckhand::utf8_path(path)) && !fs::exists(deckhand::utf8_path(path + ".tmp")));
+  const Bytes raw = read_bytes(deckhand::utf8_path(path));
   Vst3PresetFile pf;
   CHECK(vst3_preset_decode(raw.data(), raw.size(), pf, &err));
   CHECK(pf.class_id == kGainHex && pf.component == fixture_comp_state(0.3, 0.5));
@@ -441,8 +442,8 @@ void engine_flow(IEngine& e, const fs::path& dir, bool helper) {
   CHECK(states_close(st1, st2));
 
   // save through the engine: a bare name goes to the (override) preset folder
-  CHECK(op(e, PluginOpKind::PresetSave, 0, a, &data, &err, "Engine Sound") && fs::u8path(data) == dir / "Engine Sound.vstpreset");
-  CHECK(fs::exists(fs::u8path(data)));
+  CHECK(op(e, PluginOpKind::PresetSave, 0, a, &data, &err, "Engine Sound") && deckhand::utf8_path(data) == dir / "Engine Sound.vstpreset");
+  CHECK(fs::exists(deckhand::utf8_path(data)));
   const std::string saved = data;
   CHECK(op(e, PluginOpKind::PresetList, 0, a, &data));
   CHECK(contains(data, "\"extension\":\".vstpreset\"") && contains(data, "\"name\":\"Engine Sound\"") && contains(data, "\"scope\":\"override\""));
@@ -454,8 +455,8 @@ void engine_flow(IEngine& e, const fs::path& dir, bool helper) {
   CHECK(op(e, PluginOpKind::GetState, 0, b, &st2) && st1 == st2);
   // damaged files are refused with a reason; the unit keeps its state
   std::string trunc = (dir / "trunc.vstpreset").string();
-  Bytes full = read_bytes(fs::u8path(saved));
-  write_bytes(fs::u8path(trunc), Bytes(full.begin(), full.begin() + 60));
+  Bytes full = read_bytes(deckhand::utf8_path(saved));
+  write_bytes(deckhand::utf8_path(trunc), Bytes(full.begin(), full.begin() + 60));
   CHECK(!op(e, PluginOpKind::PresetLoad, 0, b, nullptr, &err, trunc) && !err.empty());
   CHECK(!op(e, PluginOpKind::PresetLoad, 0, b, nullptr, &err, (dir / "nothing.vstpreset").string()));
   CHECK(!op(e, PluginOpKind::PresetLoad, 0, b, nullptr, &err, ""));
@@ -507,7 +508,7 @@ void test_helper(const fs::path& root, const std::string& helper) {
   CHECK(op(eng, PluginOpKind::ProgramSelect, 1, c, nullptr, &err, "1"));
   CHECK(op(eng, PluginOpKind::GetState, 1, c, &before));
   const std::string crash_file = (dir / "crash.vstpreset").string();
-  write_bytes(fs::u8path(crash_file), hand_built(kGainHex, fixture_comp_state(0.4242, 0.0), {}, "x"));
+  write_bytes(deckhand::utf8_path(crash_file), hand_built(kGainHex, fixture_comp_state(0.4242, 0.0), {}, "x"));
   eng.snapshot_chains_now();
   const std::uint32_t old_pid = eng.engine_pid();
   CHECK(!op(eng, PluginOpKind::PresetLoad, 1, c, nullptr, &err, crash_file));
@@ -560,9 +561,9 @@ void test_audio_units(const fs::path& root) {
   CHECK(a->set_plain(p0.id, v));
   a->flush_params();
   const std::string path = preset_save_path(delay, "AU Sound", &err);
-  CHECK(fs::u8path(path) == dir / "AU Sound.aupreset");
+  CHECK(deckhand::utf8_path(path) == dir / "AU Sound.aupreset");
   CHECK(a->save_preset_file(path, "AU Sound", &err));
-  const Bytes raw = read_bytes(fs::u8path(path));
+  const Bytes raw = read_bytes(deckhand::utf8_path(path));
   CHECK(raw.size() > 40 && std::memcmp(raw.data(), "<?xml", 5) == 0);  // XML property list
   const std::string body(raw.begin(), raw.end());
   CHECK(contains(body, "<key>name</key>") && contains(body, "AU Sound") && contains(body, "<key>manufacturer</key>"));

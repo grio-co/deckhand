@@ -23,7 +23,7 @@ double time_blocks(bool change, std::uint64_t* hash) {
     if (change) r.e.send(setting(mx::MixerField::EqKillDb, 20.0f + static_cast<float>(i % 40)));
     r.e.render(blk.data(), kBlock);
     if (hash && i % 97 == 0)
-      for (int k = 0; k < kBlock * 2; k += 31) {
+      for (int k = 0; k < static_cast<int>(kBlock) * 2; k += 31) {
         std::uint32_t u;
         std::memcpy(&u, &blk[k], 4);
         h = (h ^ u) * 1099511628211ull;

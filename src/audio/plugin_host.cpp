@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 
 #include <cstdlib>
@@ -66,7 +67,7 @@ bool plugin_host_vet(const std::string& id, plugins::PluginInfo& out, std::strin
   const std::string exe = plugin_host_probe_exe();
   std::lock_guard<std::mutex> lk(g_vet_mx);
   std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  std::filesystem::create_directories(deckhand::utf8_path(dir), ec);
   plugins::PluginCatalog cat(dir + "/plugins.cache");
   if (!exe.empty()) plugins::set_scan_helper(exe);  // VST3 modules that must be loaded to be listed are listed in the helper, not here
   cat.refresh(false);
@@ -80,7 +81,7 @@ bool plugin_host_vet(const std::string& id, plugins::PluginInfo& out, std::strin
   }
   if (!probed_ok(dir, *p)) {
     std::error_code fe;
-    if (exe.empty() || !std::filesystem::exists(std::filesystem::u8path(exe), fe)) return error = "the plug-in probe helper was not found", false;
+    if (exe.empty() || !std::filesystem::exists(deckhand::utf8_path(exe), fe)) return error = "the plug-in probe helper was not found", false;
     const plugins::ProbeResult r = plugins::probe_out_of_process(exe, id, 8000, 48000, 512, p->path);
     if (!r.ok) {
       cat.block(id, r.error);
@@ -110,7 +111,7 @@ std::map<std::string, int> g_ed_open;  // id -> windows open now
 
 std::set<std::string> read_lines(const std::string& path) {
   std::set<std::string> r;
-  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+  std::ifstream in(deckhand::utf8_path(path), std::ios::binary);
   std::string line;
   while (std::getline(in, line)) {
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -121,10 +122,10 @@ std::set<std::string> read_lines(const std::string& path) {
 void write_lines(const std::string& path, const std::set<std::string>& lines) {
   std::error_code ec;
   if (lines.empty()) {
-    std::filesystem::remove(std::filesystem::u8path(path), ec);
+    std::filesystem::remove(deckhand::utf8_path(path), ec);
     return;
   }
-  std::ofstream o(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+  std::ofstream o(deckhand::utf8_path(path), std::ios::binary | std::ios::trunc);
   for (const auto& l : lines) o << l << '\n';
 }
 }  // namespace
@@ -150,7 +151,7 @@ void plugin_host_editor_mark(const std::string& id, bool open) {
   std::set<std::string> now;
   for (const auto& kv : g_ed_open) now.insert(kv.first);
   std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  std::filesystem::create_directories(deckhand::utf8_path(dir), ec);
   write_lines(dir + "/plugins.editor.open", now);
 }
 
@@ -168,7 +169,7 @@ std::vector<std::string> plugin_host_editor_recover() {
   }
   write_lines(dir + "/plugins.editor.blocklist", block);
   std::error_code ec;
-  std::filesystem::remove(std::filesystem::u8path(dir + "/plugins.editor.open"), ec);
+  std::filesystem::remove(deckhand::utf8_path(dir + "/plugins.editor.open"), ec);
   g_ed_open.clear();
   return crashed;
 }
