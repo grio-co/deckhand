@@ -349,7 +349,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
     case Panel::PrepMode: m = {0, 0, std::min(780.0f, w - 24), std::min(560.0f, h - 24)}; title = T("prep.title"); break;
     case Panel::Controller: m = {0, 0, std::min(680.0f, w - 24), std::min(580.0f, h - 24)}; title = T("controller.title"); break;
-    case Panel::Shortcuts: m = {0, 0, std::min(700.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
+    case Panel::Shortcuts: m = {0, 0, std::min(880.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
     case Panel::CueEdit:
       m = {0, 0, std::min(430.0f, w - 24), std::min(250.0f, h - 24)};
       title = cue_edit_slot_ >= 0 ? T("cue.edit_hot", {{"slot", cue_edit_slot_ + 1}}) : T("cue.edit_memory");

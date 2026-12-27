@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- Edit history showed cue, grid and mix point changes as raw stored data; it now names the change. The keyboard
+  shortcuts window is wider so action names are not cut off.
 - Tempo analysis: a track whose off-beat hi-hats register harder than the kick could be read at two thirds of its
   tempo (124 as 82.67), at double speed, or with the grid on the off-beats. Alternative tempos now have to be carried by
   the low band too, and the grid moves onto the kicks. Tested on synthetic patterns only; re-analyse affected tracks.
