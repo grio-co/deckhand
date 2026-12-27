@@ -37,6 +37,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   no longer go to the host's sidebar. A host can read why DeckHand did not start (`DeckHandSession.lastStartError`).
 
 ### Changed
+- Waveforms redrawn: solid nested bass, mid and high bands, one column per screen pixel with a soft outline; phrase bars moved to the bottom edge.
 - OpenSSL: every platform links one pinned version, OpenSSL 3.5.10 (LTS), built from source as static libraries
   (`scripts/openssl.env`, `scripts/build-openssl.sh`, docs/OPENSSL.md) instead of Homebrew's on macOS and the
   distribution's on Linux. On macOS it is built for macOS 14.4, like the embed library, and HTTPS trust comes from the
