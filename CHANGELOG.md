@@ -19,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- Tempo analysis: a track whose off-beat hi-hats register harder than the kick could be read at two thirds of its
+  tempo (124 as 82.67), at double speed, or with the grid on the off-beats. Alternative tempos now have to be carried by
+  the low band too, and the grid moves onto the kicks. Tested on synthetic patterns only; re-analyse affected tracks.
 - DDJ-FLX4: the BEAT FX channel switch now picks the right channel (2 went to the master, 1&2 to deck 2), so the
   effect controls reach deck 2.
 - DDJ-FLX4: the MASTER LEVEL knob sets the master level, so it works when the sound comes from another device.
