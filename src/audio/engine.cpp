@@ -1120,6 +1120,7 @@ struct Engine::Impl {
       case 3: return EffectKind::ColorCrush;
       case 4: return EffectKind::ColorPitch;
       case 5: return EffectKind::ColorSpace;
+      case 6: return EffectKind::ColorSweep;
       default: return EffectKind::None;
     }
   }

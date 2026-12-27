@@ -51,7 +51,7 @@ full control API.
 - Decks: MP3, AAC, FLAC, WAV, AIFF; scrolling three-band waveforms with beat grid; cue, hot cues,
   loops, beat jump, tempo, beat sync, scratch and nudge; key lock and key shift; quantise; slip;
   reverse.
-- Mixer and effects: trim, three-band EQ, filter and five other colour effects, faders,
+- Mixer and effects: trim, three-band EQ, filter and six other colour effects, faders,
   crossfader, master, separate headphone cue bus; three effect slots per channel and on the
   master (14 beat effects); 16-slot sampler.
 - Crash isolation: the audio engine is a separate process that owns the sound device,

@@ -41,7 +41,7 @@ Key sync and stems: `key_sync key_match key_reset stem_mute stem_solo stem_isola
 | `loop_move` | button / rel | moves the loop by `beats=` (signed); rel: `scale=` beats per tick |
 | `loop_exit` `loop_halve` `loop_double` | button | leave / halve / double the loop |
 | `auto_gain` | abs / button | abs: `lo=`..`hi=` dB (default -24..12); button: `value=` dB |
-| `color_fx` | button | `effect=filter\|noise\|dub_echo\|crush\|pitch\|space` sets, or `dir=1\|-1` cycles |
+| `color_fx` | button | `effect=filter\|noise\|dub_echo\|crush\|pitch\|space\|sweep` sets, or `dir=1\|-1` cycles |
 | `fx_select` | button / rel | `effect=<name>` sets, `dir=1\|-1` (default next) or an encoder cycles the effects |
 | `fx_on` | button | toggle (`value=1\|0` sets, `hold=1` momentary) |
 | `fx_wet` `fx_param` | abs / rel | wet/dry and the effect's second parameter; rel: 1 % x `scale=` per tick |

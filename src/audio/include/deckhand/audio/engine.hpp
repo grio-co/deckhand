@@ -187,7 +187,7 @@ enum class StemPresetId : std::int32_t { Reset = 0, Acapella, Instrumental, Drum
 constexpr double kStemRampSeconds = 0.010;  // a full-scale gain change takes this long (mutes never click)
 constexpr float kStemMaxLevel = 1.5f;
 
-enum class ColorFx : std::uint8_t { Filter = 0, Noise, DubEcho, Crush, Pitch, Space, Count };
+enum class ColorFx : std::uint8_t { Filter = 0, Noise, DubEcho, Crush, Pitch, Space, Sweep, Count };
 
 // Effect registry. Every effect is one entry in a table in src/audio/fx.cpp.
 enum class EffectKind : std::uint8_t {
@@ -209,6 +209,9 @@ enum class EffectKind : std::uint8_t {
   BandKill,   // 3-band kill isolator (crossovers 160 Hz / 3.5 kHz, dB-law faders, exact kill): param = low, param2 = mid, param3 = high
   Reverser,   // plays each beat-length slice backwards (one slice late)
   AutoPan,    // beat-synced equal-power auto pan: param = depth, param2 = shape
+  // appended (protocol 16)
+  ColorSweep,   // one-knob sweep: below 0.5 a notch moving down, above it a resonant band-pass moving up; 0.5 = dry
+  LayerFreeze,  // beat-length loop that stacks what plays over it; param = how long layers last, at the top the loop is frozen
   Plugin,         // a hosted third-party effect plug-in (chain units only; id in FxChainEdit::text; parameters via FxChainVerb::Set
               // with field = kFxFieldPluginParam + parameter index, value 0..1). Not counted by effect_count().
   Count

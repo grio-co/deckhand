@@ -113,7 +113,7 @@ Performance
       mute/solo/FX per stem, stem pads on controllers
 - [~] Linked mix points between tracks, used by automix and suggestions (unseen, unheard; synced between devices)
 - [~] Sampler: 16 slots, 8-pattern step sequencer, sample scratch, loop slicing (unheard; steps can play slices)
-- [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan (all unheard)
+- [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan, Sweep, Layer Freeze (all unheard)
 - [ ] Timecode vinyl control (DVS): needs an audio interface with phono inputs to test
 - [x] MIDI learn, custom mappings (`.dhmap`), master output from the computer
 - [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Windows keymap code never run)

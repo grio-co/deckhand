@@ -61,7 +61,7 @@ const Def kDeck[] = {
     {"reverse", Kind::Toggle, Op::Reverse, 0, 1, "0 off, 1 on, none = toggle", "Play backwards"},
     {"loop_move", Kind::Value, Op::LoopMove, -64, 64, "beats, signed", "Move the active loop"},
     {"loop_exit", Kind::Trigger, Op::LoopExit, 0, 1, "none", "Leave the active loop"},
-    {"color_fx", Kind::Value, Op::ColorFx, 0, 5, "0 filter, 1 noise, 2 dub echo, 3 crush, 4 pitch, 5 space", "Effect driven by the filter knob"},
+    {"color_fx", Kind::Value, Op::ColorFx, 0, 6, "0 filter, 1 noise, 2 dub echo, 3 crush, 4 pitch, 5 space, 6 sweep", "Effect driven by the filter knob"},
     {"auto_gain", Kind::Value, Op::AutoGain, -24, 12, "dB", "Loudness trim applied before the channel"},
     {"metronome", Kind::Toggle, Op::Metronome, 0, 1, "0 off, 1 on, none = toggle", "Click on every grid beat, on the headphone bus only"},
 };

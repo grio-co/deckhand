@@ -148,7 +148,8 @@ const Named kEffects[] = {
 };
 const Named kColorFx[] = {{"filter", int(ColorFx::Filter)}, {"noise", int(ColorFx::Noise)},
                           {"dub_echo", int(ColorFx::DubEcho)}, {"crush", int(ColorFx::Crush)},
-                          {"pitch", int(ColorFx::Pitch)}, {"space", int(ColorFx::Space)}};
+                          {"pitch", int(ColorFx::Pitch)}, {"space", int(ColorFx::Space)},
+                          {"sweep", int(ColorFx::Sweep)}};
 
 template <std::size_t N>
 bool lookup(const Named (&table)[N], const std::string& name, int& out) {
