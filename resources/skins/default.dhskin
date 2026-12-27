@@ -597,18 +597,23 @@ template pagebar dummy {
   }
 }
 
+// Two rows: eight buttons in one are cut to "..." on a phone.
 template toolbar dummy {
-  row h=32 gap=3 {
-    use tog bind="app.settings" label="@app.settings" on=accent
-    use tog bind="app.sampler" label="@app.sampler" on=accent
-    use tog bind="app.learn" label="@app.learn" on=accent
-    button bind="app.rec" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3 {
-      state on { bg=bad color=bg }
+  column h=58 gap=2 {
+    row h=28 gap=3 {
+      use tog bind="app.settings" label="@app.settings" on=accent
+      use tog bind="app.sampler" label="@app.sampler" on=accent
+      use tog bind="app.learn" label="@app.learn" on=accent
+      use tog bind="app.export" label="@app.export_usb" on=accent
     }
-    use tog bind="app.export" label="@app.export_usb" on=accent
-    use tog bind="app.layout" label="@app.layout_toggle" on=accent
-    use tog bind="app.shift" label="@touch.shift" on=warn
-    button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3
+    row h=28 gap=3 {
+      button bind="app.rec" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3 {
+        state on { bg=bad color=bg }
+      }
+      use tog bind="app.layout" label="@app.layout_toggle" on=accent
+      use tog bind="app.shift" label="@touch.shift" on=warn
+      button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3
+    }
   }
 }
 
@@ -825,9 +830,24 @@ template phone_lists dummy {
   }
 }
 
+// iPhone portrait has no height for two rows of playlist buttons.
+template phone_lists_tall dummy {
+  column gap=3 {
+    tree bind="browser.tree" text="@browser.collection" bg=panel radius=r font=ui color=text
+    row h=30 gap=2 {
+      use tog bind="browser.playlist.add_list" label="@playlist.add_list" on=accent
+      use tog bind="browser.playlist.add_folder" label="@playlist.add_folder" on=accent
+      use tog bind="browser.playlist.add_smart" label="@playlist.add_smart" on=accent
+      use tog bind="browser.playlist.rename" label="@playlist.rename" on=accent
+      use tog bind="browser.playlist.delete" label="@playlist.delete" on=bad
+      use tog bind="browser.playlist.share" label="@playlist.share" on=accent
+    }
+  }
+}
+
 window phone size=760x380 min=560x300 title="@app.title" {
   column bg=bg pad=3 gap=3 {
-    row h=40 gap=8 {
+    row h=58 gap=8 {
       use pagebar dummy=1
       use toolbar dummy=1
     }
@@ -926,8 +946,8 @@ window phone_tall size=400x780 min=320x520 title="@app.title" {
       }
     }
     column gap=4 show="app.page.library" {
-      column h=200 {
-        use phone_lists dummy=1
+      column h=120 {
+        use phone_lists_tall dummy=1
       }
       use phone_library dummy=1
     }
