@@ -501,7 +501,7 @@ void test_remote(const std::string& helper) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int, char** argv) {
   test_math();
   std::printf("key math ok\n");
   test_engine();

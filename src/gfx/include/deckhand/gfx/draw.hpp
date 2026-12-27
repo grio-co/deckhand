@@ -50,6 +50,8 @@ class DrawList {
   void pop_clip();
 
   void rect(float x, float y, float w, float h, Color c);
+  // A rectangle shaded from `top` to `bottom` (alpha is interpolated too).
+  void vgradient(float x, float y, float w, float h, Color top, Color bottom);
   void outline(float x, float y, float w, float h, Color c, float thickness = 1);
   void triangle(float x0, float y0, float x1, float y1, float x2, float y2, Color c);
   // Additive shape helpers (all in points). Radii are clamped to half the shorter side.

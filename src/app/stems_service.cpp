@@ -213,7 +213,7 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
   queue_ = std::make_unique<stems::StemQueue>(
       cache_, m.id, [m](std::string* err) { return stems::open_model(m, 2, err); }, stems::QueueOptions{});
   queue_->set_on_change([this](const stems::JobInfo& j) { job_changed(j); });
-  apply_pause();
+  apply_pause_locked();
   return true;
 }
 
@@ -288,6 +288,10 @@ void StemService::resume() {
 
 void StemService::apply_pause() {
   std::lock_guard<std::mutex> lock(mu_);
+  apply_pause_locked();
+}
+
+void StemService::apply_pause_locked() {  // mu_ held
   if (!queue_) return;
   if (user_paused_ || auto_paused_) queue_->pause();
   else queue_->resume();

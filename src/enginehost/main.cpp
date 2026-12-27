@@ -12,6 +12,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <map>
+#include <chrono>
 #include <windows.h>
 #else
 #include <signal.h>
@@ -32,6 +34,7 @@
 #include <set>
 #include <thread>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
@@ -112,12 +115,36 @@ class Host final : public ControlSink {
   void run();
 
   // ControlSink: the hub drives the engine directly; browsing is the UI's business.
-  void command(const Command& c) override { engine_.send(c); }
+  void command(const Command& c) override {
+    engine_.send(c);
+    control_used(c);
+  }
   void browse(int steps) override { ui_event(kEvBrowseSteps, steps, 0); }
   void browse_press() override { ui_event(kEvBrowsePress, 0, 0); }
   void load_selected(int deck) override { ui_event(kEvLoadSelected, 0, deck); }
 
  private:
+  // Tells the screen which control was used, so it can light up. A turning knob sends a stream of messages: at most one
+  // event per control each 100 ms. Jog movement is left out (the platter already turns on screen).
+  void control_used(const Command& c) {
+    if (c.op == Op::JogTurn || c.op == Op::JogTouch || !ui_alive_.load()) return;
+    const std::uint32_t key = static_cast<std::uint32_t>(c.op) << 24 | static_cast<std::uint32_t>(c.deck) << 16 |
+                              (static_cast<std::uint32_t>(c.i) & 0xFFFF);
+    const auto now = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lock(used_mutex_);
+      auto& last = used_[key];
+      if (now - last < std::chrono::milliseconds(100)) return;
+      last = now;
+    }
+    WireEvent e;
+    e.kind = kEvControlUsed;
+    e.slot = static_cast<std::int32_t>(c.op);
+    e.deck = c.deck;
+    e.pad = static_cast<std::uint32_t>(c.i);
+    push_event(e);
+  }
+
   void ui_event(std::uint32_t kind, int slot, int deck) {
     if (!ui_alive_.load()) return;  // nobody to ask: ignore, never block
     WireEvent e;
@@ -144,6 +171,7 @@ class Host final : public ControlSink {
   void publish_device();
   void publish_input();
   void publish_hub();
+  void publish_health(std::uint64_t now);
   void hub_tick();
   void leave_if_abandoned(std::uint64_t now);
   bool open_device(OutputConfig cfg, std::string& error);
@@ -163,6 +191,8 @@ class Host final : public ControlSink {
   std::unique_ptr<HidIO> hid_;
 
   std::mutex dev_mutex_, rec_mutex_, event_mutex_, hub_mutex_, input_mutex_, input_pub_mutex_;
+  std::mutex used_mutex_;  // control_used() throttle
+  std::map<std::uint32_t, std::chrono::steady_clock::time_point> used_;
   std::mutex edit_mutex_;  // plug-in windows: units whose plug-in changed a parameter itself since the last event (target, unit id)
   std::set<std::pair<int, int>> edited_;
   std::uint64_t last_edit_event_ns_ = 0;
@@ -175,6 +205,8 @@ class Host final : public ControlSink {
   std::atomic<bool> ui_alive_{false}, stream_on_{false}, input_tap_on_{false};
   UiLiveness liveness_;  // service thread only
   std::uint64_t start_ns_ = 0;
+  EngineHealth health_logged_, health_seen_;     // service thread only: at the last summary line / the last check
+  std::uint64_t health_log_ns_ = 0, health_check_ns_ = 0;
   std::atomic<bool> attached_once_{false};  // some UI attached since this engine started (crash survival: then it never leaves by itself)
   std::atomic<bool> quit_{false}, service_stop_{false}, server_stop_{false}, recheck_{false}, reset_request_{false};
   std::atomic<int> quit_fade_ms_{120};
@@ -502,6 +534,27 @@ void Host::publish_input() {
   sh_->input.write(in);
 }
 
+// Output health for the UI (GET /v1/engine/health) ten times a second, a summary line in the log once a minute, and a
+// warning within a second of any dropout or late callback. Uptime is the engine process's.
+void Host::publish_health(std::uint64_t now) {
+  EngineHealth h = engine_.health();
+  h.uptime_s = static_cast<double>(now - start_ns_) / 1e9;
+  sh_->health.write(health_to_wire(h));
+  if (now - health_check_ns_ >= 1000000000ull) {
+    health_check_ns_ = now;
+    if (h.xruns > health_seen_.xruns || h.late_callbacks > health_seen_.late_callbacks)
+      DH_LOG(Warn, "audio: %llu dropout(s) (xruns) and %llu late callback(s) in the last second (max callback %.0f us, period %.0f us)",
+             static_cast<unsigned long long>(h.xruns - health_seen_.xruns),
+             static_cast<unsigned long long>(h.late_callbacks - health_seen_.late_callbacks), h.callback_max_us, h.period_us);
+    health_seen_ = h;
+  }
+  if (now - health_log_ns_ >= 60000000000ull) {
+    if (health_log_ns_ != 0) DH_LOG(Info, "%s", health_log_line(h, health_logged_).c_str());
+    health_log_ns_ = now;
+    health_logged_ = h;
+  }
+}
+
 void Host::publish_hub() {
   if (!hub_) return;
   std::lock_guard<std::mutex> lock(hub_mutex_);
@@ -538,7 +591,7 @@ void Host::hub_tick() {
 }
 
 void Host::service_main() {
-  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0, last_idle = 0;
+  std::uint64_t last_pub = 0, last_hub = 0, last_hubpub = 0, last_gc = 0, last_idle = 0, last_health = 0;
   constexpr std::uint64_t ms = 1000000ull;
   while (!service_stop_) {
     const std::uint64_t t = now_ns();
@@ -560,6 +613,10 @@ void Host::service_main() {
     if (t - last_gc >= 100 * ms) {
       engine_.collect_garbage();
       last_gc = t;
+    }
+    if (t - last_health >= 100 * ms) {
+      publish_health(t);
+      last_health = t;
     }
     sh_->hdr.engine_heartbeat_ns.store(t, std::memory_order_relaxed);
     const std::uint32_t ui = sh_->hdr.ui_pid.load(std::memory_order_relaxed);
@@ -585,7 +642,7 @@ void Host::service_main() {
 // One that a UI attached to once is never touched: audio and controllers must survive a UI that crashed or restarts.
 void Host::leave_if_abandoned(std::uint64_t now) {
   if (attached_once_.load() || quit_.load()) return;
-  const std::filesystem::path file = std::filesystem::u8path(opt_.data_dir) / "deckhand-engine.abandon";
+  const std::filesystem::path file = deckhand::utf8_path(opt_.data_dir) / "deckhand-engine.abandon";
   bool told = false;
   {
     std::ifstream f(file, std::ios::binary);  // closed before the file is removed below
@@ -863,7 +920,7 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       const std::string path = rd.str();
       std::string error;
       bool ok = rd.ok() && deck < kMaxDecks && !path.empty() && path.size() <= 1024 && path.find('\0') == std::string::npos;
-      const std::filesystem::path p = std::filesystem::u8path(path);
+      const std::filesystem::path p = deckhand::utf8_path(path);
       ok = ok && p.extension() == ".dhstems";  // only stem cache files, whatever the UI asks for
       if (ok) ok = engine_.stems_attach(deck, track_id, path, error);
       else if (error.empty()) error = "bad request";

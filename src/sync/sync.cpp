@@ -903,16 +903,16 @@ struct SyncEngine::Impl {
         ranks.push_back(it == rank.end() ? -1 : it->second);
       }
       const auto keep = lis_keep(ranks);
-      std::vector<std::string> keys;
-      for (const Row* r : list) keys.push_back(st.text('P', pm.l2e[r->id], "pos"));
+      std::vector<std::string> order_keys;
+      for (const Row* r : list) order_keys.push_back(st.text('P', pm.l2e[r->id], "pos"));
       std::vector<std::string> ids;
       for (const Row* r : list) ids.push_back(pm.l2e[r->id]);
-      const auto fresh = plan_keys(keep, keys, ids);
+      const auto fresh = plan_keys(keep, order_keys, ids);
       for (std::size_t i = 0; i < list.size(); ++i)
       {
           const std::string& eid = pm.l2e[list[i]->id];
           const bool back = revived.count(eid) != 0;
-          if (back || !fresh[i].empty()) put('P', eid, "pos", Val::text(fresh[i].empty() ? keys[i] : fresh[i]), back);
+          if (back || !fresh[i].empty()) put('P', eid, "pos", Val::text(fresh[i].empty() ? order_keys[i] : fresh[i]), back);
         }
     }
     capture_entries(pm, maps);
@@ -972,16 +972,16 @@ struct SyncEngine::Impl {
         l2s[i] = j;
         used[static_cast<std::size_t>(j)] = true;
       }
-      std::vector<std::string> eids(live_fp.size()), keys(live_fp.size());
+      std::vector<std::string> eids(live_fp.size()), order_keys(live_fp.size());
       for (std::size_t i = 0; i < live_fp.size(); ++i) {
         if (l2s[i] >= 0) {
           eids[i] = sh[static_cast<std::size_t>(l2s[i])].eid;
-          keys[i] = sh[static_cast<std::size_t>(l2s[i])].pos;
+          order_keys[i] = sh[static_cast<std::size_t>(l2s[i])].pos;
         } else {
           eids[i] = new_eid();
         }
       }
-      const auto fresh = plan_keys(anchor, keys, eids);
+      const auto fresh = plan_keys(anchor, order_keys, eids);
       for (std::size_t i = 0; i < live_fp.size(); ++i) {
         if (l2s[i] < 0) {
           put('E', eids[i], "pl", Val::text(peid));

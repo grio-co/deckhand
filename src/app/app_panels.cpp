@@ -6,6 +6,9 @@
 #include "deckhand/audio/plugin_host.hpp"
 
 #include <cctype>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 #include <cstdlib>
 #include <cstring>
 
@@ -143,6 +146,9 @@ void App::begin_export_menu() {
     for (const char* m : mounts) {
       for (std::filesystem::directory_iterator it(m, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_symlink(ec) || !it->is_directory(ec)) continue;  // the boot volume appears as a link
+#if !defined(_WIN32)
+        if (::access(it->path().c_str(), W_OK) != 0) continue;  // read-only volumes (recovery, disk images) cannot take an export
+#endif
         export_targets_.push_back(it->path().string());
       }
     }
@@ -248,6 +254,10 @@ void App::open_panel(Panel p) {
       f_title_.text = row->title;
       f_artist_.text = row->artist;
       f_key_.text = row->key;
+      f_album_.text = row->album;
+      f_genre_.text = row->genre;
+      f_comment_.text = row->comment;
+      tag_color_ = row->color;
       tag_rating_ = row->rating;
       tag_path_ = row->path;
       if (p == Panel::Relink) {
@@ -331,7 +341,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Settings: m = {0, 0, std::min(640.0f, w - 24), std::min(600.0f, h - 24)}; title = T("settings.title"); break;
     case Panel::Sampler: m = {0, 0, std::min(640.0f, w - 24), std::min(640.0f, h - 24)}; title = T("sampler.title"); break;
     case Panel::Learn: m = {0, 0, std::min(680.0f, w - 24), std::min(540.0f, h - 24)}; title = T("learn.title"); break;
-    case Panel::Tags: m = {0, 0, std::min(520.0f, w - 24), std::min(580.0f, h - 24)}; title = T("tags.title"); break;
+    case Panel::Tags: m = {0, 0, std::min(520.0f, w - 24), std::min(700.0f, h - 24)}; title = T("tags.title"); break;
     case Panel::Relink: m = {0, 0, std::min(560.0f, w - 24), std::min(340.0f, h - 24)}; title = T("relink.title"); break;
     case Panel::Columns: m = {0, 0, std::min(400.0f, w - 24), std::min(496.0f, h - 24)}; title = T("browser.columns_title"); break;
     case Panel::Chain: m = {0, 0, std::min(780.0f, w - 24), std::min(600.0f, h - 24)}; title = T("chain.title"); break;
@@ -349,7 +359,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
     case Panel::PrepMode: m = {0, 0, std::min(780.0f, w - 24), std::min(560.0f, h - 24)}; title = T("prep.title"); break;
     case Panel::Controller: m = {0, 0, std::min(680.0f, w - 24), std::min(580.0f, h - 24)}; title = T("controller.title"); break;
-    case Panel::Shortcuts: m = {0, 0, std::min(700.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
+    case Panel::Shortcuts: m = {0, 0, std::min(880.0f, w - 24), std::min(580.0f, h - 24)}; title = T("keys.title"); break;
     case Panel::CueEdit:
       m = {0, 0, std::min(430.0f, w - 24), std::min(250.0f, h - 24)};
       title = cue_edit_slot_ >= 0 ? T("cue.edit_hot", {{"slot", cue_edit_slot_ + 1}}) : T("cue.edit_memory");
@@ -696,9 +706,9 @@ void App::draw_settings(const Rect& m) {
     }
     y += line;
     for (const char* k : {"keysync.mode", "keysync.fine"}) {
-      const bool on = sv_[k] == "1";
-      if (ui_toggle({x, y, rw, 24}, T(std::string("settings.") + (k[8] == 'm' ? "keysync_compatible" : "keysync_fine")), on)) {
-        sv_[k] = on ? "0" : "1";
+      const bool option_on = sv_[k] == "1";
+      if (ui_toggle({x, y, rw, 24}, T(std::string("settings.") + (k[8] == 'm' ? "keysync_compatible" : "keysync_fine")), option_on)) {
+        sv_[k] = option_on ? "0" : "1";
         save_setting(k, sv_[k]);
         apply_key_sync_settings(*engine_, parse_key_sync_settings(sv_["keysync.mode"], sv_["keysync.fine"], lib_->setting("keysync.limit")));
       }
@@ -1321,17 +1331,28 @@ void App::draw_tags(const Rect& m) {
   const struct {
     const char* label;
     Field* f;
-  } rows[] = {{"tags.title_field", &f_title_}, {"tags.artist", &f_artist_}, {"tags.key", &f_key_}};
+  } rows[] = {{"tags.title_field", &f_title_}, {"tags.artist", &f_artist_}, {"tags.album", &f_album_}, {"tags.genre", &f_genre_}, {"tags.key", &f_key_}, {"tags.comment", &f_comment_}};
   for (const auto& r : rows) {
     dl_.text(x, y + 5, T(r.label), 12, th.dim, Align::Left, lw - 6);
     ui_field({fx, y, fw, 26}, *r.f, "");
-    y += 34;
+    y += 30;
   }
   dl_.text(x, y + 5, T("tags.rating"), 12, th.dim, Align::Left, lw - 6);
   for (int s = 1; s <= 5; ++s) {
     if (ui_button({fx + static_cast<float>(s - 1) * 34, y, 30, 26}, std::to_string(s), s <= tag_rating_, th.warn) ) tag_rating_ = tag_rating_ == s ? s - 1 : s;
   }
-  y += 36;
+  y += 32;
+  dl_.text(x, y + 5, T("tags.colour"), 12, th.dim, Align::Left, lw - 6);
+  const float step = std::min(30.0f, fw / static_cast<float>(kPaletteSize + 1));
+  for (int c = 0; c <= kPaletteSize; ++c) {  // the first swatch is "no colour"
+    const int value = c == 0 ? 0 : static_cast<int>(kPalette[c - 1]);
+    const Rect sw{fx + static_cast<float>(c) * step, y + 3, step - 6, 20};
+    if (value) dl_.rrect(sw.x, sw.y, sw.w, sw.h, 3, rgba((value >> 16) & 255, (value >> 8) & 255, value & 255));
+    else dl_.rrect_outline(sw.x, sw.y, sw.w, sw.h, 3, with_alpha(th.dim, 140), 1);
+    if (tag_color_ == value) dl_.rrect_outline(sw.x - 2, sw.y - 2, sw.w + 4, sw.h + 4, 4, th.text, 2);
+    if (ov_.pressed && sw.contains(ov_.x, ov_.y)) tag_color_ = value;
+  }
+  y += 34;
   const bool exists = std::filesystem::exists(tag_path_);
   dl_.text(x, y + 2, T("tags.file"), 12, th.dim, Align::Left, lw - 6);
   dl_.text(fx, y + 2, skin_->fit(tag_path_, 11, 0, fw), 11, exists ? th.text : th.warn, Align::Left, fw);
@@ -1342,9 +1363,13 @@ void App::draw_tags(const Rect& m) {
     e.title = trim(f_title_.text);
     e.artist = trim(f_artist_.text);
     e.key = trim(f_key_.text);
+    e.album = trim(f_album_.text);
+    e.genre = trim(f_genre_.text);
+    e.comment = trim(f_comment_.text);
     e.rating = tag_rating_;
     if (e.title->empty()) e.title = std::filesystem::path(tag_path_).stem().string();
     lib_->edit_track(edit_track_, e);
+    if (const auto before = lib_->track(edit_track_); before && before->color != tag_color_) lib_->set_track_color(edit_track_, tag_color_);
     rows_dirty_ = true;
     status_note_ = T("tags.saved", {{"title", *e.title}});
     close_panel();

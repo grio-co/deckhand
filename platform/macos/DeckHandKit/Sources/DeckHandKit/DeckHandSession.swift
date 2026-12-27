@@ -1,6 +1,7 @@
 // One running DeckHand (core + view) that a host app can show inline and pop out into its own window.
 // There is a single view: popping out moves it between containers, so nothing restarts and the music keeps playing.
 import AppKit
+import CDeckHand
 import SwiftUI
 
 public final class DeckHandSession: NSObject, NSWindowDelegate {
@@ -11,6 +12,13 @@ public final class DeckHandSession: NSObject, NSWindowDelegate {
 
   private weak var inlineContainer: NSView?
   private var window: NSWindow?
+
+  /// Why the last `init` returned nil, in words for the user (for example that another DeckHand holds the data
+  /// folder). nil when the core gave no reason (Metal missing, say).
+  public static var lastStartError: String? {
+    guard let c = dh_app_last_error(), c.pointee != 0 else { return nil }
+    return String(cString: c)
+  }
 
   /// Returns nil if Metal or the core cannot start.
   public init?(configuration: DeckHandView.Configuration = .init(), frame: CGRect = CGRect(x: 0, y: 0, width: 1200, height: 760)) {

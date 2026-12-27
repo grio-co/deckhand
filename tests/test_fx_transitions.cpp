@@ -80,14 +80,6 @@ double crossings_per_s(const std::vector<float>& b, double from_s, double to_s) 
 std::unique_ptr<LoadedTrack> sine_track(double hz, double s = 30, double bpm = 120) {
   return make_track(s, [=](std::uint64_t i) { return 0.5f * static_cast<float>(std::sin(2 * kPi * hz * static_cast<double>(i) / kSr)); }, bpm);
 }
-// First sample at or after `from` (frames) whose magnitude is above `thr`.
-std::size_t peak_near(const std::vector<float>& o, std::size_t centre, std::size_t radius, float& v) {
-  std::size_t best = centre;
-  v = 0;
-  for (std::size_t i = centre > radius ? centre - radius : 0; i < std::min(o.size() / kCh, centre + radius); ++i)
-    if (std::fabs(o[i * kCh]) > v) v = std::fabs(o[i * kCh]), best = i;
-  return best;
-}
 
 
 double rms_ch(const std::vector<float>& b, int ch, double from_s, double to_s) {
@@ -279,6 +271,34 @@ void test_reverser() {
 }
 
 // ---- auto pan ----
+void test_sweep_and_layer_freeze() {
+  for (EffectKind k : {EffectKind::ColorSweep, EffectKind::LayerFreeze}) CHECK(effect_from_slug(effect_slug(k)) == k);
+  CHECK(effect_info(EffectKind::ColorSweep)->colour && !effect_info(EffectKind::LayerFreeze)->colour);
+  // Sweep on the filter knob: centre leaves a 100 Hz tone alone, fully right (band-pass near 8 kHz) removes it.
+  {
+    auto e = playing(sine_track(100));
+    e->send(cmd(Op::ColorFx, 0, 0, static_cast<int>(ColorFx::Sweep)));
+    const double open = rms(run(*e, 0.5), 0.2, 0.5);
+    e->send(cmd(Op::Filter, 0, 1.0f));
+    const auto o = run(*e, 0.5);
+    CHECK(finite(o) && open > 0.05 && rms(o, 0.2, 0.5) < open * 0.1);
+  }
+  // Layer freeze at the top: after one captured beat the loop keeps sounding once the source has gone quiet.
+  {
+    auto e = playing(make_track(30, [](std::uint64_t i) {
+      return i < static_cast<std::uint64_t>(kSr) ? 0.3f * static_cast<float>(std::sin(2 * kPi * 440 * static_cast<double>(i) / kSr)) : 0.0f;
+    }));
+    const int id = e->fx_insert(0, EffectKind::LayerFreeze, -1, false);
+    e->fx_set(0, id, FxField::Param, 1.0);
+    e->fx_set(0, id, FxField::On, 1);
+    const auto o = run(*e, 3.0);
+    CHECK(finite(o) && rms(o, 2.0, 3.0) > 0.05);
+    e->fx_set(0, id, FxField::On, 0);
+    const auto off = run(*e, 0.5);
+    CHECK(rms(off, 0.3, 0.5) < 1e-3);
+  }
+}
+
 void test_auto_pan() {
   const double bpm = 120, beat = 0.5;
   auto make = [&](float depth) {
@@ -351,6 +371,7 @@ int main() {
   test_band_kill();
   test_reverser();
   test_auto_pan();
+  test_sweep_and_layer_freeze();
   test_silence_and_clicks();
   test_beat_position_continuity();
   std::printf("fx transitions ok\n");

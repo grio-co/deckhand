@@ -430,10 +430,10 @@ class MockObs {
     }
     return true;
   }
-  bool recv_msg(int fd, WsParser& p, WsMessage* m) {
+  bool recv_msg(int fd, WsParser& p, WsMessage* msg) {
     char buf[4096];
     while (!stop_) {
-      if (p.next(m)) return true;
+      if (p.next(msg)) return true;
       if (p.failed()) return false;
       const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
       if (n == 0) return false;
@@ -491,9 +491,9 @@ class MockObs {
     if (!send_ws(fd, WsOpcode::Text, hello.dump())) return;
 
     WsParser parser;
-    WsMessage m;
-    if (!recv_msg(fd, parser, &m)) return;
-    auto ident = Json::parse(m.payload);
+    WsMessage first_msg;
+    if (!recv_msg(fd, parser, &first_msg)) return;
+    auto ident = Json::parse(first_msg.payload);
     if (!ident || (*ident)["op"].as_number() != 1 || (*ident)["d"]["rpcVersion"].as_number() != 1) return;
     const std::string auth = (*ident)["d"]["authentication"].as_string();
     if (with_password_ && auth != kAuth) {
@@ -510,10 +510,10 @@ class MockObs {
     }
     send_ws(fd, WsOpcode::Text, R"({"op":2,"d":{"negotiatedRpcVersion":1}})");
 
-    while (recv_msg(fd, parser, &m)) {
-      if (m.opcode == WsOpcode::Ping) { send_ws(fd, WsOpcode::Pong, m.payload); continue; }
-      if (m.opcode == WsOpcode::Close) return;
-      auto j = Json::parse(m.payload);
+    while (recv_msg(fd, parser, &first_msg)) {
+      if (first_msg.opcode == WsOpcode::Ping) { send_ws(fd, WsOpcode::Pong, first_msg.payload); continue; }
+      if (first_msg.opcode == WsOpcode::Close) return;
+      auto j = Json::parse(first_msg.payload);
       if (!j || (*j)["op"].as_number() != 6) continue;
       const Json& d = (*j)["d"];
       const std::string type = d["requestType"].as_string();

@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/plugins/editor.hpp"
 #include "deckhand/plugins/preset.hpp"
@@ -237,7 +238,7 @@ bool fx_plugin_preset_save(FxUnit& u, const std::string& name_or_path, std::stri
   if (!u.plug || !u.plug->loaded) return error = "the plug-in is not loaded", false;
   const std::string path = plugins::preset_save_path(u.plug->info, name_or_path, &error);
   if (path.empty()) return false;
-  const auto stem = std::filesystem::u8path(path).stem().u8string();
+  const auto stem = deckhand::utf8_path(path).stem().u8string();
   const std::string name(stem.begin(), stem.end());
   if (!u.plug->eff.instance()->save_preset_file(path, name, &error)) return false;
   written = path;

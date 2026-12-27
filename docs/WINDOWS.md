@@ -25,7 +25,7 @@ the dependencies built for `x86_64-w64-mingw32` into `/opt/win64`, statically. T
 
 | Dependency | Version | Licence | Source of the sources |
 |---|---|---|---|
-| OpenSSL | 3.5.4 | Apache-2.0 | GitHub release, checked against the `.sha256` file the project publishes next to it |
+| OpenSSL | pinned in `scripts/openssl.env` (3.5 LTS) | Apache-2.0 | GitHub release, checked against the SHA-256 pinned in `scripts/openssl.env` (see [OPENSSL.md](OPENSSL.md)) |
 | SQLCipher | 4.20.0 | BSD-3-Clause | vendored in `third_party/sqlcipher` (not fetched by the build), compiled by CMake with FTS5 against OpenSSL's libcrypto |
 
 SQLCipher is the project's own pinned amalgamation (`third_party/sqlcipher/README.md`), the same on every platform and built
@@ -43,7 +43,7 @@ vcpkg (`VCPKG_ROOT`).
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Test -Screenshot
 ```
 
-It installs `openssl` for the `x64-windows-static` triplet, configures with the Visual Studio
+It installs `openssl` for the `x64-windows-static` triplet (vcpkg's version, not the pinned one: CMake warns), configures with the Visual Studio
 generator and the static runtime, builds `Release`, prints SHA-256 sums of the executables, and optionally runs ctest and
 the screenshot.
 

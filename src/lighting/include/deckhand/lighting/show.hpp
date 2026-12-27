@@ -115,8 +115,6 @@ class ShowEngine {
   int pal_n_ = 1;
   std::uint32_t pal_rgb_ = 0xffffffffu;
   int pal_key_ = -2;
-  PaletteMode pal_mode_ = PaletteMode::User;
-  std::size_t pal_cfg_hash_ = 0;
 
   MusicState music_;
   bool have_music_ = false;

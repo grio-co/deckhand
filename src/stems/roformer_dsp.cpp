@@ -19,7 +19,7 @@ struct Fft2048 {
     for (std::size_t i = 0; i < N / 2; ++i) tw[i] = std::polar(1.0, -2 * kPi * double(i) / double(N));
     rev.resize(N);
     unsigned bits = 0;
-    while ((1u << bits) < N) ++bits;
+    while ((std::size_t{1} << bits) < N) ++bits;
     for (unsigned i = 0; i < N; ++i) { unsigned r = 0; for (unsigned b = 0; b < bits; ++b) if (i & (1u << b)) r |= 1u << (bits - 1 - b); rev[i] = r; }
     win.resize(N);
     for (std::size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * kPi * double(i) / double(N));  // periodic Hann

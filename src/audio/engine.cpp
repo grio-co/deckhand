@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 
+#include "deckhand/audio/callback_monitor.hpp"
 #include "deckhand/core/key_math.hpp"
 #include "deckhand/core/spsc.hpp"
 #include "deckhand/log/log.hpp"
@@ -484,6 +485,10 @@ struct Engine::Impl {
   std::uint64_t clock = 0;                       // audio thread: frames rendered before the current chunk
   std::atomic<std::uint64_t> clock_pub{0};
   bool timing_on = false;                        // device mode: record callback timing
+  CallbackMonitor monitor;                       // device callback health (EngineHealth)
+  const std::chrono::steady_clock::time_point born = std::chrono::steady_clock::now();
+  std::atomic<std::uint32_t> test_slow_us{0}, test_slow_every{0};  // tests: provoke slow callbacks
+  std::uint32_t test_slow_n = 0;                 // audio thread
   double off_est = 0;
   bool off_init = false;
   Snapshot<ClockSnap> clock_snap;
@@ -1115,6 +1120,7 @@ struct Engine::Impl {
       case 3: return EffectKind::ColorCrush;
       case 4: return EffectKind::ColorPitch;
       case 5: return EffectKind::ColorSpace;
+      case 6: return EffectKind::ColorSweep;
       default: return EffectKind::None;
     }
   }
@@ -1939,8 +1945,8 @@ struct Engine::Impl {
 
     // Key lock engages for steady forward play away from 1.0 (or with a key shift).
     const double pitch = std::exp2(static_cast<double>(d.key_shift) / 12.0);
-    const double dev = std::fabs(d.tempo_mult - 1.0);
-    const bool away = dev > (d.kl_hot ? 0.0005 : 0.001) || d.key_shift != 0.0f;
+    const double drift = std::fabs(d.tempo_mult - 1.0);
+    const bool away = drift > (d.kl_hot ? 0.0005 : 0.001) || d.key_shift != 0.0f;
     const bool want = d.keylock && steady && target > 0 && away;
     d.kl_hot = want;
     const float w_target = want ? 1.0f : 0.0f;
@@ -1964,9 +1970,9 @@ struct Engine::Impl {
         sg0[k] = d.st_g[k];
         sg1[k] = sg0[k] + std::clamp(tg[k] - sg0[k], -stepg, stepg);
         d.st_g[k] = sg1[k];
-        const float want = chains[fx_target_stem(di, k)].wants_audio() ? 1.0f : 0.0f;
+        const float stem_want = chains[fx_target_stem(di, k)].wants_audio() ? 1.0f : 0.0f;
         sp0[k] = d.st_sep[k];
-        sp1[k] = sp0[k] + std::clamp(want - sp0[k], -static_cast<float>(n) / 256.0f, static_cast<float>(n) / 256.0f);
+        sp1[k] = sp0[k] + std::clamp(stem_want - sp0[k], -static_cast<float>(n) / 256.0f, static_cast<float>(n) / 256.0f);
         d.st_sep[k] = sp1[k];
         sep_k[k] = (sp0[k] > 0 || sp1[k] > 0) && stem_blk;
         any_sep = any_sep || sep_k[k];
@@ -2634,7 +2640,7 @@ struct Engine::Impl {
     g_master_prev = mg1;
     g_head_prev = hg1;
     s_head_mix += (head_mix - s_head_mix) * 0.4f;
-    const float mix = s_head_mix;
+    const float hp_mix = s_head_mix;
     float pl = 0, pr = 0;
     float tap_pre[kChunk * 2], tap_post[kChunk * 2];
     for (int i = 0; i < n; ++i) {
@@ -2652,8 +2658,8 @@ struct Engine::Impl {
       frame[master_ch] = ml;
       frame[master_ch + 1] = mr;
       if (phones_ch >= 0) {
-        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - mix) + master[i * 2] * mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
-        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - mix) + master[i * 2 + 1] * mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
+        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - hp_mix) + master[i * 2] * hp_mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
+        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - hp_mix) + master[i * 2 + 1] * hp_mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
       }
       pl = std::max(pl, std::fabs(ml));
       pr = std::max(pr, std::fabs(mr));
@@ -3418,8 +3424,21 @@ struct Engine::Impl {
     }
   }
 
+  static std::int64_t mono_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
   static void data_callback(ma_device* device, void* output, const void*, ma_uint32 frames) {
-    static_cast<Impl*>(device->pUserData)->render(static_cast<float*>(output), frames);
+    Impl& s = *static_cast<Impl*>(device->pUserData);
+    const std::int64_t t0 = mono_ns();
+    const std::uint64_t before = s.clock;
+    s.render(static_cast<float*>(output), frames);
+    if (const std::uint32_t every = s.test_slow_every.load(std::memory_order_relaxed); every > 0 && ++s.test_slow_n >= every) {
+      s.test_slow_n = 0;  // tests only: spin (no sleep, no syscall) as a slow plug-in would
+      const std::int64_t until = t0 + static_cast<std::int64_t>(s.test_slow_us.load(std::memory_order_relaxed)) * 1000;
+      while (mono_ns() < until) {
+      }
+    }
+    s.monitor.on_callback(t0, mono_ns(), frames, s.sr, before);
   }
 };
 
@@ -3554,6 +3573,11 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
 
   s.off_init = false;
   s.timing_on = true;
+  {  // the buffer the device itself works in, at the callback's rate (miniaudio may split or join it)
+    const ma_uint32 in_rate = s.dev.playback.internalSampleRate ? s.dev.playback.internalSampleRate : s.sr;
+    s.monitor.restart(static_cast<std::uint32_t>(static_cast<std::uint64_t>(s.dev.playback.internalPeriodSizeInFrames) * s.sr / in_rate),
+                      !config.null_backend);  // the null device has no clock to fall behind (it polls every 10 ms)
+  }
   if (ma_device_start(&s.dev) != MA_SUCCESS) {
     error = "could not start audio device: " + s.dev_name;
     stop();
@@ -3744,6 +3768,29 @@ void Engine::set_track_meta(int deck, std::int64_t track_id, const TrackMeta& me
   c.deck = static_cast<std::uint8_t>(deck);
   c.track = t.release();
   send(c);
+}
+
+EngineHealth Engine::health() const {
+  const Impl& s = *impl_;
+  const CallbackMonitor& m = s.monitor;
+  EngineHealth h;
+  h.callbacks = m.callbacks();
+  h.xruns = m.xruns();
+  h.late_callbacks = m.late_callbacks();
+  h.callback_max_us = static_cast<double>(m.max_ns()) / 1e3;
+  h.callback_mean_us = static_cast<double>(m.mean_ns()) / 1e3;
+  h.callback_busy_s = static_cast<double>(m.busy_total_ns()) / 1e9;
+  h.period_us = static_cast<double>(m.period_ns()) / 1e3;
+  h.sample_rate = m.sample_rate() ? m.sample_rate() : s.sr;
+  h.buffer_frames = m.frames();
+  h.rss_bytes = process_rss_bytes();
+  h.uptime_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.born).count();
+  return h;
+}
+
+void Engine::test_slow_callbacks(std::uint32_t us, std::uint32_t every) {
+  impl_->test_slow_us.store(us, std::memory_order_relaxed);
+  impl_->test_slow_every.store(every, std::memory_order_relaxed);
 }
 
 std::uint64_t Engine::clock_frames() const { return impl_->clock_pub.load(std::memory_order_acquire); }

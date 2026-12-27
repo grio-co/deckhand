@@ -328,19 +328,46 @@ double tempo_from_onsets(const std::vector<float>& env, const std::vector<float>
   while (bestbpm < o.preferred_min_bpm && bestbpm * 2 <= maxb) bestbpm *= 2;
   while (bestbpm > o.preferred_max_bpm && bestbpm / 2 >= minb) bestbpm /= 2;
 
+  // The comb of the low band alone: does the kick itself repeat at this tempo? (No phase involved: the tracker above may
+  // sit on the off-beats.)
+  std::vector<double> lac(maxlag + 2, 0.0);
+  if (low.size() == env.size()) {
+    double lm = 0;
+    for (float v : low) lm += v;
+    lm /= double(n);
+    for (std::size_t l = 1; l <= maxlag; ++l) {
+      double s = 0;
+      for (std::size_t t = 0; t + l < n; ++t) s += (low[t] - lm) * (low[t + l] - lm);
+      lac[l] = s / double(n - l);
+    }
+  }
+  auto low_comb = [&](double bpm) {
+    const double l = fps * 60.0 / bpm;
+    double s = 0;
+    for (int m = 1; m <= 4; ++m) {
+      const double x = l * m;
+      if (x < 1.0 || x >= double(maxlag)) continue;
+      const std::size_t i = static_cast<std::size_t>(x);
+      // The nearest few lags: a kick's onset is sharp, and the tempo is only known to 0.2 BPM.
+      s += kWeights[m - 1] * std::max({lac[i - (i > 1 ? 1 : 0)], lac[i], lac[i + 1]});
+    }
+    return s;
+  };
   // Metrical level: is a 2:3, 3:2, 3:4 or 4:3 relative of the winner a better beat? Each relative (octave-shifted to sit next
-  // to the winner) must also show up in the comb, and must put its beats on clearly stronger onsets.
+  // to the winner) must also show up in the comb, and must put its beats on clearly stronger onsets. Hi-hats can be louder
+  // onsets than kicks, so it must also not land on the low band noticeably less often than the winner does.
   const double sal0 = beat_salience(env, low, fps, bestbpm);
   const double comb0 = comb(bestbpm);
   if (sal0 > 0 && comb0 > 0) {
     static const double kRel[4] = {1.5, 2.0 / 3.0, 4.0 / 3.0, 0.75};
     double pick = 0, pick_sal = sal0 * 1.08;
+    const double low0 = low_comb(bestbpm);
     for (double r : kRel) {
       const double a = bestbpm * r;
       if (a < minb || a > maxb) continue;
       if (comb(a) < 0.6 * comb0) continue;
       const double sa = beat_salience(env, low, fps, a);
-      if (sa > pick_sal) {
+      if (sa > pick_sal && low_comb(a) >= 0.8 * low0) {
         pick_sal = sa;
         pick = a;
       }
@@ -357,7 +384,8 @@ double tempo_from_onsets(const std::vector<float>& env, const std::vector<float>
   if (bestbpm * 2 <= maxb) {
     if (low.size() == env.size()) {
       const double s1 = beat_salience(env, low, fps, bestbpm), s2 = beat_salience(env, low, fps, bestbpm * 2);
-      if (s1 > 0 && s2 >= 0.78 * s1 && peak_near(lag * 0.5) > 0) bestbpm *= 2;
+      // Loud off-beat hats pass that test too; the kick must also repeat at the doubled rate.
+      if (s1 > 0 && s2 >= 0.78 * s1 && peak_near(lag * 0.5) > 0 && low_comb(bestbpm * 2) >= 0.45 * low_comb(bestbpm)) bestbpm *= 2;
     } else if (bestbpm * 2 <= o.preferred_max_bpm && peak_near(lag) > 0 && peak_near(lag * 0.5) >= 0.75 * peak_near(lag)) {
       bestbpm *= 2;
     }
@@ -965,6 +993,23 @@ BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOp
   if (bf.size() < 8) {
     g.error = "too few beats found";
     return g;
+  }
+  // Loud off-beat hats can pull the tracker half a beat off. If the kicks clearly sit between its beats, move onto them.
+  if (lowflux.size() == od.env.size()) {
+    const int n = static_cast<int>(lowflux.size());
+    auto near = [&](int i) {
+      float v = 0;
+      for (int q = std::max(0, i - 2); q <= std::min(n - 1, i + 2); ++q) v = std::max(v, lowflux[static_cast<std::size_t>(q)]);
+      return double(v);
+    };
+    const int half = static_cast<int>(std::lround(P / 2));
+    double on = 0, off = 0;
+    for (int b : bf) {
+      on += near(b);
+      off += near(b + half);
+    }
+    if (off > 2.0 * on && off > double(bf.size()))
+      for (int& b : bf) b = std::min(n - 1, b + half);
   }
   // Beat times: parabolic peak, then sample-accurate energy-onset refinement.
   const double kBias = 0.006;  // spectral flux peaks about N/4 before the attack

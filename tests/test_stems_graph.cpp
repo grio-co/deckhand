@@ -222,7 +222,7 @@ TEST(unsupported_op_is_a_clear_error) {
 TEST(reader_rejects_hostile_input) {
   auto fails = [](const std::string& s) { try { parse_model(bytes_of(s)); return false; } catch (const GraphError&) { return true; } };
   CHECK(fails(""));                                         // no graph
-  CHECK(fails(std::string(11, char(0xff))));                // varint longer than 10 bytes
+  CHECK(fails(std::string(11, '\xff')));                // varint longer than 10 bytes
   CHECK(fails(std::string("\x3a\xff\xff\xff\x7f", 5)));     // length past the end of the buffer
   CHECK(fails(std::string("\x0b", 1)));                     // start-group wire type
   CHECK(fails(std::string("\x00", 1)));                     // field number 0

@@ -8,6 +8,62 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ### Added
 - iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
 - iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
+- Track details: edit album, genre, comment and the colour tag, not only title, artist, key and rating.
+- Scrolling waveforms have a glossy, see-through finish: each band is shaded with a highlight and a crisp bright edge,
+  and the columns are thinner.
+- Two effects: Sweep on the filter knob (a moving notch to the left, a resonant band-pass to the right; mappings:
+  `color_fx effect=sweep`) and Layer Freeze (a beat-length loop that stacks what plays over it and freezes at the top
+  of its knob). Engine protocol 16. Neither has been listened to.
+- Waveforms are drawn in three colours (blue lows, orange mids, white highs), from a sharper band split scaled to
+  each track's level. In the default skin the scrolling strips are taller, and the beat grid is drawn as ticks above
+  and below them with red bar marks.
+- A master effect row in the default skin's mixer (effect, ON, level): the beat FX of a two-deck controller shows
+  there with its channel switch on 1&2.
+- Controls light up on screen when used: a button, knob, fader or hot-cue pad touched on a controller or from the
+  keyboard gets a ring in its deck's colour that fades after half a second; a knob or fader dragged with the mouse is
+  ringed while held. Jog movement is left out (the platter already turns).
+
+### Fixed
+- The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
+- The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
+- The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.
+- Edit history showed cue, grid and mix point changes as raw stored data; it now names the change. The keyboard
+  shortcuts window is wider so action names are not cut off.
+- Tempo analysis: a track whose off-beat hi-hats register harder than the kick could be read at two thirds of its
+  tempo (124 as 82.67), at double speed, or with the grid on the off-beats. Alternative tempos now have to be carried by
+  the low band too, and the grid moves onto the kicks. Tested on synthetic patterns only; re-analyse affected tracks.
+- DDJ-FLX4: the BEAT FX channel switch now picks the right channel (2 went to the master, 1&2 to deck 2), so the
+  effect controls reach deck 2.
+- DDJ-FLX4: the MASTER LEVEL knob sets the master level, so it works when the sound comes from another device.
+- Embedded view (Rig and other hosts): keyboard shortcuts now work, and the view takes the keyboard when shown, so keys
+  no longer go to the host's sidebar. A host can read why DeckHand did not start (`DeckHandSession.lastStartError`).
+
+### Changed
+- OpenSSL: every platform links one pinned version, OpenSSL 3.5.10 (LTS), built from source as static libraries
+  (`scripts/openssl.env`, `scripts/build-openssl.sh`, docs/OPENSSL.md) instead of Homebrew's on macOS and the
+  distribution's on Linux. On macOS it is built for macOS 14.4, like the embed library, and HTTPS trust comes from the
+  system roots in the Keychain.
+
+### Added
+- Fuzzing for the USB export readers (`tests/fuzz`, docs/EXPORT.md "Fuzzing"): targets for the export.pdb
+  page/table parsers, the ANLZ parser (.DAT, .EXT, .2EX), the audio header sniffer and a whole stick (read-back,
+  validator, comparison); real libFuzzer builds with `DECKHAND_FUZZ=ON` (ASan + UBSan), and a portable
+  standalone driver (corpus replay plus deterministic and seeded mutations) that ctest runs on every platform.
+  Seeds come from DeckHand's own writer. Build option `DECKHAND_SANITIZE` builds everything with ASan + UBSan.
+- Gig soak tool (`tools/soak/soak.py`, docs/hardware/SOAK.md): samples a running app for hours through the API, can play a
+  playlist with automix while moving effects, records, and reports dropouts, late callbacks, memory trend, overlay
+  availability and lost or repeated buffers in the recording as PASS, FAIL or INCOMPLETE.
+- Output health for soak tests: the engine measures every audio callback (no locks, relaxed atomics) and counts
+  dropouts (xruns, inferred from the device timeline because the audio backend reports none) and late callbacks
+  (longer than their period), with the longest and recent mean callback time. `GET /v1/engine/health` (scope
+  `read`; 223 operations) returns them with the period, rate, buffer size, the engine process's resident memory
+  and uptime; the engine process logs a summary once a minute and warns within a second of a dropout. Engine
+  protocol 15.
+- `deckhandctl compare-export REFERENCE OURS [--validate 1]`: compares another program's stick export with
+  DeckHand's field by field (reads both only; exit code 0 identical, 1 differences, 2 unreadable), so the reference
+  comparison in docs/EXPORT.md needs no code.
+- docs/hardware/CDJ-TEST-SHEET.md: printable step-by-step check of a DeckHand stick on a club player (formats,
+  names, cues and loops, conversion, stems, file systems), with what to photograph and what to bring back.
 - Tracks are analysed in the background as soon as they are added (drop, add dialog, API, import,
   sync): tempo, grid, key, gain, load cue, phrases, then suggested hot cues in free slots only
   (undoable). Never-analysed tracks are caught up at start-up, newest first. Setting
@@ -310,6 +366,18 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Tests for the library, analysis, API, export, effects, scheduling, languages, skins and streaming.
 
 ### Fixed
+- Separating stems no longer hangs: queueing the first track after a start waited for a lock its own thread held, which
+  blocked that request and every later stem request.
+- USB export readers on hostile sticks (found by code review while writing the fuzz targets): an analysis path
+  climbing out of the stick (`../../dev/zero`) made `read_export`, `validate_export` and `compare_exports` read a
+  device until memory ran out; files are now read only when regular, below a size cap and inside the stick
+  (validator code `path.outside`). Rows sharing long strings could make a small database decode into gigabytes; what the readers
+  keep is now bounded (twice the file size plus 64 MiB; validator code `pdb.row_budget`). Quadratic work removed:
+  playlist entries matched against every playlist, the validator comparing every row with every page, n-th tag
+  lookups in analysis files, parent-folder walks of very long paths, and comparison playlist paths growing with
+  self-parented rows. `read_export` refuses two tracks sharing one analysis file; the validator lists at most
+  100 000 issues (the rest are counted); `probe_format` no longer opens FIFOs (which can block) or folders.
+- macOS build scripts no longer start an unlimited number of compilers: one job per core, or `DECKHAND_JOBS`.
 - Dropped files are easy to find: the status line says how many tracks were added and the list
   jumps to the last one (Collection view, no search text) instead of leaving them scattered.
 - Changing EQ kill depth, boost, crossover points, fader and crossfader laws or trim range while

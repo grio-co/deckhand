@@ -43,7 +43,14 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [x] Controllers: effect unit assignment, master cue, learn choices by name
 
 ## Next
-- [ ] Embedding (docs/EMBEDDING.md): test input and audio inside Rig; Rig side wires `DeckHandKit` (Rig session)
+- [x] Soak instrumentation: xrun and late-callback counters, callback timing, engine memory and uptime in the engine
+      snapshot, `GET /v1/engine/health`, a minute summary in the engine log
+- [ ] 2-hour gig soak on the real interface: poll `GET /v1/engine/health`, expect 0 xruns, 0 late callbacks and flat
+      `engine_rss_bytes` (xruns are inferred from callback timing; CoreAudio's own overload reports are not read)
+- [x] Embedding (docs/EMBEDDING.md): input, audio through the engine, Pop Out, start/stop tested inside Rig with a
+      DDJ-FLX4 attached (mouse and keyboard driven; audio checked by meters and engine health, not by ear)
+- [ ] Embedding: listen to the audio inside Rig; trackpad pinch; install the updated Rig build
+- [x] Controls light up on use: confirmed by the owner on a physical DDJ-FLX4 (stand-alone app)
 - [ ] Linux: test on a real machine (audio, MIDI, Wayland, GPU drivers)
 - [ ] Windows on the real PC: WASAPI audio (incl. the Remote Desktop device), MIDI, HID, sleep/resume,
       DPI change while running; run the manual list in docs/SHELL-WINDOWS.md (dialogs, video window, shortcuts, single instance)
@@ -64,8 +71,13 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] HID: try a real HID controller; Windows HID code is compile-checked only; no HID mappings shipped yet
 - [ ] Listening test of key lock on real mixes; transient handling if needed
 - [ ] Test against a real OBS
-- [ ] USB export: run `compare_exports` against a reference stick (docs/EXPORT.md says how to make one),
-      then the CDJ-3000 test; 11 format details are still undocumented guesses
+- [x] USB export readers fuzzed (`tests/fuzz`, standalone driver with ASan + UBSan on macOS; ctest runs a
+      short pass everywhere); hangs, unbounded allocations and quadratic work on hostile sticks fixed
+- [x] USB export fuzzing, coverage-guided: libFuzzer targets (`DECKHAND_FUZZ=ON`) on Linux x86-64, 2 hours each,
+      no findings (pdb 780 000 runs, whole stick 114 000, the others 15 to 200 million)
+- [ ] Two-hour soak on a real sound card (docs/hardware/SOAK.md); so far only short silent runs on the null device
+- [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
+      then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
 - [ ] iOS app: feature parity with the desktop build is the goal (owner, 2026-11-26); pull request
       open; merge main into the iOS branch, touch layout, `design/icon/ios/AppIcon.appiconset`
@@ -75,18 +87,18 @@ them in [CHANGELOG.md](CHANGELOG.md).
 
 Library and discovery
 - [x] Analysis: BPM, variable beat grid, key, loudness, three-band waveforms
-- [~] Background analysis and cue suggestions as soon as a track is added (owner, 2026-12-01; synthetic tests only; unseen)
+- [~] Background analysis and cue suggestions as soon as a track is added (owner, 2026-12-01; synthetic tests only; suggested cues seen on screen)
 - [x] First-sound load cue (user's main cue remembered), grid drift fix, downbeat tests (synthetic audio only)
-- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; unseen on screen)
+- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; not checked against real music)
 - [~] Tempo metrical level chosen from the onset pattern (synthetic patterns only; thresholds untuned on real music)
 - [~] Vocal regions on the main and overview waveforms from cached stems (synthetic tests only; unseen)
 - [~] Cue suggestions from phrases and the user's habits (free slots only, undoable; unseen)
 - [~] Track suggestions from the library by tempo, key, genre, energy and play history (unseen on screen)
 - [~] Two-player audition for set preparation: preparation mode on decks 3/4, headphones only (unheard)
 - [~] Browser: column view, filters, smart playlists, layout presets, a second pane, recursive folder
-      view, relocation of missing files (all unseen on screen)
-- [~] Shared (collaborative) playlists through the sync folder (API and panel; unseen; untried with a real replicated folder)
-- [x] Metadata safety: edit history, undo, restorable trash (API, CLI, panels; panels unseen)
+      view, relocation of missing files (panels seen on screen 2026-12-26; not exercised with a large library)
+- [~] Shared (collaborative) playlists through the sync folder (API and panel; untried with a real replicated folder)
+- [x] Metadata safety: edit history, undo, restorable trash (API, CLI, panels)
 - [x] Library import/export through the common DJ library XML and M3U8 (untested against other applications' files)
 - [ ] Streaming services and promo pools: each needs a partner agreement and account; pick services
       with the owner before any work
@@ -101,10 +113,10 @@ Performance
       mute/solo/FX per stem, stem pads on controllers
 - [~] Linked mix points between tracks, used by automix and suggestions (unseen, unheard; synced between devices)
 - [~] Sampler: 16 slots, 8-pattern step sequencer, sample scratch, loop slicing (unheard; steps can play slices)
-- [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan (all unheard)
+- [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan, Sweep, Layer Freeze (all unheard)
 - [ ] Timecode vinyl control (DVS): needs an audio interface with phono inputs to test
 - [x] MIDI learn, custom mappings (`.dhmap`), master output from the computer
-- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Windows keymap code never run)
+- [~] Custom keyboard shortcuts: keymap, defaults, panel (panel seen; keys not exercised by hand; Windows keymap code never run)
 
 Visuals, lighting, recording
 - [~] Video decks: clips and stills follow the decks, four-layer mixer, macOS output window and panel (unseen;
@@ -131,6 +143,7 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
       42 MB of memory per minute per deck). The RoFormer vocal model and the RoFormer + Demucs recipe run (slower than
       real time; unheard). A stems pad mode for
       controllers and stems on the USB stick exist (untested on hardware)
+      Queueing a track in the running app is checked end to end (one synthetic track, silent output; it used to hang)
 - [~] Fluid beat grid: drifting tempo, live drummers and tempo jumps become as many sections as
       needed (within ~10 ms on synthetic tests); untested on real recordings
 - [x] Cues follow the grid (API and confirm dialog; dialog unseen)

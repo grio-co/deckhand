@@ -89,10 +89,6 @@ bool has_word(const std::string& w, const char* word) {
   const std::string pat = std::string(" ") + word + " ";
   return (" " + w + " ").find(pat) != std::string::npos;
 }
-bool starts_with_word(const std::string& w, const char* word) {
-  const std::size_t n = std::strlen(word);
-  return w.compare(0, n, word) == 0 && (w.size() == n || w[n] == ' ');
-}
 
 bool credit_word(const std::string& w) {
   return has_word(w, "feat") || has_word(w, "ft") || has_word(w, "featuring") || has_word(w, "with") || has_word(w, "prod");

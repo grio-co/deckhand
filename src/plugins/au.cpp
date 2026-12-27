@@ -116,7 +116,7 @@ class AuInstance final : public PluginInstance {
     AudioStreamBasicDescription f{};
     f.mSampleRate = sr;
     f.mFormatID = kAudioFormatLinearPCM;
-    f.mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved;
+    f.mFormatFlags = static_cast<AudioFormatFlags>(kAudioFormatFlagsNativeFloatPacked) | static_cast<AudioFormatFlags>(kAudioFormatFlagIsNonInterleaved);
     f.mChannelsPerFrame = 2;
     f.mBitsPerChannel = 32;
     f.mBytesPerFrame = 4;

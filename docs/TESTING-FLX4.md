@@ -20,8 +20,10 @@ that differs. Mapping file: `controllers/ddj-flx4.dhmap`.
 - **Tempo fader direction.** Toward "+" should speed up. If reversed, report it (fix: `invert=1`).
 - **Output channel order.** Master on the main outputs, headphones (CUE) on the phones. If swapped or
   silent, report the log's "audio:" line (mapping has `master=1 phones=3`).
-- **Master level and headphone level knobs.** Currently unmapped because the unit may apply them itself.
-  Turn each: does the volume change with no software mapping? Report yes/no per knob.
+- **Master level knob.** Mapped to the master level. With the sound on the unit's own outputs, check that the unit does
+  not also apply it (the volume would fall twice as fast as the knob suggests). Report yes/no.
+- **Headphone level knob.** Currently unmapped because the unit may apply it itself. Turn it: does the headphone volume
+  change with no software mapping? Report yes/no.
 
 ## 2. Basics
 - Browse knob scrolls the list, SHIFT + turn scrolls fast; pressing it switches panes; LOAD loads
@@ -58,17 +60,13 @@ Expected for each: pads act as described, and the mode button lights. Report whi
 - Beat FX FX SELECT steps the effect (SHIFT + press steps back); BEAT left / right shorten /
   lengthen the time; ON/OFF toggles it on the assigned channel; LEVEL/DEPTH turns the wet amount.
   DeckHand starts with the beat FX unit on the master bus until the switch is moved once.
-- **Beat FX channel switch (to confirm on hardware).** The list we have does not say which note is which
-  position. The mapping assumes 94 10 = CH1 (deck 1), 94 11 = CH2 (deck 2), 95 10 and 95 11 = CH1&CH2 (master).
-  Move the switch through 1, 2, 1&2 with an effect on: the effect should stop on the old channel and
-  the new channel should get the same effect, wet and time (switched off; press ON again). Report which
-  position moves the effect to which channel and which notes the log shows (wrong guesses: swap the
-  `fx_assign` lines in the file). ON/OFF must work in all three positions (position 2 sends 95 47).
+- **Beat FX channel switch.** Positions recorded from a real unit: 1 = deck 1, 2 = deck 2, 1&2 = master. Positions 1
+  and 1&2 confirmed on screen by the owner; still to check: the controls with the switch on 2. The mixer's MASTER row
+  shows effects on the master.
 - MASTER CUE: press, the headphones should switch to the master mix (head mix full master); press again
   restores the previous head mix. The LED note is assumed to be 96 63 too: report if it stays dark.
   Moving the headphone mix knob afterwards takes over. SHIFT + MASTER CUE is not mapped. MIC LEVEL (B6 05/25) is mapped to `mic_level`: turning it should move the microphone channel level once the engine build has the mic commands.
-- **LEVEL/DEPTH** is the one control whose published status byte and channel column disagree. If the
-  knob does nothing, look at the log for the control change it sends (B4 or B5, number 02/22) and report it.
+- **LEVEL/DEPTH.** B4 02/22 confirmed with the channel switch on 1. Report if it does nothing with the switch on 2.
 - SMART CFX button: steps the colour effect the CFX knobs drive (both decks); SHIFT steps back. Report
   what the CFX knob then does. Its LED (assumed 96 00, lit while a non-default colour effect is on deck 1)
   is unconfirmed. Not mapped: Smart Fader, mono/stereo switch.

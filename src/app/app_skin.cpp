@@ -175,6 +175,12 @@ bool App::read_text(const ui::Target& t, std::string& out) {
     } else return false;
     return true;
   }
+  if (t.type == ui::Target::Type::Control && d < 0 && t.special == ui::Special::FxSelect && t.index >= 0 && t.index < kFxSlots) {
+    const FxSlotView& f = mixer_.fx[t.index];
+    const EffectInfo* fi = effect_info(f.kind);
+    out = fi && f.kind != EffectKind::None ? fi->name : "FX " + std::to_string(t.index + 1);
+    return true;
+  }
   if (deck_ok && t.type == ui::Target::Type::Control) {
     const DeckView& v = views_[d];
     if (n.size() > 6 && n.compare(n.size() - 6, 6, ".tempo") == 0) {
@@ -637,6 +643,26 @@ void App::draw_search(const Rect& r, const skin::Style& st, const std::string& h
 
 namespace {
 Color rgb_of(int c) { return rgba((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+// Waveform bands, told apart by hue (the deck is shown by the bar at the left edge, not by the waveform).
+const Color kWaveLow = rgba(45, 112, 232), kWaveMid = rgba(240, 148, 38), kWaveHigh = rgba(244, 244, 236);
+
+// A drawn band peak, 0..1 (linear: see TrackAudio::view).
+float wave_height(std::uint8_t v) { return static_cast<float>(v) / 255.0f; }
+
+// One band of one waveform column, `h` above and below `mid`, drawn like hard candy: see-through towards the centre line
+// so the band behind shows, a crisp light edge at the tip and a gloss across the upper part.
+void candy_bar(gfx::DrawList& dl, float x, float w, float mid, float h, Color c) {
+  if (h <= 0.25f) return;
+  const Color white = rgba(255, 255, 255);
+  const Color tip = with_alpha(mix(c, white, 0.22f), 235), core = with_alpha(c, 150), foot = with_alpha(mix(c, rgba(0, 0, 0), 0.18f), 215);
+  dl.vgradient(x, mid - h, w, h, tip, core);
+  dl.vgradient(x, mid, w, h, core, foot);
+  if (h < 3.0f) return;
+  dl.vgradient(x, mid - h * 0.86f, w, h * 0.46f, with_alpha(white, 105), with_alpha(white, 8));  // gloss
+  dl.rect(x, mid - h, w, 1.0f, with_alpha(mix(c, white, 0.65f), 255));
+  dl.rect(x, mid + h - 1.0f, w, 1.0f, with_alpha(mix(c, white, 0.3f), 240));
+}
 }  // namespace
 
 namespace {
@@ -718,28 +744,28 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     dl_.rect(x0, r.y + r.h - 6, x1 - x0, 6, with_alpha(c, 110));
   }
   const double t0 = pos - window / 2, t1 = pos + window / 2;
-  // Waveform: columns of at least 1.5 points wide (several analysis points are merged when zoomed out), three bands.
+  // Waveform: columns about a point wide (several analysis points are merged when zoomed out), three bands. The columns
+  // abut exactly: they are translucent, so an overlap would show as a stripe.
   const double per_point = 1.0 / a.wave_rate;
   const float px_per_point = static_cast<float>(per_point * pt_per_sec);
-  const long step = std::max(1L, static_cast<long>(std::floor(1.5f / std::max(px_per_point, 1e-4f))));
-  const float col = std::max(px_per_point * static_cast<float>(step), 1.0f) + 0.5f;
-  long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(a.wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
+  const long step = std::max(1L, static_cast<long>(std::ceil(1.0f / std::max(px_per_point, 1e-4f))));
+  const float col = px_per_point * static_cast<float>(step);
+  const std::vector<WavePoint>& wave = a.drawn();
+  long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
   i0 -= i0 % step;  // columns stay put while the track scrolls
-  const Color c_low = mix(base, th.bg, 0.55f), c_high = mix(base, rgba(255, 255, 255), 0.7f);
   for (long i = i0; i < i1; i += step) {
-    WavePoint p = a.wave[static_cast<std::size_t>(i)];
-    for (long k = 1; k < step && i + k < static_cast<long>(a.wave.size()); ++k) {
-      const WavePoint& q = a.wave[static_cast<std::size_t>(i + k)];
+    WavePoint p = wave[static_cast<std::size_t>(i)];
+    for (long k = 1; k < step && i + k < static_cast<long>(wave.size()); ++k) {
+      const WavePoint& q = wave[static_cast<std::size_t>(i + k)];
       p.low = std::max(p.low, q.low);
       p.mid = std::max(p.mid, q.mid);
       p.high = std::max(p.high, q.high);
     }
     const float x = x_of(static_cast<double>(i) * per_point);
-    const float hl = half * p.low / 255.0f, hm = half * 0.8f * p.mid / 255.0f, hh = half * 0.55f * p.high / 255.0f;
-    const float tall = std::max(hl, std::max(hm, hh));
-    dl_.rect(x, mid - tall, col, tall * 2, c_low);
-    if (hm > 0.5f) dl_.rect(x, mid - hm, col, hm * 2, base);
-    if (hh > 0.5f) dl_.rect(x, mid - hh, col, hh * 2, c_high);
+    const float hl = half * wave_height(p.low), hm = half * 0.85f * wave_height(p.mid), hh = half * 0.75f * wave_height(p.high);
+    candy_bar(dl_, x, col, mid, hl, kWaveLow);
+    candy_bar(dl_, x, col, mid, hm, kWaveMid);
+    candy_bar(dl_, x, col, mid, hh, kWaveHigh);
   }
   // Beat grid, over the waveform. In edit mode it is the point of the view: heavier lines, bar numbers, downbeats in colour.
   {
@@ -758,7 +784,11 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
         dl_.triangle(x - 4, r.y, x + 4, r.y, x, r.y + 6, bar ? th.warn : th.text);
         if (bar && beat_px * 4 > 28) dl_.text(x + 4, r.y + r.h - 14, "1", 10, th.warn, Align::Left, 0, 1);
       } else {
-        dl_.rect(x, r.y, 1, r.h, with_alpha(th.text, bar ? 120 : 45));
+        // Ticks above and below, so the grid does not cut up the waveform; bar lines are red and longer.
+        const Color tick = bar ? rgba(255, 70, 70) : with_alpha(th.text, 170);
+        const float len = std::min(bar ? 9.0f : 5.0f, r.h * 0.2f), tw = bar ? 2.0f : 1.0f;
+        dl_.rect(x, r.y, tw, len, tick);
+        dl_.rect(x, r.y + r.h - len, tw, len, tick);
       }
     }
     (void)n;
@@ -891,8 +921,14 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
   for (std::size_t i = 0; i < n; ++i) {
     const WavePoint& p = info.overview[i];
     const float x = ov.x + static_cast<float>(i) * cw;
-    const float h = std::max(1.0f, ov.h * std::max(p.low, std::max(p.mid, p.high)) / 255.0f);
-    dl_.rect(x, ov.y + (ov.h - h) / 2, cw + 0.5f, h, x - ov.x < played ? mix(base, th.bg, 0.6f) : base);
+    const auto bar = [&](float part, Color c) {
+      const float h = ov.h * part;
+      if (h > 0.25f) dl_.rect(x, ov.y + (ov.h - h) / 2, cw + 0.5f, h, x - ov.x < played ? mix(c, th.bg, 0.65f) : c);
+    };
+    dl_.rect(x, ov.y + ov.h / 2 - 0.5f, cw + 0.5f, 1.0f, base);  // a centre line in the deck's colour, also through silence
+    bar(wave_height(p.low), kWaveLow);
+    bar(0.85f * wave_height(p.mid), kWaveMid);
+    bar(0.75f * wave_height(p.high), kWaveHigh);
   }
   const auto x_at = [&](double frame) { return ov.x + static_cast<float>(frame / v.length) * ov.w; };
   draw_phrase_bands(info, ov.x, ov.y, ov.w, std::min(4.0f, ov.h * 0.3f), 0, v.length / std::max(1u, info.audio ? info.audio->sample_rate : 1u) * 1000.0, false, th);
@@ -978,6 +1014,27 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
   }
 }
 
+void App::mark_used(const std::string& control) {
+  if (control.empty()) return;
+  std::lock_guard<std::mutex> lock(used_mutex_);
+  used_[control] = std::chrono::steady_clock::now();
+}
+
+float App::used_glow(const std::string& control) {
+  constexpr float kHold = 0.15f, kFade = 0.35f;  // seconds: full, then fading out
+  std::lock_guard<std::mutex> lock(used_mutex_);
+  const auto it = used_.find(control);
+  if (it == used_.end()) return 0.0f;
+  const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - it->second).count();
+  if (age >= kHold + kFade) {
+    used_.erase(it);
+    return 0.0f;
+  }
+  return age <= kHold ? 1.0f : 1.0f - (age - kHold) / kFade;
+}
+
+float App::activity(const ui::Target& t) { return used_glow(t.name); }
+
 void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Rect& r, const skin::Style& st) {
   int cols = 4, rows = 2;
   if (w.props.count("cols")) cols = std::clamp(std::atoi(w.props.at("cols").c_str()), 1, 8);
@@ -1006,6 +1063,8 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
     dl_.rrect(pr.x, pr.y, pr.w, pr.h, std::min(st.radius, 5.0f), fill);
     const float fs = std::min(12.0f, std::max(8.0f, pr.h * 0.5f));
     const std::string pad_text = set && !pinfo.hot_label[k].empty() ? std::to_string(k + 1) + " " + pinfo.hot_label[k] : std::to_string(k + 1);
+    if (const float lit = used_glow("deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1)); lit > 0.01f)
+      dl_.rrect_outline(pr.x - 1, pr.y - 1, pr.w + 2, pr.h + 2, std::min(st.radius, 5.0f) + 1, mix(fill, rgba(255, 255, 255), lit), 2.0f);
     dl_.text(pr.x + pr.w / 2, pr.y + (pr.h - fs * 1.25f) / 2, skin_->fit(pad_text, fs, 1, pr.w - 4), fs, set ? theme_.bg : theme_.dim, Align::Center, pr.w - 4, 1);
     if (clicked(pr) && set && raw_.shift) {  // shift-click on a set pad: name, colour, loop
       open_cue_editor(di, k, -1);

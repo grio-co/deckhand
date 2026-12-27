@@ -59,6 +59,7 @@ Send `Authorization: Bearer <token>`. Bodies and replies are JSON.
 | Method and path | Scope | Purpose |
 |---|---|---|
 | `GET /v1/status` | `read` | Application, audio device, track count, and `analysis` (the background analysis queue: `active`, `done`, `total`, `queued`, `failed`, `current`) |
+| `GET /v1/engine/health` | `read` | Audio output health for soak tests: `xruns` (dropouts inferred from the device timeline), `late_callbacks` (callback longer than its period), `callbacks`, `callback_max_us`, `callback_mean_us`, `period_us`, `sample_rate`, `buffer_frames`, `engine_rss_bytes`, `uptime_s`. The engine process also logs these once a minute |
 | `GET /v1/decks`, `GET /v1/decks/{n}` | `read` | Deck state, loaded track, cues, loop |
 | `POST /v1/decks/{n}/load` | `control:deck:{n}` | `{"track_id": 12}` or `{"path": "/abs/file"}` |
 | `POST /v1/decks/{n}/{control}` | `control:deck:{n}` | Any deck control, e.g. `play`, `cue`, `sync`, `seek`, `hotcue.3` (slots 1..16), `beatloop`, `eq_low`, `key_sync`, `key_sync_mode` |

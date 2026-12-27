@@ -6,8 +6,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "check.hpp"
 #include "deckhand/app/stems_service.hpp"
@@ -28,6 +30,42 @@ std::string wait_install(StemService& svc, std::mutex& m, std::condition_variabl
   cv.wait_for(lock, std::chrono::minutes(10), [&] { return finished; });
   lock.unlock();
   return svc.install_state().state;
+}
+
+// Queues the first track of a run, as the app does, with a manifest whose model file and a track that do not exist: the
+// job must fail, and no call may block. (The first enqueue used to wait for a lock its own thread held.)
+void test_first_enqueue(const fs::path& data) {
+  fs::create_directories(data / "models");
+  std::ofstream(data / "models" / "demucs-htdemucs.dhstems.json")
+      << R"({"format":"deckhand-stems-model/1","id":"demucs-htdemucs","name":"test","file":"none.onnx","licence":"test",)"
+      << R"("source_url":"https://example.invalid/none","sha256":")" << std::string(64, '0')
+      << R"(","sample_rate":44100,"segment_frames":343980,"overlap":0.25,"channels":2,"pipeline":"htdemucs-core",)"
+      << R"("stems":["drums","bass","other","vocals"]})";
+  std::promise<bool> done;
+  std::future<bool> result = done.get_future();
+  std::thread worker([&] {
+    StemService svc(data.string(), DH_RESOURCE_DIR, [] { return false; });
+    std::string error;
+    std::uint64_t job = 0;
+    bool ok = svc.enqueue(1, (data / "missing.wav").string(), "missing", job, error) == StemService::Result::Ok && job != 0;
+    if (!ok) std::fprintf(stderr, "enqueue: %s\n", error.c_str());
+    svc.pause();
+    ok = ok && svc.status().user_paused;
+    svc.resume();
+    bool failed = false;
+    for (int i = 0; i < 1000 && !failed; ++i) {
+      for (const auto& j : svc.status().jobs) failed = failed || (j.id == job && j.state == stems::JobState::Failed);
+      if (!failed) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    done.set_value(ok && failed);
+  });
+  if (result.wait_for(std::chrono::seconds(40)) != std::future_status::ready) {
+    std::fprintf(stderr, "queueing a track blocked (deadlock in StemService)\n");
+    std::_Exit(1);  // the blocked thread cannot be joined
+  }
+  worker.join();
+  CHECK(result.get());
+  fs::remove_all(data);
 }
 }  // namespace
 
@@ -53,6 +91,7 @@ int main() {
     return 0;
   }
   CHECK(svc.install("demucs-htdemucs", false, error) == StemService::Result::NeedLicence);
+  test_first_enqueue(fs::temp_directory_path() / "deckhand_test_stems_enqueue");
 
   // A recipe combines installed models: with its parts missing the install is refused (409), naming what is missing.
   const auto recipe_rows = svc.models();

@@ -756,10 +756,10 @@ struct Importer {
         if (st.missing_paths.size() < 200) st.missing_paths.push_back(x.path);
       }
       std::optional<std::int64_t> id = lib.track_id_for_path(x.path);
-      bool by_path = id.has_value(), by_name = false;
+      bool by_path = id.has_value(), found_by_name = false;
       if (!id && opt.match_by_name) {
         id = match_by_name(x);
-        by_name = id.has_value();
+        found_by_name = id.has_value();
       }
       if (id) {
         const bool first_claim = claimed.insert(*id).second;
@@ -776,7 +776,7 @@ struct Importer {
           continue;
         }
         bool changed = false;
-        if (by_name) {
+        if (found_by_name) {
           std::error_code e2;
           if (fs::exists(from_utf8(x.path), e2)) {  // the file moved: follow it
             lib.set_track_path(*id, x.path);

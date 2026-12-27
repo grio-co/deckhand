@@ -333,7 +333,7 @@ HRESULT open_reader(const std::string& path, Com<IMFSourceReader>& reader) {
 
 bool media_type_info(IMFSourceReader* r, UINT32& channels, UINT32& rate) {
   Com<IMFMediaType> t;
-  if (FAILED(r->GetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, t.put()))) return false;
+  if (FAILED(r->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), t.put()))) return false;
   channels = rate = 0;
   t->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels);
   t->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);

@@ -185,10 +185,10 @@ Target map_binding(std::string_view n) {
           {"half", "grid_scale", 0.5},       {"double", "grid_scale", 2},        {"tap", "grid_tap", 0},
           {"reanalyse", "grid_reanalyse", 0}, {"lock", "grid_lock", 0},          {"undo", "grid_undo", 0},
           {"add_section", "grid_add_section", 0}, {"remove_section", "grid_remove_section", 0}};
-      for (const auto& g : kGrid)
-        if (s[2].name == g.name) {
-          Target t = action(g.action, d);
-          t.step = g.step;
+      for (const auto& grid_key : kGrid)
+        if (s[2].name == grid_key.name) {
+          Target t = action(grid_key.action, d);
+          t.step = grid_key.step;
           return t;
         }
       if (s[2].name == "bpm") return info("grid_bpm", d);
@@ -225,6 +225,22 @@ Target map_binding(std::string_view n) {
       const int d = s[1].idx;
       const std::string k = s[3].name;
       if (k == "high" || k == "mid" || k == "low") return control("deck" + std::to_string(d + 1) + ".eq_" + k, d, 0, 1, 0.5);
+    }
+    if (s.size() == 4 && s[1].name == "master" && s[2].name == "fx" && s[2].idx >= 0) {  // the master bus's effect slots
+      const std::string fx = "mixer.fx" + std::to_string(s[2].idx + 1) + ".";
+      Target t;
+      if (s[3].name == "select") {
+        t = control(fx + "select", -1, 0, 14, 0);
+        t.special = Special::FxSelect;
+      } else if (s[3].name == "on") {
+        t = control(fx + "on");
+      } else if (s[3].name == "wet") {
+        t = control(fx + "wet", -1, 0, 1, 0);
+      } else {
+        return {};
+      }
+      t.index = s[2].idx;
+      return t;
     }
     const std::string k = rest(1);
     if (k == "crossfader") return control("mixer.crossfader", -1, 0, 1, 0.5);
@@ -960,6 +976,20 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
     case skin::Kind::Browser:
     case skin::Kind::Tree: host.draw_custom(w, t, st, r); break;
     default: break;
+  }
+
+  // ---- "you just touched this": a ring round the control, on top so it shows on any skin
+  if (t.type == Target::Type::Control && (w.kind == skin::Kind::Button || w.kind == skin::Kind::Knob ||
+                                          w.kind == skin::Kind::Fader || w.kind == skin::Kind::PathFader)) {
+    float lit = host.activity(t);
+    if (active_ == i && in.down && w.kind != skin::Kind::Button) lit = 1.0f;  // a button already shows its pressed state
+    if (lit > 0.01f) {
+      const gfx::Color c = t.deck >= 0 && t.deck < 4 ? theme_.deck[t.deck] : theme_.accent;
+      const auto with = [&](float a) { return (c & 0x00FFFFFFu) | (static_cast<gfx::Color>(std::lround(a * lit * 255.0f)) << 24); };
+      const float rad = w.kind == skin::Kind::Knob ? std::min(r.w, r.h) / 2 : std::max(st.radius, 4.0f);
+      dl_.rrect(r.x, r.y, r.w, r.h, rad, with(0.22f));
+      dl_.rrect_outline(r.x - 1, r.y - 1, r.w + 2, r.h + 2, rad + 1, with(0.95f), 2.0f);
+    }
   }
 }
 

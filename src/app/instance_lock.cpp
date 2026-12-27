@@ -1,3 +1,4 @@
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/app/instance_lock.hpp"
 
 #include <cstdio>
@@ -47,8 +48,8 @@ std::unique_ptr<InstanceLock> InstanceLock::acquire(const std::string& data_dir,
   holder.clear();
   error.clear();
   std::error_code ec;
-  fs::create_directories(fs::u8path(data_dir), ec);
-  const fs::path file = fs::u8path(data_dir) / file_name();
+  fs::create_directories(deckhand::utf8_path(data_dir), ec);
+  const fs::path file = deckhand::utf8_path(data_dir) / file_name();
   std::unique_ptr<InstanceLock> lock(new InstanceLock());
   lock->impl_.reset(new Impl());
   const std::string mine = pid_text();

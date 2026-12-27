@@ -17,8 +17,10 @@ struct Issue {
 };
 
 struct ValidationReport {
+  static constexpr std::size_t kMaxIssues = 100000;  // further issues are only counted (dropped_*)
   std::vector<Issue> issues;
   std::size_t tables_checked = 0, tracks_checked = 0, files_checked = 0;
+  std::size_t dropped_errors = 0, dropped_warnings = 0;
 
   std::size_t errors() const;
   std::size_t warnings() const;

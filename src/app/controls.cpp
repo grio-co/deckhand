@@ -61,7 +61,7 @@ const Def kDeck[] = {
     {"reverse", Kind::Toggle, Op::Reverse, 0, 1, "0 off, 1 on, none = toggle", "Play backwards"},
     {"loop_move", Kind::Value, Op::LoopMove, -64, 64, "beats, signed", "Move the active loop"},
     {"loop_exit", Kind::Trigger, Op::LoopExit, 0, 1, "none", "Leave the active loop"},
-    {"color_fx", Kind::Value, Op::ColorFx, 0, 5, "0 filter, 1 noise, 2 dub echo, 3 crush, 4 pitch, 5 space", "Effect driven by the filter knob"},
+    {"color_fx", Kind::Value, Op::ColorFx, 0, 6, "0 filter, 1 noise, 2 dub echo, 3 crush, 4 pitch, 5 space, 6 sweep", "Effect driven by the filter knob"},
     {"auto_gain", Kind::Value, Op::AutoGain, -24, 12, "dB", "Loudness trim applied before the channel"},
     {"metronome", Kind::Toggle, Op::Metronome, 0, 1, "0 off, 1 on, none = toggle", "Click on every grid beat, on the headphone bus only"},
 };
@@ -109,6 +109,13 @@ const Def kSampler[] = {
     {"loop", Kind::Value, Op::SamplerLoop, 0, 1, "0 one-shot, 1 loop", "Loop the sample"},
     {"sync", Kind::Value, Op::SamplerSync, 0, 1, "0 off, 1 on", "Follow the master tempo"},
 };
+
+template <std::size_t N>
+const Def* def_for(const Def (&defs)[N], Op op) {
+  for (const Def& d : defs)
+    if (d.op == op) return &d;
+  return nullptr;
+}
 
 const char* kind_name(Kind k) {
   switch (k) {
@@ -912,6 +919,26 @@ bool build_control(const IEngine& engine, std::string_view name, bool has_value,
     }
   }
   return false;
+}
+
+std::string command_control_name(const Command& c) {
+  Op op = c.op;
+  if (op == Op::CueUp) op = Op::CueDown;
+  if (op == Op::HotCueUp) op = Op::HotCueDown;
+  const int deck = c.deck;
+  if (const Def* d = def_for(kFx, op)) {
+    const std::string slot = ".fx" + std::to_string(c.i + 1) + "." + d->name;
+    if (deck == kFxMaster) return "mixer" + slot;
+    return deck < kMaxDecks ? "deck" + std::to_string(deck + 1) + slot : std::string();
+  }
+  if (const Def* d = def_for(kMixer, op)) return std::string("mixer.") + d->name;
+  if (const Def* d = def_for(kDeck, op)) {
+    if (deck >= kMaxDecks) return {};
+    std::string name = "deck" + std::to_string(deck + 1) + "." + d->name;
+    if (d->slot) name += "." + std::to_string(c.i + 1);
+    return name;
+  }
+  return {};
 }
 
 bool apply_control(IEngine& engine, std::string_view name, bool has_value, double value, std::string& error) {

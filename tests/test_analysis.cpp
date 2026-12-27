@@ -1190,9 +1190,9 @@ void demo_track(const std::string& path, double expect_bpm) {
               r.beats.downbeat_confidence, r.beats.confidence, r.key.name.c_str(), r.key.wheel.c_str(), r.key.confidence,
               r.key.tuning_cents, r.loudness.integrated_lufs, r.loudness.sample_peak_dbfs);
   // Real music, no ground truth here: print the structure for eyeballing (not asserted).
-  for (const auto& s : r.phrases.sections)
-    std::printf("    phrase %6.1f-%6.1f s bars %3d..%3d e%-2d %-9s (%.2f) boundary %.2f\n", s.start_ms / 1000, s.end_ms / 1000,
-                s.start_bar, s.end_bar, s.energy, s.label.c_str(), s.label_confidence, s.boundary_confidence);
+  for (const auto& section : r.phrases.sections)
+    std::printf("    phrase %6.1f-%6.1f s bars %3d..%3d e%-2d %-9s (%.2f) boundary %.2f\n", section.start_ms / 1000, section.end_ms / 1000,
+                section.start_bar, section.end_bar, section.energy, section.label.c_str(), section.label_confidence, section.boundary_confidence);
 }
 
 }  // namespace

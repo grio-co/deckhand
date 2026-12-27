@@ -1,4 +1,4 @@
-// HTTPS GET over OpenSSL: certificate chain and host name verified against the system trust store, timeouts, at most three
+// HTTPS GET over OpenSSL: certificate chain and host name verified against the system trust store (Keychain roots on macOS), timeouts, at most three
 // redirects (https, same host), response size cap. Built only with a TLS library; otherwise a transport that always fails.
 #include "deckhand/metadata/metadata.hpp"
 #include "http_parse.hpp"
@@ -16,6 +16,11 @@
 #include "../api/sockport.hpp"
 #if defined(_WIN32)
 #include <wincrypt.h>
+#endif
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/SecCertificate.h>
+#include <Security/SecTrust.h>
 #endif
 #endif
 
@@ -49,6 +54,27 @@ bool load_trust(SSL_CTX* ctx, const std::string& ca_file) {
     CertCloseStore(store, 0);
   }
 #else
+#if defined(__APPLE__)
+  // DeckHand's OpenSSL is built from source and has no certificate store: take the system's root certificates from the
+  // Keychain (the roots Safari and URLSession trust by default). /etc/ssl/cert.pem below is a fallback.
+  CFArrayRef anchors = nullptr;
+  if (SecTrustCopyAnchorCertificates(&anchors) == errSecSuccess && anchors) {
+    X509_STORE* xs = SSL_CTX_get_cert_store(ctx);
+    for (CFIndex i = 0, n = CFArrayGetCount(anchors); i < n; ++i) {
+      auto cert = static_cast<SecCertificateRef>(const_cast<void*>(CFArrayGetValueAtIndex(anchors, i)));
+      CFDataRef der = SecCertificateCopyData(cert);
+      if (!der) continue;
+      const unsigned char* p = CFDataGetBytePtr(der);
+      if (X509* x = d2i_X509(nullptr, &p, CFDataGetLength(der))) {
+        if (X509_STORE_add_cert(xs, x) == 1) ok = true;
+        X509_free(x);
+      }
+      CFRelease(der);
+    }
+    CFRelease(anchors);
+  }
+  ERR_clear_error();  // duplicates of a root already in the store are reported as errors
+#endif
   for (const char* f : {"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"})
     if (file_exists(f) && SSL_CTX_load_verify_locations(ctx, f, nullptr) == 1) ok = true;
 #endif

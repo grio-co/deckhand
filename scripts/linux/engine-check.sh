@@ -36,6 +36,8 @@ echo "== 1. start UI with a track, mute, play"
 start_ui --deck-a "$OUT/engine/long.flac"
 wait_api && ok "API up" || { bad "API did not come up"; tail -20 "$DATA/deckhand.log"; }
 sleep 3
+# Loading (decode + analysis) can take much longer than 3 s on a slow or emulated host (x86-64 under QEMU on Apple silicon).
+i=0; while [ $i -lt 120 ] && ! api http://127.0.0.1:7373/v1/decks/1 | grep -q '"loaded":true'; do sleep 0.5; i=$((i+1)); done
 EP=$(engine_pid); [ -n "$EP" ] && ok "helper running (pid $EP)" || bad "no deckhand-engine process"
 api -X POST -d '{"value":0}' http://127.0.0.1:7373/v1/mixer/master_level >/dev/null
 api -X POST http://127.0.0.1:7373/v1/decks/1/play >/dev/null

@@ -906,6 +906,77 @@ void filter_proc(FxUnit& u, const FxCtx& cx, float* buf, int n) {
   }
 }
 
+// ---- appended effects (protocol 16) --------------------------------------------------------------------------
+// Sweep: one state-variable filter. Left of centre it is a notch whose frequency falls as the knob turns, right of
+// centre a resonant band-pass whose frequency rises. Fades in over the first eighth of the travel.
+void sweep_proc(FxUnit& u, const FxCtx& cx, float* buf, int n) {
+  const K k = coefs(cx);
+  float a1 = 0, a2 = 0, a3 = 0, kk = 1, amt = 0;
+  bool notch = false;
+  for (int i = 0; i < n; ++i) {
+    smooth(u, k);
+    if ((i & 15) == 0) {
+      const float d = u.param_s - 0.5f;
+      amt = std::min(1.0f, std::fabs(d) * 2.0f);
+      notch = d < 0;
+      const double fc = std::min(200.0 * std::pow(40.0, notch ? 1.0 - amt : amt), cx.sr * 0.45);
+      const double g = std::tan(kPi * fc / cx.sr);
+      kk = notch ? 1.6f : 0.4f;
+      a1 = static_cast<float>(1.0 / (1.0 + g * (g + kk)));
+      a2 = static_cast<float>(g) * a1;
+      a3 = static_cast<float>(g) * a2;
+    }
+    const float m = u.on_s * u.wet_s * std::min(1.0f, amt * 4.0f);
+    for (int c = 0; c < 2; ++c) {
+      float& ic1 = u.s[c * 2];
+      float& ic2 = u.s[c * 2 + 1];
+      const float x = buf[i * 2 + c];
+      const float v3 = x - ic2, v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + a3 * v3;
+      ic1 = fz(2 * v1 - ic1);
+      ic2 = fz(2 * v2 - ic2);
+      const float y = notch ? x - kk * v1 : kk * v1;
+      buf[i * 2 + c] = x + (y - x) * m;
+    }
+  }
+}
+
+// Layer freeze: a loop one beat length long. Each pass keeps part of what it held and adds what is playing; at the top
+// of the knob nothing new goes in and nothing fades. n[0] = position, n[1] = length, n[2] = 1 once a pass is written
+// (so engaging needs no memset).
+inline float layer_limit(float v) {
+  const float a = std::fabs(v);
+  return a <= 0.8f ? v : std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) * 5.0f), v);
+}
+void layer_proc(FxUnit& u, const FxCtx& cx, float* buf, int n) {
+  const K k = coefs(cx);
+  constexpr int kFade = 96;
+  if (u.rise) {
+    u.n[0] = 0;
+    u.n[1] = static_cast<std::int32_t>(std::clamp<double>(beat_time(u, cx), 2 * kFade + 16, static_cast<double>(u.cap - 8)));
+    u.n[2] = 0;
+  }
+  if (u.n[1] <= 0) return;
+  for (int i = 0; i < n; ++i) {
+    smooth(u, k);
+    const bool frozen = u.n[2] != 0 && u.param_s >= 0.95f;
+    const float keep = 0.5f + 0.45f * u.param_s;
+    const int pos = u.n[0];
+    const float edge = std::max(0.0f, std::min({1.0f, static_cast<float>(pos) / kFade, static_cast<float>(u.n[1] - 1 - pos) / kFade}));
+    const float m = u.on_s * u.wet_s * edge;
+    for (int c = 0; c < 2; ++c) {
+      float& cell = u.mem[static_cast<std::size_t>(pos) * 2 + static_cast<std::size_t>(c)];
+      const float x = buf[i * 2 + c];
+      const float old = u.n[2] ? cell : 0.0f;
+      if (!frozen) cell = fz(layer_limit(old * keep + x * 0.7f));
+      buf[i * 2 + c] = x + old * m;
+    }
+    if (++u.n[0] >= u.n[1]) {
+      u.n[0] = 0;
+      u.n[2] = 1;
+    }
+  }
+}
+
 void plugin_proc(FxUnit& u, const FxCtx& cx, float* buf, int n) { fx_plugin_run(u, cx, buf, n); }
 void reset_none(FxUnit&) {}
 void reset_delay(FxUnit& u) { u.time_s = -1; }
@@ -944,6 +1015,8 @@ const FxDef kDefs[] = {
     {{EffectKind::BandKill, "Band Kill", "low", false, false, false, false, 1.0f, 0.5f, 1.0f, "mid", "high", "band_kill"}, bandkill_proc, reset_none, false},
     {{EffectKind::Reverser, "Reverser", "", true, false, false, false, 1.0f, 0.5f, 1.0f, "", "", "reverser"}, reverser_proc, reset_none, true},
     {{EffectKind::AutoPan, "Auto Pan", "depth", true, false, false, false, 1.0f, 0.8f, 1.0f, "shape", "", "auto_pan"}, autopan_proc, reset_none, false},
+    {{EffectKind::ColorSweep, "Sweep", "knob (0.5 = off, notch below, band-pass above)", false, false, false, true, 1.0f, 0.5f, 1.0f, "", "", "color_sweep"}, sweep_proc, reset_none, false},
+    {{EffectKind::LayerFreeze, "Layer Freeze", "layers (top = freeze)", true, false, false, false, 0.8f, 0.6f, 1.0f, "", "", "layer_freeze"}, layer_proc, reset_none, false},
     // Must stay last: effect_count() leaves it out. Parameters are the plug-in's own (FxChainEdit field >= kFxFieldPluginParam).
     {{EffectKind::Plugin, "Plug-in", "", false, true, false, false, 1.0f, 0.5f, 1.0f, "", "", "plugin"}, plugin_proc, reset_none, false},
 };
@@ -988,7 +1061,7 @@ void run_unit(FxUnit& u, const FxCtx& cx, float* buf, int n) {
 bool small_memory(EffectKind k) {
   switch (k) {
     case EffectKind::Isolator: case EffectKind::BandKill: case EffectKind::AutoPan: case EffectKind::Slicer: case EffectKind::Filter: case EffectKind::Transform:
-    case EffectKind::FilterSweep: case EffectKind::Phaser:
+    case EffectKind::FilterSweep: case EffectKind::Phaser: case EffectKind::ColorSweep:
       return true;
     default:
       return false;
@@ -1123,6 +1196,7 @@ void FxBus::run_colour(float* buf, int n, const FxCtx& cx, float knob) {
     case EffectKind::ColorCrush: u.wet = std::min(1.0f, a * 4.0f); u.param = a; break;
     case EffectKind::ColorPitch: u.wet = 1; u.param = knob; break;
     case EffectKind::ColorSpace: u.wet = a * 0.8f; u.param = 0.7f; break;
+    case EffectKind::ColorSweep: u.wet = 1; u.param = knob; break;
     default: break;
   }
   u.on = a > 0.02f;

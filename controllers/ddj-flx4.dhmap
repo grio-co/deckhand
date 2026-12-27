@@ -503,10 +503,11 @@ in button 91 3F modifier name=shift deck=2
 # ---- mixer and browse -----------------------------------------------------------
 in abs14  B6 1F 3F crossfader                  # 0 at the left
 in abs14  B6 0C 2C head_mix
-# MASTER LEVEL (B6 08/28) and HEADPHONE LEVEL (B6 0D/2D) send 14-bit MIDI (confirmed in the list), but the
-# list does not say whether the unit also applies them in hardware. Left unmapped to avoid applying
-# them twice; if those knobs do nothing, uncomment the two lines below.
-# in abs14 B6 08 28 master_level
+# MASTER LEVEL (B6 08/28) and HEADPHONE LEVEL (B6 0D/2D) send 14-bit MIDI (confirmed in the list). MASTER LEVEL drives
+# DeckHand's master level, which is needed when the sound comes from another device (the unit cannot change that).
+# Not yet checked: whether the unit also applies it to its own outputs, which would apply it twice. HEADPHONE LEVEL
+# stays unmapped for that reason; uncomment it if that knob does nothing.
+in abs14  B6 08 28 master_level
 # in abs14 B6 0D 2D head_level
 in rel2   B6 40 browse
 in rel2   B6 64 browse scale=10                # SHIFT + turn
@@ -518,16 +519,15 @@ in button 96 63 master_cue
 out 96 63 master_cue
 
 # ---- beat FX section (one unit; effect slot 1; routed to a channel with the CH select switch) ----
-# CH select switch: which note is which position is NOT stated in the list we have. Guess: 94 10 = CH1,
-# 94 11 = CH2, 95 10 / 95 11 = CH1&CH2 (both -> master, the only channel that covers both decks).
-# To confirm on hardware (docs/TESTING-FLX4.md). Only presses (non-zero data) assign.
+# CH select switch, as recorded from a real unit: every move sends the four notes 94 10, 94 11, 95 10, 95 11 in one
+# packet, 7F for those that are on: position 1 = 94 10, position 2 = 95 11, 1&2 = both (94 10 first). 1&2 goes to
+# the master, the only channel that covers both decks, so 94 10 is remembered as held for the 95 11 rules.
+in button 94 10 modifier name=beatfx_ch1
 in button 94 10 fx_assign unit=1 target=deck1
-in button 94 11 fx_assign unit=1 target=deck2
-in button 95 10 fx_assign unit=1 target=master
-in button 95 11 fx_assign unit=1 target=master
+in button 95 11 fx_assign unit=1 target=deck2 when=!beatfx_ch1
+in button 95 11 fx_assign unit=1 target=master when=beatfx_ch1
 # FX SELECT / SHIFT+FX SELECT: next / previous effect. BEAT arrows: shorter / longer time.
-# LEVEL/DEPTH is 14-bit. The list gives status B4 for it while its channel column says 6 (B5 would be
-# expected); the status column is used here, see docs/TESTING-FLX4.md.
+# LEVEL/DEPTH is 14-bit: B4 02/22 (recorded from a real unit with CH select on 1).
 # FX ON/OFF sends 94 47 for CH1 and CH1&CH2, 95 47 for CH2, so both toggle the assigned unit.
 # LED for FX ON/OFF: a footnote says it blinks on NOTE ON and lights on NOTE OFF, but the message table
 # lists no output message for it, so no out rule for the button itself.

@@ -51,7 +51,7 @@ full control API.
 - Decks: MP3, AAC, FLAC, WAV, AIFF; scrolling three-band waveforms with beat grid; cue, hot cues,
   loops, beat jump, tempo, beat sync, scratch and nudge; key lock and key shift; quantise; slip;
   reverse.
-- Mixer and effects: trim, three-band EQ, filter and five other colour effects, faders,
+- Mixer and effects: trim, three-band EQ, filter and six other colour effects, faders,
   crossfader, master, separate headphone cue bus; three effect slots per channel and on the
   master (14 beat effects); 16-slot sampler.
 - Crash isolation: the audio engine is a separate process that owns the sound device,
@@ -93,12 +93,14 @@ full control API.
 - **Cross-platform.** macOS first, then Windows and Linux; iOS in tandem.
 
 ## Building (macOS)
-Requires Xcode, CMake and OpenSSL (`brew install openssl`, used by the API server and sync). SQLCipher with full-text search
+Requires Xcode, CMake and Perl (macOS has it). OpenSSL is the pinned version from `scripts/openssl.env`, built from source by
+`scripts/build-openssl.sh` (the build scripts run it; see [docs/OPENSSL.md](docs/OPENSSL.md)). SQLCipher with full-text search
 is built from the vendored source in `third_party/sqlcipher` using CommonCrypto, so no SQLCipher install is needed on any
 platform (`-DDECKHAND_SYSTEM_SQLITE=ON` uses a system library instead).
 
     scripts/build-macos.sh          # builds, bundles and signs build/DeckHand.app
     ctest --test-dir build          # core tests
+    # plain CMake: cmake -S . -B build -DOPENSSL_ROOT="$(scripts/build-openssl.sh)"
 
 The script needs a code-signing identity: set `DECKHAND_SIGN_IDENTITY` or put its name in
 `.signing.local` (not committed).

@@ -7,6 +7,7 @@
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
 #include "deckhand/core/key_math.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/broadcast/json.hpp"
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/sync_settings.hpp"
@@ -43,7 +44,7 @@ void follow_moved_data_dir(Library& lib, const std::string& data_dir) {
   std::string here = data_dir;
   while (here.size() > 1 && here.back() == '/') here.pop_back();
   if (here.empty() || here[0] != '/') return;
-  const std::filesystem::path marker = std::filesystem::u8path(here + "/.data-dir");
+  const std::filesystem::path marker = utf8_path(here + "/.data-dir");
   std::string before;
   {
     std::ifstream in(marker);
@@ -311,6 +312,7 @@ void App::setup_engine(const std::vector<std::string>& mapping_folders) {
       });
       remote->set_ui_request_handler([this](const RemoteEngine::UiRequest& r) {
         switch (r.kind) {
+          case RemoteEngine::UiRequest::ControlUsed: mark_used(command_control_name(r.command)); break;
           case RemoteEngine::UiRequest::Browse: browse(r.value); break;
           case RemoteEngine::UiRequest::BrowsePress: browse_press(); break;
           case RemoteEngine::UiRequest::LoadSelected: load_selected(r.value); break;
@@ -1135,15 +1137,15 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->wave.size();
+  const std::size_t columns = 800, points = audio->drawn().size();
   info.overview.resize(columns);
   for (std::size_t c = 0; c < columns && points > 0; ++c) {
     const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
     WavePoint p;
     for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->wave[i].low);
-      p.mid = std::max(p.mid, audio->wave[i].mid);
-      p.high = std::max(p.high, audio->wave[i].high);
+      p.low = std::max(p.low, audio->drawn()[i].low);
+      p.mid = std::max(p.mid, audio->drawn()[i].mid);
+      p.high = std::max(p.high, audio->drawn()[i].high);
     }
     info.overview[c] = p;
   }

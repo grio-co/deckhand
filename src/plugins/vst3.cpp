@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 #include "backend.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/plugins/editor.hpp"
 #include "deckhand/plugins/preset.hpp"
 #include "deckhand/plugins/vst3.hpp"
@@ -57,7 +58,7 @@ std::string to_u8(const fs::path& p) {
   const auto s = p.u8string();
   return std::string(s.begin(), s.end());
 }
-fs::path from_u8(const std::string& s) { return fs::u8path(s); }
+fs::path from_u8(const std::string& s) { return deckhand::utf8_path(s); }
 
 std::string clean_field(std::string s) {
   for (char& c : s)

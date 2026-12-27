@@ -45,10 +45,11 @@ class RemoteEngine final : public IEngine {
   struct UiRequest {
     // PluginEditorClosed: a plug-in window is gone (value = unit id, target = chain target; also when the engine closed it:
     //   unit removed, chain cleared). PluginEditorsReset: the engine process was replaced, so no plug-in window is open any more.
-    enum Kind { Browse, BrowsePress, LoadSelected, PluginEditorClosed, PluginEditorsReset } kind = Browse;
+    enum Kind { Browse, BrowsePress, LoadSelected, PluginEditorClosed, PluginEditorsReset, ControlUsed } kind = Browse;
     int value = 0;  // Browse: steps, LoadSelected: deck, PluginEditorClosed: unit id
     int target = 0;  // PluginEditorClosed: the chain target (0 .. fx_target_count)
     bool by_user = false;  // PluginEditorClosed: the user closed it (false: the engine did)
+    Command command{};     // ControlUsed: op, deck and i of what the controller did (no values)
   };
   using UiRequestFn = std::function<void(const UiRequest&)>;
 
@@ -121,6 +122,7 @@ class RemoteEngine final : public IEngine {
   void close_input() override;
   std::vector<std::string> input_devices() override;
   InputStatus input_status() const override;
+  EngineHealth health() const override;  // as the engine process last published it (about every 100 ms)
   void input_tap_enable(bool on) override;
   std::size_t input_tap_read(float* interleaved_stereo, std::size_t max_frames) override;
   std::uint64_t input_tap_dropped() const override;

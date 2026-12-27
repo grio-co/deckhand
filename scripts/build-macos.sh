@@ -25,10 +25,14 @@ if [ -z "$IDENTITY" ] && [ "$SKIP_SIGN" = 0 ]; then
   exit 1
 fi
 
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+# The pinned OpenSSL (scripts/openssl.env), built once into a cache by build-openssl.sh.
+OSSL=$("$ROOT/scripts/build-openssl.sh")
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT="$OSSL" >/dev/null
 # Stop on any compile error: never bundle a stale library.
 LOG="$BUILD/build.log"
-if ! cmake --build "$BUILD" -j >"$LOG" 2>&1; then
+# Never a bare -j: with make that means unlimited compilers at once, which swamps the machine.
+JOBS=${DECKHAND_JOBS:-$(sysctl -n hw.ncpu)}
+if ! cmake --build "$BUILD" -j "$JOBS" >"$LOG" 2>&1; then
   grep -E "error|Error " -A3 "$LOG" | head -40 >&2
   echo "error: core build failed (full log: $LOG)" >&2
   exit 1
@@ -46,7 +50,7 @@ swiftc -O -swift-version 5 \
   -I "$ROOT/platform/macos/DeckHandKit/Sources/CDeckHand/include" \
   "$ROOT"/platform/macos/DeckHandKit/Sources/DeckHandKit/*.swift "$ROOT"/platform/macos/Shell/main.swift \
   -o "$APP/Contents/MacOS/DeckHand" \
-  -L "$BUILD" -ldh_app -ldh_video -ldh_lighting -ldh_plugins -ldh_stems -ldh_sync -ldh_services -ldh_broadcast -ldh_metadata -ldh_api -ldh_skin -ldh_i18n -ldh_export -ldh_capture -ldh_analysis -ldh_stems -ldh_midi -ldh_import \
+  -L "$BUILD" -ldh_app -ldh_video -ldh_lighting -ldh_plugins -ldh_stems -ldh_sync -ldh_services -ldh_broadcast -ldh_metadata -ldh_api -ldh_skin -ldh_i18n -ldh_export -ldh_capture -ldh_analysis -ldh_midi -ldh_import \
   -ldh_library -ldh_audio -ldh_gfx -ldh_log -ldh_platform -ldh_miniaudio \
   $(cat "$BUILD/tls_link.txt") $(cat "$BUILD/sqlite_link.txt") -lc++ \
   -framework AppKit -framework Metal -framework MetalKit -framework QuartzCore -framework CoreText \

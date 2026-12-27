@@ -86,13 +86,14 @@ void add_pad(Pcm& p, double t, double dur, float amp) {
   }
 }
 
-enum class Feel { Straight, Break, Swing, Triplet };
+enum class Feel { Straight, Break, Swing, Triplet, LoudHat };
 const char* feel_name(Feel f) {
   switch (f) {
     case Feel::Straight: return "four-on-floor";
     case Feel::Break: return "breakbeat";
     case Feel::Swing: return "swung";
     case Feel::Triplet: return "triplet";
+    case Feel::LoudHat: return "loud hats";
   }
   return "";
 }
@@ -125,6 +126,11 @@ void play_beat(Pcm& p, Feel feel, int u, double t, double T) {
       if (back) add_snare(p, t, 0.5f);
       add_hat(p, t + T / 3.0, 0.4f);
       add_hat(p, t + 2.0 * T / 3.0, 0.5f);
+      break;
+    case Feel::LoudHat:  // house with off-beat hats that are louder onsets than a soft kick
+      add_kick(p, t, 0.45f);
+      if (back) add_snare(p, t, 0.6f);
+      add_hat(p, t + 0.5 * T, 0.95f);
       break;
   }
 }
@@ -283,6 +289,10 @@ int main(int argc, char** argv) {
       steady_case(f, bpm, false, amb);
       steady_case(f, bpm, true, amb);
     }
+  }
+  for (double bpm : {100.0, 124.0, 128.0}) {  // loud off-beat hats must not turn the beat into two thirds of it
+    steady_case(Feel::LoudHat, bpm, false, false);
+    steady_case(Feel::LoudHat, bpm, true, false);
   }
   fluid_cases();
   std::printf("analysis time: %.2f s for %.0f s of audio = %.2f s per minute of audio\n", g_analysis_s, g_audio_s,

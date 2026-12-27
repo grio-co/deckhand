@@ -3,6 +3,13 @@
 This file lists third-party material that DeckHand builds on or may download. SQLite/SQLCipher and miniaudio are documented in
 `third_party/sqlcipher/` and the headers under `third_party/miniaudio/`.
 
+## OpenSSL (see docs/OPENSSL.md)
+
+- **OpenSSL** (Apache License 2.0, https://www.openssl.org, https://github.com/openssl/openssl), the version pinned in
+  `scripts/openssl.env`, is built from the release source and linked statically into DeckHand on macOS, Linux and Windows
+  (`DECKHAND_SYSTEM_OPENSSL=1` builds on Linux link the distribution's copy instead). Binaries that ship must carry the
+  Apache-2.0 licence text (the `LICENSE.txt` in the OpenSSL source tarball).
+
 ## Stem separation (see docs/STEMS.md)
 
 - **No runtime dependency.** Stem models run on DeckHand's own graph executor (`src/stems/graph`, MIT like the rest of the project, written from the
