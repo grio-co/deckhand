@@ -108,6 +108,10 @@ enum { DH_MOD_SHIFT = 1, DH_MOD_COMMAND = 2, DH_MOD_ALT = 4, DH_MOD_CONTROL = 8 
 
 dh_app* dh_app_create(const dh_platform* platform, const dh_config* config);
 void    dh_app_destroy(dh_app* app);
+/* Optional, for shells without file drag and drop as the usual way in: the core then shows an "Add files" button and
+   calls `fn` (on the UI thread, from within dh_app_frame) when it is used. `fn` must return at once; the shell hands
+   each picked file to dh_app_open_file() later. NULL removes the button. */
+void    dh_app_set_add_files(dh_app* app, void (*fn)(void* user), void* user);
 /* Why the last dh_app_create() on this thread returned NULL, as text for the user, or "" when the reason is only in the log.
    Set when another DeckHand already runs on the same data folder (one instance per folder; the shell may bring that
    window to the front). */

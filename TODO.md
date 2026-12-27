@@ -79,7 +79,7 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
       then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
-- [ ] iOS app: feature parity with the desktop build (owner, 2026-11-26); see "iOS and iPadOS parity" below
+- [ ] iOS app: feature parity with the desktop build (owner, 2026-11-26); see "iOS and iPadOS parity" below (every gap there is closed or marked blocked; not yet run on a device)
 
 ## iOS and iPadOS parity (gaps against the desktop build, listed 2026-12-27)
 Already there: the shared core UI and features in iPad landscape, the app icon, bundled skins / languages / controller
@@ -97,16 +97,16 @@ Layout and touch
 - [x] Bluetooth buttons are native overlays on top of the status bar: use the core's own settings button
 
 Files
-- [ ] Folder and file choosers (sync folder, relink, video source, export "Other folder..."): no callbacks
-- [ ] Export to a USB stick through the Files picker
-- [ ] Files picker end to end, "Open in DeckHand" from other apps, drag and drop from Files
+- [x] Folder and file choosers (sync folder, relink, video source, export "Other folder..."): a folder export tried in the simulator
+- [x] Export to a USB stick through the Files picker (tried with a folder on the device; no real stick)
+- [x] "Add files" through the Files picker, "Open in DeckHand" from other apps, drag and drop from Files (the last two not exercised)
 
 Audio, video, system
-- [ ] Microphone / talk-over and audio capture (the session is playback only)
-- [ ] Keep a recording safe when the app goes to the background
-- [ ] Video output on an external display
-- [ ] Stem model download (the desktop downloader runs `curl`, which iOS does not allow)
-- [ ] OpenSSL for iOS: API / remote control server, metadata lookup, sync passphrase encryption
+- [x] Microphone / talk-over and audio capture (the built-in mic opens in the simulator; not listened to)
+- [x] Keep a recording safe in the background (the audio background mode keeps the engine running; the core is closed properly on quit; not exercised on a device)
+- [x] Video output on an external display (not tried: no external display here)
+- [x] Stem model download (NSURLSession; no model downloaded on iOS yet)
+- [x] OpenSSL for iOS: API / remote control server (answers in the simulator), metadata lookup and sync encryption (built; not exercised on iOS)
 
 Blocked or not possible on iOS
 - Lighting (Art-Net / sACN): needs Apple's multicast networking entitlement, requested by the account owner

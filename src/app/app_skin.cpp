@@ -273,6 +273,8 @@ bool App::read_flag(const ui::Target& t) {
         if (grid_edit_[i]) return true;
       return false;
     }
+    if (n == "touch") return touch_;
+    if (n == "can_add_files") return add_files_ != nullptr;
     if (n == "can_remove") {
       std::lock_guard<std::mutex> lock(browse_mutex_);
       return view_is_editable_playlist() && sel_ >= 0 && sel_ < static_cast<int>(rows_.size());
@@ -404,6 +406,8 @@ void App::do_action(const ui::Target& t) {
     cycle_skin();
   } else if (n == "layout") {
     toggle_layout();
+  } else if (n == "add_files") {
+    if (add_files_) add_files_(add_files_user_);
   } else if (n == "shift") {
     touch_shift_ = !touch_shift_;
   } else if (n.compare(0, 5, "page:") == 0) {

@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 import MetalKit
 
 final class DeckView: MTKView, UIKeyInput {
@@ -66,7 +67,7 @@ final class DeckView: MTKView, UIKeyInput {
     var autocorrectionType: UITextAutocorrectionType = .no
 }
 
-final class DeckViewController: UIViewController, MTKViewDelegate {
+final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInteractionDelegate {
     private var core: CoreBridge!
     private var renderer: Renderer!
     private var deck: DeckView { view as! DeckView }
@@ -108,23 +109,70 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         view.addGestureRecognizer(pinch)
         audio.onRouteChange = { [weak self] in self?.core.audioRouteChanged() }
+        files.presenter = self
         files.restoreBookmarks()
+        files.onFile = { [weak self] url, point in self?.core.openFile(url.path, at: point) }
+        core.files = files
+        view.addInteraction(UIDropInteraction(delegate: self))
+        let waiting = Self.pending
+        Self.pending = []
+        waiting.forEach(open(_:))
+        Self.current = self
         #if DEBUG
         // Test hook: SIMCTL_CHILD_DECKHAND_OPEN=<path> opens that file in the core a moment after launch.
         if let path = ProcessInfo.processInfo.environment["DECKHAND_OPEN"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.core.openFile(path) }
         }
         #endif
-        files.onFile = { [weak self] url in self?.core.openFile(url.path) }
-        files.presenter = self
-        NotificationCenter.default.addObserver(forName: .deckOpenFile, object: nil, queue: .main) { [weak self] _ in
-            self?.files.presentPicker()
+    }
+
+    // MARK: "Open in DeckHand" and drag and drop
+
+    private static weak var current: DeckViewController?
+    static var exists: Bool { current != nil }
+    static func shutDown() {
+        guard let c = current, c.core != nil, !c.core.modal else { return }
+        c.deck.isPaused = true
+        c.deck.delegate = nil
+        c.core = nil
+    }
+    private static var pending: [UIOpenURLContext] = []
+
+    static func open(_ contexts: Set<UIOpenURLContext>) {
+        if let c = current { contexts.forEach(c.open(_:)) } else { pending += contexts }
+    }
+    private func open(_ context: UIOpenURLContext) {
+        let url = context.url
+        if context.options.openInPlace {
+            files.add(url, at: CGPoint(x: -1, y: -1))
+        } else if let copy = FileAccess.importCopy(of: url) {  // the system's copy in Documents/Inbox
+            try? FileManager.default.removeItem(at: url)
+            core.openFile(copy.path)
+        }
+    }
+
+    func dropInteraction(_ i: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        session.hasItemsConforming(toTypeIdentifiers: [UTType.audio.identifier])
+    }
+    func dropInteraction(_ i: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: .copy)
+    }
+    func dropInteraction(_ i: UIDropInteraction, performDrop session: UIDropSession) {
+        let p = session.location(in: deck), s = deck.contentScaleFactor
+        let point = CGPoint(x: p.x * s, y: p.y * s)
+        for item in session.items where item.itemProvider.hasItemConformingToTypeIdentifier(UTType.audio.identifier) {
+            item.itemProvider.loadInPlaceFileRepresentation(forTypeIdentifier: UTType.audio.identifier) { [weak self] url, inPlace, _ in
+                // The URL is only good until this returns unless the file is the original: copy it here.
+                guard let url, let use = inPlace ? url : FileAccess.importCopy(of: url) else { return }
+                DispatchQueue.main.async { self?.files.add(use, at: point) }
+            }
         }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        if core.modal { return }  // a picker is up inside the previous frame
         let size = view.bounds.size, insets = view.safeAreaInsets
         if size != lastSize || insets != lastInsets {
             lastSize = size; lastInsets = insets
@@ -171,4 +219,3 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         g.scale = 1
     }
 }
-extension Notification.Name { static let deckOpenFile = Notification.Name("deckOpenFile") }

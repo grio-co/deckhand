@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// Playback category, small buffer, 4 output channels when offered, interruption + route handling.
+/// Play-and-record category, small buffer, 4 output channels when offered, interruption + route handling.
 /// The core picks master/cue pairs itself and reopens its output on each report.
 final class AudioSessionManager {
     var onRouteChange: (() -> Void)?
@@ -8,7 +8,9 @@ final class AudioSessionManager {
 
     func start() {
         do {
-            try s.setCategory(.playback, mode: .default, options: [.allowAirPlay])  // .playback already allows A2DP (Bluetooth headphones/speakers)
+            // Play and record, for the microphone / talk-over and capture inputs. The permission question only appears
+            // when an input is first opened. Without .defaultToSpeaker an iPhone would play through its earpiece.
+            try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowAirPlay, .allowBluetoothA2DP])
             try s.setPreferredSampleRate(48_000)
             try s.setPreferredIOBufferDuration(0.005)
             try s.setActive(true)

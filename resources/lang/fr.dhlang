@@ -86,6 +86,7 @@ status.sample_loaded = Sampler {slot} : {title}
 fx.on = ON
 
 # Skins, panneaux, réglages, sampler, MIDI learn, détails du morceau
+app.add_files = Ajouter…
 app.settings = Réglages
 app.sampler = Sampler
 app.learn = MIDI learn

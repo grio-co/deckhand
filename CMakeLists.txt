@@ -67,7 +67,7 @@ function(dh_check_openssl_version found)
       "must use the pinned version: scripts/build-openssl.sh builds it.")
   endif()
 endfunction()
-if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(APPLE)
   set(OPENSSL_ROOT "" CACHE PATH "Static OpenSSL prefix from scripts/build-openssl.sh (it prints the prefix)")
   if(NOT EXISTS "${OPENSSL_ROOT}/lib/libssl.a" OR NOT EXISTS "${OPENSSL_ROOT}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL not found (OPENSSL_ROOT='${OPENSSL_ROOT}'). Build the pinned version and pass its prefix:\n"
@@ -256,11 +256,6 @@ dh_lib(midi      DEPS core log audio)
 dh_lib(broadcast DEPS core log)
 dh_lib(sync      DEPS core log library)
 dh_lib(api       DEPS core log)
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  # iOS has no OpenSSL and no API server: it links dh_api only for the JSON type, so the TLS/server sources are left out
-  # (they include OpenSSL headers). The OpenSSL include/link lines further down then name nothing that is compiled.
-  set_property(TARGET dh_api PROPERTY SOURCES src/api/json.cpp src/api/fileio.cpp)
-endif()
 
 # Lighting: DMX output (Art-Net, sACN, serial widgets) and the automatic show. Plain C++ and sockets, no dependency;
 # every output is off until the user enables it. Off for builds that must not carry it (iOS).
@@ -324,11 +319,11 @@ else()
   endif()
 endif()
 # Opt-in metadata fill from an open music database (src/metadata, docs/METADATA.md). Always built; without the option, or without a TLS
-# library (iOS), the network part is a stub that fails with a clear message. Off at run time until the user enables it.
+# library, the network part is a stub that fails with a clear message. Off at run time until the user enables it.
 option(DECKHAND_WITH_METADATA "Build the HTTPS client for the opt-in metadata lookup (OFF = stub)" ON)
 dh_lib(metadata DEPS core log library api)
 set(_dh_meta_tls OFF)
-if(DECKHAND_WITH_METADATA AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(DECKHAND_WITH_METADATA)
   if(APPLE)
     if(EXISTS "${OPENSSL_ROOT}/lib/libssl.a")
       set(_dh_meta_tls ON)
@@ -353,7 +348,7 @@ endif()
 target_compile_definitions(dh_metadata PRIVATE DH_METADATA_APP_VERSION="${PROJECT_VERSION}")
 target_include_directories(dh_metadata PRIVATE src/api src/metadata)
 
-# Sync folder encryption uses libcrypto; builds without OpenSSL (API off, e.g. iOS) cannot encrypt or read it.
+# Sync folder encryption uses libcrypto; builds with the API off cannot encrypt or read it.
 if(DECKHAND_WITH_API)
   target_compile_definitions(dh_sync PRIVATE DECKHAND_SYNC_CRYPTO=1)
   if(APPLE)
@@ -369,7 +364,7 @@ endif()
 dh_lib(skin      DEPS core log i18n)
 dh_lib(gfx       DEPS core log)
 dh_lib(services  DEPS core log library audio export analysis)
-# The API server needs OpenSSL; platforms without it (iOS) build with -DDECKHAND_WITH_API=OFF.
+# The API server needs OpenSSL; a build without it passes -DDECKHAND_WITH_API=OFF.
 if(DECKHAND_WITH_API)
   dh_lib(app     DEPS core log library import audio midi gfx services api i18n skin broadcast sync capture metadata)
   target_compile_definitions(dh_app PRIVATE DECKHAND_WITH_API=1)
@@ -412,6 +407,12 @@ file(GLOB dh_stems_graph_srcs CONFIGURE_DEPENDS src/stems/graph/*.cpp)
 target_sources(dh_stems PRIVATE ${dh_stems_graph_srcs})
 if(APPLE)
   target_link_libraries(dh_stems PUBLIC "-framework Accelerate")
+endif()
+if(IOS)  # no subprocesses there: the model download goes through NSURLSession
+  enable_language(OBJCXX)
+  target_sources(dh_stems PRIVATE src/stems/download_ios.mm)
+  set_source_files_properties(src/stems/download_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(dh_stems PUBLIC "-framework Foundation")
 endif()
 if(NOT DECKHAND_WITH_STEMS)
   target_compile_definitions(dh_stems PUBLIC DECKHAND_STEMS_DISABLED=1)

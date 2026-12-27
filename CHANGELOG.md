@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- iOS / iPadOS: microphone, talk-over and capture inputs; video output on an external display; OpenSSL built from the
+  pinned source, so the remote control API, the metadata lookup and encrypted sync folders are in the app. Servers are
+  verified with the system's trust evaluation (desktop tests check that it refuses a self-signed certificate).
+- iOS / iPadOS files: an "Add files" button (tracks and whole folders), folder and file choosers for sync, relink, video
+  and export, export to any folder or USB stick picked in Files, "Open in DeckHand", drag and drop of audio, and stem
+  model downloads through the system's networking. `dh_app_set_add_files` is new in the C API.
 - iOS / iPadOS touch use: layouts for iPhone portrait, iPhone landscape and iPad portrait (pages for decks, mixer, effects
   and library on the phone); swipe to scroll lists, press and hold to drag tracks, double tap, pinch to zoom and two-finger
   pan on the waveforms, several controls at once, a Shift button, iPad trackpad and mouse scrolling, and the Bluetooth

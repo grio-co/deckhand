@@ -1,5 +1,7 @@
 # iOS changelog
 ## Unreleased
+- Audio session is play-and-record; external-display video output; OpenSSL (API, metadata, sync encryption); one app window; the core is closed on quit.
+- Files: "Add files", blocking choosers for the core's "Choose..." buttons, saved folder access, export targets, "Open in DeckHand", audio drop.
 - Touch parity: gestures, multi-touch, trackpad scroll and pinch, tap counts; phone and portrait-iPad layouts in the default skin; the native Bluetooth overlay is replaced by the core's Settings button; 48 kHz preferred; simulator builds are signed and warning-free.
 - Parity merge: dh_stems linked, keymaps + stem-models bundled, hardware keyboard shortcuts (dh_app_key_event), mic usage string, parity status in docs/IOS.md
 - App icon asset catalog; link vendored SQLCipher (dh_sqlcipher) instead of system sqlite; merged origin/main

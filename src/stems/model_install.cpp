@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "deckhand/stems/model_install.hpp"
 
 #include <algorithm>
@@ -114,6 +117,7 @@ std::vector<CatalogueEntry> list_catalogue(const fs::path& dir, std::vector<std:
 }
 
 // ---- downloader: the system curl, no shell, no extra dependency ---------------------------------------------------------
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)  // iOS: download_ios.mm
 DownloadFn default_downloader() {
   return [](const std::string& url, const fs::path& dest, std::uint64_t, const std::function<void(std::uint64_t)>& bytes_cb,
             const std::atomic<bool>* cancel, std::string* error) -> bool {
@@ -160,6 +164,8 @@ DownloadFn default_downloader() {
 #endif
   };
 }
+
+#endif
 
 // ---- install / list / remove --------------------------------------------------------------------------------------------
 InstallResult install_model(const fs::path& data, const CatalogueEntry& e, bool accept, const std::function<void(float)>& progress,

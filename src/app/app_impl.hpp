@@ -339,6 +339,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool api_automix_control(const std::string& name, bool has_value, double value, std::string& error) override {
     return automix_control(name, has_value, value, error);
   }
+  void set_add_files(void (*fn)(void*), void* user) {
+    add_files_ = fn;
+    add_files_user_ = user;
+  }
   void open_file(const std::string& path, float x, float y);
   void audio_route() { audio_recheck_ = true; }
   const dh_frame* frame();
@@ -1166,6 +1170,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<SkinEntry> skins_;
   std::string skin_name_, variant_ = "main";
   std::string page_ = "decks";  // phone layouts: the page shown
+  void (*add_files_)(void*) = nullptr;  // the shell's file picker (dh_app_set_add_files)
+  void* add_files_user_ = nullptr;
   bool touch_shift_ = false;    // the Shift button of the touch layouts: held until tapped again
   std::string main_window_id() const;  // the skin window drawn as the main one: variant_, or a touch layout
   bool legacy_ = false;

@@ -1847,6 +1847,7 @@ void dh_app_key_release_all(dh_app* app) { app->app.key_release_all(); }
 void dh_app_open_file(dh_app* app, const char* path, float x, float y) {
   if (path) app->app.open_file(path, x, y);
 }
+void dh_app_set_add_files(dh_app* app, void (*fn)(void*), void* user) { app->app.set_add_files(fn, user); }
 void dh_app_audio_route(dh_app* app) { app->app.audio_route(); }
 bool dh_app_may_quit(dh_app* app) { return app->app.may_quit(); }
 bool dh_app_quit_confirmed(dh_app* app) { return app->app.quit_confirmed(); }

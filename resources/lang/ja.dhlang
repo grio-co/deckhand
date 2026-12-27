@@ -86,6 +86,7 @@ status.sample_loaded = サンプラー {slot}: {title}
 fx.on = ON
 
 # スキン、パネル、設定、サンプラー、MIDIラーン、トラック詳細
+app.add_files = 追加…
 app.settings = 設定
 app.sampler = サンプラー
 app.learn = MIDIラーン

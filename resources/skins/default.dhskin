@@ -76,6 +76,13 @@ template topbar dummy {
       state pressed { bg=press }
       state on { bg=accent color=bg }
     }
+    button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r w=84 margin=0,3 {
+      state hover { bg=hover }
+      state pressed { bg=press }
+    }
+    button bind="app.shift" show="app.touch" text="@touch.shift" font=small bg=panel2 border=line border_w=1 radius=r w=52 margin=0,3 {
+      state on { bg=warn color=bg }
+    }
     use btn bind="app.sampler" label="@app.sampler" w=84 on=accent
     use btn bind="app.learn" label="@app.learn" w=84 on=accent
     use btn bind="app.settings" label="@app.settings" w=84 on=accent
@@ -601,6 +608,7 @@ template toolbar dummy {
     use tog bind="app.export" label="@app.export_usb" on=accent
     use tog bind="app.layout" label="@app.layout_toggle" on=accent
     use tog bind="app.shift" label="@touch.shift" on=warn
+    button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3
   }
 }
 

@@ -262,6 +262,8 @@ Target map_binding(std::string_view n) {
   }
 
   if (g == "app" && s.size() == 3 && s[1].name == "window" && s[2].idx < 0) return info("window:" + s[2].name);  // true while that module window is shown
+  if (g == "app" && s.size() == 2 && s[1].name == "add_files") return action("add_files");
+  if (g == "app" && s.size() == 2 && (s[1].name == "touch" || s[1].name == "can_add_files")) return info(s[1].name);
   if (g == "app" && s.size() == 2 && s[1].name == "shift") return action("shift");  // touch screens have no Shift key
   if (g == "app" && s.size() == 3 && s[1].name == "page" && s[2].idx < 0)  // phone layouts: switch page; lit on the current one
     for (const char* p : {"decks", "mixer", "fx", "library"})
