@@ -647,9 +647,8 @@ Color rgb_of(int c) { return rgba((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 // Waveform bands, told apart by hue (the deck is shown by the bar at the left edge, not by the waveform).
 const Color kWaveLow = rgba(45, 112, 232), kWaveMid = rgba(240, 148, 38), kWaveHigh = rgba(244, 244, 236);
 
-// The analysis stores band peaks square-rooted, which flattens them into a block; raising them again lets kicks and
-// quiet passages stand apart. 0..1.
-float wave_height(std::uint8_t v) { return std::pow(static_cast<float>(v) / 255.0f, 1.6f); }
+// A drawn band peak, 0..1 (linear: see TrackAudio::view).
+float wave_height(std::uint8_t v) { return static_cast<float>(v) / 255.0f; }
 }  // namespace
 
 namespace {
@@ -736,18 +735,19 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   const float px_per_point = static_cast<float>(per_point * pt_per_sec);
   const long step = std::max(1L, static_cast<long>(std::floor(1.5f / std::max(px_per_point, 1e-4f))));
   const float col = std::max(px_per_point * static_cast<float>(step), 1.0f) + 0.5f;
-  long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(a.wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
+  const std::vector<WavePoint>& wave = a.drawn();
+  long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
   i0 -= i0 % step;  // columns stay put while the track scrolls
   for (long i = i0; i < i1; i += step) {
-    WavePoint p = a.wave[static_cast<std::size_t>(i)];
-    for (long k = 1; k < step && i + k < static_cast<long>(a.wave.size()); ++k) {
-      const WavePoint& q = a.wave[static_cast<std::size_t>(i + k)];
+    WavePoint p = wave[static_cast<std::size_t>(i)];
+    for (long k = 1; k < step && i + k < static_cast<long>(wave.size()); ++k) {
+      const WavePoint& q = wave[static_cast<std::size_t>(i + k)];
       p.low = std::max(p.low, q.low);
       p.mid = std::max(p.mid, q.mid);
       p.high = std::max(p.high, q.high);
     }
     const float x = x_of(static_cast<double>(i) * per_point);
-    const float hl = half * wave_height(p.low), hm = half * 0.8f * wave_height(p.mid), hh = half * 0.6f * wave_height(p.high);
+    const float hl = half * wave_height(p.low), hm = half * 0.85f * wave_height(p.mid), hh = half * 0.75f * wave_height(p.high);
     if (hl > 0.25f) dl_.rect(x, mid - hl, col, hl * 2, kWaveLow);
     if (hm > 0.25f) dl_.rect(x, mid - hm, col, hm * 2, kWaveMid);
     if (hh > 0.25f) dl_.rect(x, mid - hh, col, hh * 2, kWaveHigh);
@@ -769,7 +769,11 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
         dl_.triangle(x - 4, r.y, x + 4, r.y, x, r.y + 6, bar ? th.warn : th.text);
         if (bar && beat_px * 4 > 28) dl_.text(x + 4, r.y + r.h - 14, "1", 10, th.warn, Align::Left, 0, 1);
       } else {
-        dl_.rect(x, r.y, 1, r.h, with_alpha(th.text, bar ? 120 : 45));
+        // Ticks above and below, so the grid does not cut up the waveform; bar lines are red and longer.
+        const Color tick = bar ? rgba(255, 70, 70) : with_alpha(th.text, 170);
+        const float len = std::min(bar ? 9.0f : 5.0f, r.h * 0.2f), tw = bar ? 2.0f : 1.0f;
+        dl_.rect(x, r.y, tw, len, tick);
+        dl_.rect(x, r.y + r.h - len, tw, len, tick);
       }
     }
     (void)n;
@@ -908,8 +912,8 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
     };
     dl_.rect(x, ov.y + ov.h / 2 - 0.5f, cw + 0.5f, 1.0f, base);  // a centre line in the deck's colour, also through silence
     bar(wave_height(p.low), kWaveLow);
-    bar(0.8f * wave_height(p.mid), kWaveMid);
-    bar(0.6f * wave_height(p.high), kWaveHigh);
+    bar(0.85f * wave_height(p.mid), kWaveMid);
+    bar(0.75f * wave_height(p.high), kWaveHigh);
   }
   const auto x_at = [&](double frame) { return ov.x + static_cast<float>(frame / v.length) * ov.w; };
   draw_phrase_bands(info, ov.x, ov.y, ov.w, std::min(4.0f, ov.h * 0.3f), 0, v.length / std::max(1u, info.audio ? info.audio->sample_rate : 1u) * 1000.0, false, th);

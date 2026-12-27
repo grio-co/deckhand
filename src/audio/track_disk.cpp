@@ -30,6 +30,7 @@ std::shared_ptr<const TrackAudio> track_audio_to_disk(const std::shared_ptr<cons
   out->sample_rate = src->sample_rate;
   out->frames = src->frames;
   out->wave = src->wave;
+  out->view = src->view;
   out->wave_rate = src->wave_rate;
   out->ext_pcm = reinterpret_cast<const float*>(arr->data());
   out->ext_hold = arr;

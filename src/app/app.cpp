@@ -1109,15 +1109,15 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->wave.size();
+  const std::size_t columns = 800, points = audio->drawn().size();
   info.overview.resize(columns);
   for (std::size_t c = 0; c < columns && points > 0; ++c) {
     const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
     WavePoint p;
     for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->wave[i].low);
-      p.mid = std::max(p.mid, audio->wave[i].mid);
-      p.high = std::max(p.high, audio->wave[i].high);
+      p.low = std::max(p.low, audio->drawn()[i].low);
+      p.mid = std::max(p.mid, audio->drawn()[i].mid);
+      p.high = std::max(p.high, audio->drawn()[i].high);
     }
     info.overview[c] = p;
   }

@@ -6,8 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
-- Waveforms are drawn in three colours (blue lows, orange mids, white highs) with more contrast, on the scrolling
-  view and the whole-track overview.
+- Waveforms are drawn in three colours (blue lows, orange mids, white highs), from a sharper band split scaled to
+  each track's level. In the default skin the scrolling strips are taller, and the beat grid is drawn as ticks above
+  and below them with red bar marks.
 - A master effect row in the default skin's mixer (effect, ON, level): the beat FX of a two-deck controller shows
   there with its channel switch on 1&2.
 - Controls light up on screen when used: a button, knob, fader or hot-cue pad touched on a controller or from the

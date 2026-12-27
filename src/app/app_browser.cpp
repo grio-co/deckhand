@@ -726,15 +726,15 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   PreviewInfo info;
   info.id = track_id;
   info.title = row->artist.empty() ? row->title : row->artist + " - " + row->title;
-  const std::size_t columns = 600, points = audio->wave.size();
+  const std::size_t columns = 600, points = audio->drawn().size();
   info.overview.resize(columns);
   for (std::size_t c = 0; c < columns && points > 0; ++c) {
     const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
     WavePoint p;
     for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->wave[i].low);
-      p.mid = std::max(p.mid, audio->wave[i].mid);
-      p.high = std::max(p.high, audio->wave[i].high);
+      p.low = std::max(p.low, audio->drawn()[i].low);
+      p.mid = std::max(p.mid, audio->drawn()[i].mid);
+      p.high = std::max(p.high, audio->drawn()[i].high);
     }
     info.overview[c] = p;
   }
