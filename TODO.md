@@ -87,18 +87,18 @@ them in [CHANGELOG.md](CHANGELOG.md).
 
 Library and discovery
 - [x] Analysis: BPM, variable beat grid, key, loudness, three-band waveforms
-- [~] Background analysis and cue suggestions as soon as a track is added (owner, 2026-12-01; synthetic tests only; unseen)
+- [~] Background analysis and cue suggestions as soon as a track is added (owner, 2026-12-01; synthetic tests only; suggested cues seen on screen)
 - [x] First-sound load cue (user's main cue remembered), grid drift fix, downbeat tests (synthetic audio only)
-- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; unseen on screen)
+- [~] Phrase analysis shown on the waveform (tuned on synthetic tracks; not checked against real music)
 - [~] Tempo metrical level chosen from the onset pattern (synthetic patterns only; thresholds untuned on real music)
 - [~] Vocal regions on the main and overview waveforms from cached stems (synthetic tests only; unseen)
 - [~] Cue suggestions from phrases and the user's habits (free slots only, undoable; unseen)
 - [~] Track suggestions from the library by tempo, key, genre, energy and play history (unseen on screen)
 - [~] Two-player audition for set preparation: preparation mode on decks 3/4, headphones only (unheard)
 - [~] Browser: column view, filters, smart playlists, layout presets, a second pane, recursive folder
-      view, relocation of missing files (all unseen on screen)
-- [~] Shared (collaborative) playlists through the sync folder (API and panel; unseen; untried with a real replicated folder)
-- [x] Metadata safety: edit history, undo, restorable trash (API, CLI, panels; panels unseen)
+      view, relocation of missing files (panels seen on screen 2026-12-26; not exercised with a large library)
+- [~] Shared (collaborative) playlists through the sync folder (API and panel; untried with a real replicated folder)
+- [x] Metadata safety: edit history, undo, restorable trash (API, CLI, panels)
 - [x] Library import/export through the common DJ library XML and M3U8 (untested against other applications' files)
 - [ ] Streaming services and promo pools: each needs a partner agreement and account; pick services
       with the owner before any work
@@ -116,7 +116,7 @@ Performance
 - [~] More effects: Tape Echo, Beat Reverb, Tape Stop, Riser (build-up/release), Band Kill (isolator), Reverser, Auto Pan, Sweep, Layer Freeze (all unheard)
 - [ ] Timecode vinyl control (DVS): needs an audio interface with phono inputs to test
 - [x] MIDI learn, custom mappings (`.dhmap`), master output from the computer
-- [~] Custom keyboard shortcuts: keymap, defaults, panel (never run on screen; Windows keymap code never run)
+- [~] Custom keyboard shortcuts: keymap, defaults, panel (panel seen; keys not exercised by hand; Windows keymap code never run)
 
 Visuals, lighting, recording
 - [~] Video decks: clips and stills follow the decks, four-layer mixer, macOS output window and panel (unseen;

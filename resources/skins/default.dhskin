@@ -563,7 +563,7 @@ strings {
 
 // Optional detached library (the pop-out button): its own window beside the main one. Shells that cannot show several
 // windows never open it; the library stays docked above.
-window browser role=browser size=980x420 min=640x300 title="@window.browser" visible=false place="main over 80 120" {
+window browser role=browser size=1400x460 min=1240x300 title="@window.browser" visible=false place="main over 80 120" {
   column bg=bg pad=4 gap=gap {
     use library vis="app.multi_window"
   }
