@@ -234,9 +234,9 @@ bool parse_args(const std::vector<std::string>& t, std::size_t from, Args& a, st
     else if (k == "deadzone") a.deadzone = std::max(0.0f, std::min(0.45f, num));
     else if (k == "pickup") a.pickup = v == "1" ? 1 : 0;
     else if (k == "unit") {
-      const int n = std::atoi(v.c_str());
+      const int unit_no = std::atoi(v.c_str());
       if (v == "assigned") { a.fx_unit = 0; a.master_unit = false; }
-      else if (n >= 1 && n <= kFxUnits && v == std::to_string(n)) { a.fx_unit = n - 1; a.master_unit = false; }
+      else if (unit_no >= 1 && unit_no <= kFxUnits && v == std::to_string(unit_no)) { a.fx_unit = unit_no - 1; a.master_unit = false; }
       else if (v == "deck" || v == "master") { a.master_unit = v == "master"; a.fx_unit = -1; }
       else { error = "unit must be deck, master, assigned or 1.." + std::to_string(kFxUnits); return false; }
     }

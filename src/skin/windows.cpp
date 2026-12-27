@@ -408,7 +408,7 @@ bool parse_path(std::string_view d, PathCurve& out, std::string& error) {
       error = "path must start with a command";
       return false;
     }
-    float a, b, c2, d2, e, f;
+    float a = 0, b = 0, c2 = 0, d2 = 0, e = 0, f = 0;
     bool ok = true;
     switch (cmd) {
       case 'M':

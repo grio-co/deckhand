@@ -214,12 +214,23 @@ struct Interp {
         case 0x95: if (!rd(8)) return false; break;                             // FRAME
         case '.': return st.size() == 1 ? true : bad("pickle ends with an unexpected stack");  // STOP
         case '(': marks.push_back(st.size()); break;                            // MARK
-        case 'N': if (!push(mk(Val::None))) return false; break;
-        case 0x88: { auto v = mk(Val::Bool); v->i = 1; if (!push(v)) return false; break; }
-        case 0x89: { auto v = mk(Val::Bool); if (!push(v)) return false; break; }
-        case 'K': { auto b = rd(1); if (!b) return false; auto v = mk(Val::Int); v->i = *b; if (!push(v)) return false; break; }
-        case 'M': { auto b = rd(2); if (!b) return false; auto v = mk(Val::Int); v->i = le16(b); if (!push(v)) return false; break; }
-        case 'J': { auto b = rd(4); if (!b) return false; auto v = mk(Val::Int); v->i = std::int32_t(le32(b)); if (!push(v)) return false; break; }
+        case 'N': if (!push(mk(Val::None))) return false;
+          break;
+        case 0x88: { auto v = mk(Val::Bool); v->i = 1; if (!push(v)) return false;
+          break;
+        }
+        case 0x89: { auto v = mk(Val::Bool); if (!push(v)) return false;
+          break;
+        }
+        case 'K': { auto b = rd(1); if (!b) return false; auto v = mk(Val::Int); v->i = *b; if (!push(v)) return false;
+          break;
+        }
+        case 'M': { auto b = rd(2); if (!b) return false; auto v = mk(Val::Int); v->i = le16(b); if (!push(v)) return false;
+          break;
+        }
+        case 'J': { auto b = rd(4); if (!b) return false; auto v = mk(Val::Int); v->i = std::int32_t(le32(b)); if (!push(v)) return false;
+          break;
+        }
         case 0x8a: {  // LONG1
           auto l = rd(1); if (!l) return false;
           std::size_t len = *l;
@@ -228,9 +239,12 @@ struct Interp {
           std::uint64_t x = 0;
           for (std::size_t i = 0; i < len; ++i) x |= std::uint64_t(b[i]) << (8 * i);
           if (len && (b[len - 1] & 0x80) && len < 8) x |= ~0ull << (8 * len);
-          auto v = mk(Val::Int); v->i = std::int64_t(x); if (!push(v)) return false; break;
+          auto v = mk(Val::Int); v->i = std::int64_t(x); if (!push(v)) return false;
+            break;
         }
-        case 'G': { auto b = rd(8); if (!b) return false; std::uint64_t x = 0; for (int i = 0; i < 8; ++i) x = (x << 8) | b[i]; auto v = mk(Val::Float); std::memcpy(&v->d, &x, 8); if (!push(v)) return false; break; }
+        case 'G': { auto b = rd(8); if (!b) return false; std::uint64_t x = 0; for (int i = 0; i < 8; ++i) x = (x << 8) | b[i]; auto v = mk(Val::Float); std::memcpy(&v->d, &x, 8); if (!push(v)) return false;
+          break;
+        }
         case 'X': case 0x8c: case 'B': case 'C': {  // BINUNICODE, SHORT_BINUNICODE, BINBYTES, SHORT_BINBYTES
           bool shortlen = op == 0x8c || op == 'C';
           std::size_t len;
@@ -239,30 +253,49 @@ struct Interp {
           auto b = rd(len); if (!b && len) return false;
           auto v = mk(op == 'X' || op == 0x8c ? Val::Str : Val::Bytes);
           v->s.assign(reinterpret_cast<const char*>(b), len);
-          if (!push(v)) return false; break;
+          if (!push(v)) return false;
+            break;
         }
-        case ')': if (!push(mk(Val::Tuple))) return false; break;
-        case ']': if (!push(mk(Val::List))) return false; break;
-        case '}': if (!push(mk(Val::Dict))) return false; break;
+        case ')': if (!push(mk(Val::Tuple))) return false;
+          break;
+        case ']': if (!push(mk(Val::List))) return false;
+          break;
+        case '}': if (!push(mk(Val::Dict))) return false;
+          break;
         case 0x85: case 0x86: case 0x87: {  // TUPLE1/2/3
           std::size_t k = op - 0x84;
           if (!need(k)) return false;
           auto t = mk(Val::Tuple);
           t->v.assign(st.end() - long(k), st.end());
           st.resize(st.size() - k);
-          if (!push(t)) return false; break;
+          if (!push(t)) return false;
+            break;
         }
-        case 't': { std::vector<VP> it; if (!pop_mark(it)) return false; auto t = mk(Val::Tuple); t->v = std::move(it); if (!push(t)) return false; break; }
-        case 'a': { if (!need(2)) return false; VP x = pop(); if (st.back()->k != Val::List) return bad("APPEND to a non-list"); st.back()->v.push_back(x); break; }
-        case 'e': { std::vector<VP> it; if (!pop_mark(it)) return false; if (st.empty() || st.back()->k != Val::List) return bad("APPENDS to a non-list"); for (auto& x : it) st.back()->v.push_back(x); break; }
-        case 's': { if (!need(3)) return false; VP v = pop(), k = pop(); if (st.back()->k != Val::Dict && st.back()->k != Val::OrderedDict) return bad("SETITEM on a non-dict"); st.back()->kv.emplace_back(k, v); break; }
+        case 't': { std::vector<VP> it; if (!pop_mark(it)) return false; auto t = mk(Val::Tuple); t->v = std::move(it); if (!push(t)) return false;
+          break;
+        }
+        case 'a': { if (!need(2)) return false; VP x = pop(); if (st.back()->k != Val::List) return bad("APPEND to a non-list"); st.back()->v.push_back(x);
+          break;
+        }
+        case 'e': { std::vector<VP> it; if (!pop_mark(it)) return false; if (st.empty() || st.back()->k != Val::List) return bad("APPENDS to a non-list"); for (auto& x : it) st.back()->v.push_back(x);
+          break;
+        }
+        case 's': { if (!need(3)) return false; VP v = pop(), k = pop(); if (st.back()->k != Val::Dict && st.back()->k != Val::OrderedDict) return bad("SETITEM on a non-dict"); st.back()->kv.emplace_back(k, v);
+          break;
+        }
         case 'u': { std::vector<VP> it; if (!pop_mark(it)) return false; if (st.empty() || (st.back()->k != Val::Dict && st.back()->k != Val::OrderedDict) || it.size() % 2) return bad("SETITEMS on a non-dict");
                     for (std::size_t i = 0; i < it.size(); i += 2) st.back()->kv.emplace_back(it[i], it[i + 1]); break; }
         case 'q': { auto b = rd(1); if (!b) return false; if (!need(1)) return false; memo[*b] = st.back(); break; }
-        case 'r': { auto b = rd(4); if (!b) return false; if (!need(1)) return false; if (memo.size() > 4000000) return bad("pickle memo too large"); memo[le32(b)] = st.back(); break; }
+        case 'r': { auto b = rd(4); if (!b) return false; if (!need(1)) return false; if (memo.size() > 4000000) return bad("pickle memo too large"); memo[le32(b)] = st.back();
+          break;
+        }
         case 0x94: { if (!need(1)) return false; memo[memo.size()] = st.back(); break; }  // MEMOIZE
-        case 'h': { auto b = rd(1); if (!b) return false; auto it = memo.find(*b); if (it == memo.end()) return bad("bad memo reference"); if (!push(it->second)) return false; break; }
-        case 'j': { auto b = rd(4); if (!b) return false; auto it = memo.find(le32(b)); if (it == memo.end()) return bad("bad memo reference"); if (!push(it->second)) return false; break; }
+        case 'h': { auto b = rd(1); if (!b) return false; auto it = memo.find(*b); if (it == memo.end()) return bad("bad memo reference"); if (!push(it->second)) return false;
+          break;
+        }
+        case 'j': { auto b = rd(4); if (!b) return false; auto it = memo.find(le32(b)); if (it == memo.end()) return bad("bad memo reference"); if (!push(it->second)) return false;
+          break;
+        }
         case 'c': {  // GLOBAL "module\nname\n"
           std::size_t e1 = p; while (e1 < n && d[e1] != '\n') ++e1;
           std::size_t e2 = e1 + 1; while (e2 < n && d[e2] != '\n') ++e2;
@@ -270,9 +303,12 @@ struct Interp {
           auto g = mk(Val::Global);
           g->s = std::string(reinterpret_cast<const char*>(&d[p]), e1 - p) + " " + std::string(reinterpret_cast<const char*>(&d[e1 + 1]), e2 - e1 - 1);
           p = e2 + 1;
-          if (!push(g)) return false; break;
+          if (!push(g)) return false;
+            break;
         }
-        case 'R': { if (!need(2)) return false; VP a = pop(), f = pop(); VP out; if (!call(f, a, out)) return false; if (!push(out)) return false; break; }
+        case 'R': { if (!need(2)) return false; VP a = pop(), f = pop(); VP out; if (!call(f, a, out)) return false; if (!push(out)) return false;
+          break;
+        }
         case 'Q': {  // BINPERSID: ("storage", <storage class>, key, location, numel)
           if (!need(1)) return false;
           VP id = pop();
@@ -285,7 +321,8 @@ struct Interp {
           auto s = mk(Val::Storage);
           s->s = id->v[2]->s; s->dtype = dt; s->numel = std::uint64_t(id->v[4]->i);
           if (s->s.size() > 32) return bad("bad storage key");
-          if (!push(s)) return false; break;
+          if (!push(s)) return false;
+            break;
         }
         case 'b': {  // BUILD: only "set metadata on an OrderedDict" is accepted
           if (!need(2)) return false;

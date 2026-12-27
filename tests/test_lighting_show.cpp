@@ -19,14 +19,20 @@ using namespace deckhand::lighting;
 // ---- allocation counter (armed only around the render loop) ----
 static std::atomic<bool> g_armed{false};
 static std::atomic<long> g_allocs{0};
-void* operator new(std::size_t n) {
+// Kept out of line: GCC otherwise inlines only the delete and reports its free() as mismatched with new.
+#if defined(__GNUC__)
+#define DH_NOINLINE __attribute__((noinline))
+#else
+#define DH_NOINLINE
+#endif
+DH_NOINLINE void* operator new(std::size_t n) {
   if (g_armed.load(std::memory_order_relaxed)) g_allocs.fetch_add(1, std::memory_order_relaxed);
   void* p = std::malloc(n ? n : 1);
   if (!p) throw std::bad_alloc();
   return p;
 }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+DH_NOINLINE void operator delete(void* p) noexcept { std::free(p); }
+DH_NOINLINE void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 

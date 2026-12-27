@@ -343,15 +343,15 @@ out 97 00 sampler_playing slot=1 offset=8 mode=sampler
 out 97 00 loaded deck=1 mode=beatjump
 )", "Pad Test"), "Pad Test");
     Sink& k = r.sink;
-    std::size_t n = k.commands.size();
+    std::size_t sent = k.commands.size();
     r.send(0x97, 0, 0x7F);  // default mode is hot cue
-    CHECK(k.commands.size() == n + 1 && k.last().op == Op::HotCueDown && k.last().i == 0);
+    CHECK(k.commands.size() == sent + 1 && k.last().op == Op::HotCueDown && k.last().i == 0);
     r.send(0x90, 0x70, 0x7F);  // switch to beat loop while the pad is still down
     r.send(0x97, 0, 0x00);     // the release still reaches the hot cue
     CHECK(k.last().op == Op::HotCueUp && k.last().i == 0);
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0x97, 0, 0x7F);
-    CHECK(k.commands.size() == n + 1 && k.last().op == Op::BeatLoop && k.last().f == 0.25f);
+    CHECK(k.commands.size() == sent + 1 && k.last().op == Op::BeatLoop && k.last().f == 0.25f);
     r.send(0x97, 1, 0x7F);
     CHECK(k.last().op == Op::BeatLoop && k.last().f == 3.0f);
     r.send(0x90, 0x75, 0x7F);
@@ -365,9 +365,9 @@ out 97 00 loaded deck=1 mode=beatjump
     r.send(0x97, 0, 0x7F);
     CHECK(k.last().op == Op::SamplerTrigger && k.last().deck == 8);
     r.send(0x90, 0x73, 0x7F);  // keyboard: key shift, then the hot cue pressed last (slot 1)
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0x97, 0, 0x7F);
-    CHECK(k.commands.size() == n + 2 && k.commands[n].op == Op::KeyShift && k.commands[n].f == 2.0f);
+    CHECK(k.commands.size() == sent + 2 && k.commands[sent].op == Op::KeyShift && k.commands[sent].f == 2.0f);
     CHECK(k.last().op == Op::HotCueDown && k.last().i == 0);
     r.send(0x97, 0, 0x00);
     CHECK(k.last().op == Op::HotCueUp && k.last().i == 0);
@@ -375,17 +375,17 @@ out 97 00 loaded deck=1 mode=beatjump
     r.send(0x97, 0, 0x7F);
     CHECK(k.last().op == Op::KeyShift && k.last().f == -4.0f);
     r.send(0x90, 0x74, 0x7F);  // pad FX: momentary effect
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0x97, 0, 0x7F);
-    CHECK(k.commands.size() == n + 3);
-    CHECK(k.commands[n].op == Op::FxSelect && k.commands[n].i == 1 && k.commands[n].d == double(EffectKind::Echo));
-    CHECK(k.commands[n + 1].op == Op::FxTime && k.commands[n + 1].f == 0.5f);
+    CHECK(k.commands.size() == sent + 3);
+    CHECK(k.commands[sent].op == Op::FxSelect && k.commands[sent].i == 1 && k.commands[sent].d == double(EffectKind::Echo));
+    CHECK(k.commands[sent + 1].op == Op::FxTime && k.commands[sent + 1].f == 0.5f);
     CHECK(k.last().op == Op::FxEnable && k.last().f == 1.0f);
     r.send(0x97, 0, 0x00);
     CHECK(k.last().op == Op::FxEnable && k.last().f == 0.0f);
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0x97, 0, 0x7F);  // the effect is already selected
-    CHECK(k.commands.size() == n + 2);
+    CHECK(k.commands.size() == sent + 2);
 
     // LEDs: the pad shows the state of its current mode.
     DeckView dv[kMaxDecks];
@@ -444,9 +444,9 @@ out 90 7F modifier name=shift
     r.send(0x90, 0x7F, 0x7F);
     r.send(0x90, 0x0C, 0x00);
     CHECK(k.last().op == Op::CueUp);
-    std::size_t n = k.commands.size();
+    std::size_t sent = k.commands.size();
     r.send(0x90, 0x0C, 0x7F);
-    CHECK(k.commands.size() == n + 1 && k.last().op == Op::Seek);
+    CHECK(k.commands.size() == sent + 1 && k.last().op == Op::Seek);
     r.send(0x90, 0x20, 0x7F);  // sampler + shift = stop
     CHECK(k.last().op == Op::SamplerStop && k.last().deck == 0);
     DeckView dv[kMaxDecks];
@@ -466,23 +466,23 @@ out 90 7F modifier name=shift
     dv[0].filter = 0.8f;
     dv[0].trim = 0.2f;
     r.hub->tick(dv, kMaxDecks, 0.1);
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0xB0, 0x10, 0x7F);  // first sample far from the engine value: ignored
-    CHECK(k.commands.size() == n);
+    CHECK(k.commands.size() == sent);
     r.send(0xB0, 0x10, 0x60);  // crosses 0.8: takes over
-    CHECK(k.commands.size() == n + 1 && k.last().op == Op::Filter);
+    CHECK(k.commands.size() == sent + 1 && k.last().op == Op::Filter);
     r.send(0xB0, 0x10, 0x00);
     CHECK(k.last().op == Op::Filter && k.last().f == 0.0f);
     r.send(0x90, 0x7F, 0x7F);  // shift layer drives trim (engine 0.2)
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0xB0, 0x10, 0x7F);
-    CHECK(k.commands.size() == n);
+    CHECK(k.commands.size() == sent);
     r.send(0xB0, 0x10, 0x10);
     CHECK(k.last().op == Op::Trim);
     r.send(0x90, 0x7F, 0x00);  // back to the first layer: waits again
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0xB0, 0x10, 0x7F);
-    CHECK(k.commands.size() == n);
+    CHECK(k.commands.size() == sent);
   }
 
   // ---- soft takeover default, dead zone ----
@@ -502,19 +502,19 @@ in abs B0 04 tempo deck=1
     dv[0].tempo_range = 0.06;
     dv[0].tempo = 0.03;  // knob position 0.75
     r.hub->tick(dv, kMaxDecks, 0.0);
-    std::size_t n = k.commands.size();
+    std::size_t sent = k.commands.size();
     r.send(0xB0, 1, 0x00);
     r.send(0xB0, 1, 0x10);
-    CHECK(k.commands.size() == n);       // no jump
+    CHECK(k.commands.size() == sent);       // no jump
     r.send(0xB0, 1, 0x7F);               // crossed 0.5
-    CHECK(k.commands.size() == n + 1 && k.last().f == 1.0f);
+    CHECK(k.commands.size() == sent + 1 && k.last().f == 1.0f);
     r.send(0xB0, 1, 0x20);
-    CHECK(k.commands.size() == n + 2);   // stays engaged
+    CHECK(k.commands.size() == sent + 2);   // stays engaged
     r.send(0xB0, 2, 0x00);               // pickup=0 on a rule overrides the default
     CHECK(k.last().op == Op::Trim);
-    n = k.commands.size();
+    sent = k.commands.size();
     r.send(0xB0, 4, 0x00);
-    CHECK(k.commands.size() == n);
+    CHECK(k.commands.size() == sent);
     r.send(0xB0, 4, 0x60);  // 0.756 passes 0.75 from below? starts at 0, crosses 0.75 here
     CHECK(k.last().op == Op::Tempo && std::fabs(k.last().f - 0.512f) < 0.01f);
     r.send(0xB0, 3, 0x42);  // 0.52 is inside the +-0.1 dead zone around the centre
@@ -653,8 +653,8 @@ out 94 73 color_fx deck=1 effect=crush
   {
     Sink k;
     ControllerHub h(k, {});
-    for (int decks : {2, 4}) {
-      const std::vector<LearnChoice> choices = learn_choices(decks);
+    for (int learn_decks : {2, 4}) {
+      const std::vector<LearnChoice> choices = learn_choices(learn_decks);
       CHECK(choices.size() > 50);
       for (const LearnChoice& c : choices) {
         const bool ok = !c.label.empty() && !c.group.empty() && h.learn_begin(c.action);

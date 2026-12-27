@@ -706,9 +706,9 @@ void App::draw_settings(const Rect& m) {
     }
     y += line;
     for (const char* k : {"keysync.mode", "keysync.fine"}) {
-      const bool on = sv_[k] == "1";
-      if (ui_toggle({x, y, rw, 24}, T(std::string("settings.") + (k[8] == 'm' ? "keysync_compatible" : "keysync_fine")), on)) {
-        sv_[k] = on ? "0" : "1";
+      const bool option_on = sv_[k] == "1";
+      if (ui_toggle({x, y, rw, 24}, T(std::string("settings.") + (k[8] == 'm' ? "keysync_compatible" : "keysync_fine")), option_on)) {
+        sv_[k] = option_on ? "0" : "1";
         save_setting(k, sv_[k]);
         apply_key_sync_settings(*engine_, parse_key_sync_settings(sv_["keysync.mode"], sv_["keysync.fine"], lib_->setting("keysync.limit")));
       }

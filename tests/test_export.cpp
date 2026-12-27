@@ -462,8 +462,8 @@ int main() {
     for (std::size_t k = 0; k < in.waveform.size(); k += 97) {
       const auto& s = in.waveform[k];
       const unsigned pk = std::max({s.low, s.mid, s.high});
-      CHECK((r.pwv3[k] & 0x1F) == (pk * 31 + 127) / 255);
-      CHECK(((r.pwv5[k] >> 2) & 0x1F) == (pk * 31 + 127) / 255);
+      CHECK(static_cast<unsigned>(r.pwv3[k] & 0x1F) == static_cast<unsigned>((pk * 31 + 127) / 255));
+      CHECK(static_cast<unsigned>((r.pwv5[k] >> 2) & 0x1F) == static_cast<unsigned>((pk * 31 + 127) / 255));
     }
     CHECK(r.pvbr_entries == 400);
   }
@@ -661,10 +661,10 @@ int main() {
       t.cues.erase(std::remove_if(t.cues.begin(), t.cues.end(), [](const ExportCue& c) { return c.time_ms > 9000; }), t.cues.end());
       a.push_back(std::move(t));
     }
-    std::vector<ExportPlaylist> pl = {{1, "Set", 0, false, {1, 2, 3}}};
+    std::vector<ExportPlaylist> one_set = {{1, "Set", 0, false, {1, 2, 3}}};
     ExportOptions oa;
     oa.destination = (tmp / "cmp_a").string();
-    CHECK(export_usb(a, pl, oa, err));
+    CHECK(export_usb(a, one_set, oa, err));
     CompareReport same;
     CHECK(compare_exports(oa.destination, oa.destination, same, err));
     CHECK(same.identical() && same.matched_tracks == 6);
@@ -678,8 +678,8 @@ int main() {
     ExportOptions ob = oa;
     ob.destination = (tmp / "cmp_b").string();
     ob.write_color_preview = false;  // PWV4 only in the reference
-    pl.push_back({2, "Extra", 0, false, {4}});
-    CHECK(export_usb(b, pl, ob, err));
+    one_set.push_back({2, "Extra", 0, false, {4}});
+    CHECK(export_usb(b, one_set, ob, err));
     CompareReport diff;
     CHECK(compare_exports(oa.destination, ob.destination, diff, err));
     CHECK(!diff.identical() && diff.matched_tracks == 6);
@@ -910,9 +910,9 @@ int main() {
     std::vector<ExportPlaylist> pls;
     for (int f = 1; f <= 20; ++f) pls.push_back({f, "Folder " + std::to_string(f), 0, true, {}});
     for (int p = 0; p < 480; ++p) {
-      ExportPlaylist pl{21 + p, "Playlist " + std::to_string(p), 1 + p % 20, false, {}};
-      for (int k = 0; k < 60; ++k) pl.track_ids.push_back(1 + (p * 37 + k * 11) % 20000);
-      pls.push_back(std::move(pl));
+      ExportPlaylist big_pl{21 + p, "Playlist " + std::to_string(p), 1 + p % 20, false, {}};
+      for (int k = 0; k < 60; ++k) big_pl.track_ids.push_back(1 + (p * 37 + k * 11) % 20000);
+      pls.push_back(std::move(big_pl));
     }
     ExportOptions o;
     o.destination = (tmp / "big").string();
@@ -925,9 +925,9 @@ int main() {
     CHECK(validate_export(o.destination, rep, vo));
     CHECK(rep.ok() && rep.tracks_checked == 20000);
     const auto t3 = std::chrono::steady_clock::now();
-    ReadExport rx;
-    CHECK(read_export(o.destination, rx, err));
-    CHECK(rx.tracks.size() == 20000 && rx.playlists.size() == 500);
+    ReadExport big_rx;
+    CHECK(read_export(o.destination, big_rx, err));
+    CHECK(big_rx.tracks.size() == 20000 && big_rx.playlists.size() == 500);
     long rss_mb = -1;
 #if !defined(_WIN32)
     rusage ru{};

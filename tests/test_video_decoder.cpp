@@ -227,10 +227,10 @@ int main() {
       CHECK(rs->info().width == (turned ? 112 : 192) && rs->info().height == (turned ? 192 : 112));
       const Quads want = expected_quads(raw, c.deg, c.mirror);
       const auto end = Clock::now() + std::chrono::seconds(10);
-      bool got = false, first = true;
+      bool got = false, at_start = true;
       while (Clock::now() < end && !got) {
-        FramePtr f = rs->frame_at(0.2, 0, first);
-        first = false;
+        FramePtr f = rs->frame_at(0.2, 0, at_start);
+        at_start = false;
         if (f && f->valid()) {
           CHECK(f->width == rs->info().width && f->height == rs->info().height);
           Quads q;

@@ -35,7 +35,9 @@ namespace {
 
 std::string g_helper;  // path of deckhand-engine
 
+#if defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Wformat-security"
+#endif
 void note(const char* fmt, auto... a) {
   char buf[512];
   std::snprintf(buf, sizeof buf, fmt, a...);
@@ -380,22 +382,22 @@ void test_blocks() {
     }
     if (rng() % 4 == 0) b.resize(rng() % (b.size() + 1));
     std::vector<std::uint8_t> exact(b.begin(), b.end());
-    ParsedBlock out;
-    if (parse_block(exact.data(), exact.size(), BlockKind::Track, out, error, rng() % 2)) {
+    ParsedBlock parsed;
+    if (parse_block(exact.data(), exact.size(), BlockKind::Track, parsed, error, rng() % 2)) {
       ++accepted;
       // whatever got through must lie inside the buffer
       const auto* base = exact.data();
-      CHECK(reinterpret_cast<const std::uint8_t*>(out.pcm) >= base);
-      CHECK(reinterpret_cast<const std::uint8_t*>(out.pcm) + out.h.frames * 8 <= base + exact.size());
-      CHECK(out.grid.size() == out.h.grid_count);
-      for (const GridSection& g : out.grid) CHECK(g.bpm > 0 && std::isfinite(g.first_beat_frame));
+      CHECK(reinterpret_cast<const std::uint8_t*>(parsed.pcm) >= base);
+      CHECK(reinterpret_cast<const std::uint8_t*>(parsed.pcm) + parsed.h.frames * 8 <= base + exact.size());
+      CHECK(parsed.grid.size() == parsed.h.grid_count);
+      for (const GridSection& g : parsed.grid) CHECK(g.bpm > 0 && std::isfinite(g.first_beat_frame));
     }
   }
   for (int iter = 0; iter < 20000; ++iter) {
     std::vector<std::uint8_t> b(rng() % 4096);
     for (auto& x : b) x = static_cast<std::uint8_t>(rng());
-    ParsedBlock out;
-    CHECK(!parse_block(b.data(), b.size(), BlockKind::Track, out, error));
+    ParsedBlock parsed;
+    CHECK(!parse_block(b.data(), b.size(), BlockKind::Track, parsed, error));
   }
   note("block fuzz: 80000 malformed blocks, %d survived mutation (all in bounds)", accepted);
 }

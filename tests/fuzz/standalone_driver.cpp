@@ -305,7 +305,7 @@ int main(int argc, char** argv) {
 #if defined(DH_FUZZ_SANITIZER)
   __sanitizer_set_death_callback(on_death);
 #else
-  (void)on_death;
+  (void)&on_death;
 #endif
   for (int sig : {SIGSEGV, SIGABRT, SIGFPE, SIGILL}) std::signal(sig, on_signal);
 

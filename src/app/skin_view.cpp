@@ -185,10 +185,10 @@ Target map_binding(std::string_view n) {
           {"half", "grid_scale", 0.5},       {"double", "grid_scale", 2},        {"tap", "grid_tap", 0},
           {"reanalyse", "grid_reanalyse", 0}, {"lock", "grid_lock", 0},          {"undo", "grid_undo", 0},
           {"add_section", "grid_add_section", 0}, {"remove_section", "grid_remove_section", 0}};
-      for (const auto& g : kGrid)
-        if (s[2].name == g.name) {
-          Target t = action(g.action, d);
-          t.step = g.step;
+      for (const auto& grid_key : kGrid)
+        if (s[2].name == grid_key.name) {
+          Target t = action(grid_key.action, d);
+          t.step = grid_key.step;
           return t;
         }
       if (s[2].name == "bpm") return info("grid_bpm", d);

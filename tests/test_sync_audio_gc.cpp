@@ -134,7 +134,7 @@ void run(const std::string& pass) {
   s.sync_all();
   r = a.eng->sync_audio();
   CHECK(r.ok && r.removed == 1 && objects(s.folder).size() == 1);
-  (void)row_count;
+  (void)&row_count;
 }
 
 }  // namespace

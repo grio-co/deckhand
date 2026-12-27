@@ -1945,8 +1945,8 @@ struct Engine::Impl {
 
     // Key lock engages for steady forward play away from 1.0 (or with a key shift).
     const double pitch = std::exp2(static_cast<double>(d.key_shift) / 12.0);
-    const double dev = std::fabs(d.tempo_mult - 1.0);
-    const bool away = dev > (d.kl_hot ? 0.0005 : 0.001) || d.key_shift != 0.0f;
+    const double drift = std::fabs(d.tempo_mult - 1.0);
+    const bool away = drift > (d.kl_hot ? 0.0005 : 0.001) || d.key_shift != 0.0f;
     const bool want = d.keylock && steady && target > 0 && away;
     d.kl_hot = want;
     const float w_target = want ? 1.0f : 0.0f;
@@ -1970,9 +1970,9 @@ struct Engine::Impl {
         sg0[k] = d.st_g[k];
         sg1[k] = sg0[k] + std::clamp(tg[k] - sg0[k], -stepg, stepg);
         d.st_g[k] = sg1[k];
-        const float want = chains[fx_target_stem(di, k)].wants_audio() ? 1.0f : 0.0f;
+        const float stem_want = chains[fx_target_stem(di, k)].wants_audio() ? 1.0f : 0.0f;
         sp0[k] = d.st_sep[k];
-        sp1[k] = sp0[k] + std::clamp(want - sp0[k], -static_cast<float>(n) / 256.0f, static_cast<float>(n) / 256.0f);
+        sp1[k] = sp0[k] + std::clamp(stem_want - sp0[k], -static_cast<float>(n) / 256.0f, static_cast<float>(n) / 256.0f);
         d.st_sep[k] = sp1[k];
         sep_k[k] = (sp0[k] > 0 || sp1[k] > 0) && stem_blk;
         any_sep = any_sep || sep_k[k];
@@ -2640,7 +2640,7 @@ struct Engine::Impl {
     g_master_prev = mg1;
     g_head_prev = hg1;
     s_head_mix += (head_mix - s_head_mix) * 0.4f;
-    const float mix = s_head_mix;
+    const float head_mix = s_head_mix;
     float pl = 0, pr = 0;
     float tap_pre[kChunk * 2], tap_post[kChunk * 2];
     for (int i = 0; i < n; ++i) {
@@ -2658,8 +2658,8 @@ struct Engine::Impl {
       frame[master_ch] = ml;
       frame[master_ch + 1] = mr;
       if (phones_ch >= 0) {
-        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - mix) + master[i * 2] * mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
-        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - mix) + master[i * 2 + 1] * mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
+        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - head_mix) + master[i * 2] * head_mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
+        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - head_mix) + master[i * 2 + 1] * head_mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
       }
       pl = std::max(pl, std::fabs(ml));
       pr = std::max(pr, std::fabs(mr));

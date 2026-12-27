@@ -189,7 +189,7 @@ std::int64_t rice_search(const std::uint32_t* u, int n, int order, int cap, int&
   std::int64_t best = INT64_MAX;
   best_po = 0;
   for (int p = maxp; p >= 0; --p) {
-    std::int64_t bits = 6 + 4ll * (1 << p);
+    std::int64_t bits = 6 + 4ll * (1ll << p);
     for (std::size_t i = 0; i < sums.size(); ++i) bits += part_cost(sums[i], cnt[i]).bits;
     if (bits < best) { best = bits; best_po = p; }
     if (p > 0) {

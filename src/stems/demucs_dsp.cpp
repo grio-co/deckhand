@@ -17,7 +17,7 @@ struct Fft {
     for (std::size_t i = 0; i < n / 2; ++i) tw[i] = std::polar(1.0, -2 * kPi * double(i) / double(n));
     rev.resize(n);
     unsigned bits = 0;
-    while ((1u << bits) < n) ++bits;
+    while ((std::size_t{1} << bits) < n) ++bits;
     for (unsigned i = 0; i < n; ++i) { unsigned r = 0; for (unsigned b = 0; b < bits; ++b) if (i & (1u << b)) r |= 1u << (bits - 1 - b); rev[i] = r; }
   }
   // in-place forward transform (inverse = conj, transform, conj)
