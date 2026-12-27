@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Track details: edit album, genre, comment and the colour tag, not only title, artist, key and rating.
 - Scrolling waveforms have a glossy, see-through finish: each band is shaded with a highlight and a crisp bright edge,
   and the columns are thinner.
 - Two effects: Sweep on the filter knob (a moving notch to the left, a resonant band-pass to the right; mappings:

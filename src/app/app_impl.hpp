@@ -1201,6 +1201,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     bool confirm_reset = false;
     float scroll = 0, content = 0;
   } keys_ui_;
+  Field f_album_, f_genre_, f_comment_;
+  int tag_color_ = 0;
   Field f_title_, f_artist_, f_key_, f_rating_, f_relink_, f_relink_old_, f_sync_folder_, f_sync_name_, f_sync_pass_;
   Field* last_focus_ = nullptr;
   Field f_sync_music_, f_sync_budget_, f_sync_import_, f_sync_cleanup_;
