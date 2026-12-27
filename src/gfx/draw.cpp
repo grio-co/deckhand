@@ -164,6 +164,13 @@ void DrawList::rect(float x, float y, float w, float h, Color c) {
        white_u_, white_v_, white_u_, white_v_, c);
 }
 
+void DrawList::vgradient(float x, float y, float w, float h, Color top, Color bottom) {
+  if (w <= 0 || h <= 0) return;
+  const std::size_t first = vertices_.size();
+  rect(x, y, w, h, top);
+  if (vertices_.size() == first + 4) vertices_[first + 2].color = vertices_[first + 3].color = bottom;
+}
+
 void DrawList::outline(float x, float y, float w, float h, Color c, float t) {
   rect(x, y, w, t, c);
   rect(x, y + h - t, w, t, c);

@@ -649,6 +649,20 @@ const Color kWaveLow = rgba(45, 112, 232), kWaveMid = rgba(240, 148, 38), kWaveH
 
 // A drawn band peak, 0..1 (linear: see TrackAudio::view).
 float wave_height(std::uint8_t v) { return static_cast<float>(v) / 255.0f; }
+
+// One band of one waveform column, `h` above and below `mid`, drawn like hard candy: see-through towards the centre line
+// so the band behind shows, a crisp light edge at the tip and a gloss across the upper part.
+void candy_bar(gfx::DrawList& dl, float x, float w, float mid, float h, Color c) {
+  if (h <= 0.25f) return;
+  const Color white = rgba(255, 255, 255);
+  const Color tip = with_alpha(mix(c, white, 0.22f), 235), core = with_alpha(c, 150), foot = with_alpha(mix(c, rgba(0, 0, 0), 0.18f), 215);
+  dl.vgradient(x, mid - h, w, h, tip, core);
+  dl.vgradient(x, mid, w, h, core, foot);
+  if (h < 3.0f) return;
+  dl.vgradient(x, mid - h * 0.86f, w, h * 0.46f, with_alpha(white, 105), with_alpha(white, 8));  // gloss
+  dl.rect(x, mid - h, w, 1.0f, with_alpha(mix(c, white, 0.65f), 255));
+  dl.rect(x, mid + h - 1.0f, w, 1.0f, with_alpha(mix(c, white, 0.3f), 240));
+}
 }  // namespace
 
 namespace {
@@ -730,11 +744,12 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     dl_.rect(x0, r.y + r.h - 6, x1 - x0, 6, with_alpha(c, 110));
   }
   const double t0 = pos - window / 2, t1 = pos + window / 2;
-  // Waveform: columns of at least 1.5 points wide (several analysis points are merged when zoomed out), three bands.
+  // Waveform: columns about a point wide (several analysis points are merged when zoomed out), three bands. The columns
+  // abut exactly: they are translucent, so an overlap would show as a stripe.
   const double per_point = 1.0 / a.wave_rate;
   const float px_per_point = static_cast<float>(per_point * pt_per_sec);
-  const long step = std::max(1L, static_cast<long>(std::floor(1.5f / std::max(px_per_point, 1e-4f))));
-  const float col = std::max(px_per_point * static_cast<float>(step), 1.0f) + 0.5f;
+  const long step = std::max(1L, static_cast<long>(std::ceil(1.0f / std::max(px_per_point, 1e-4f))));
+  const float col = px_per_point * static_cast<float>(step);
   const std::vector<WavePoint>& wave = a.drawn();
   long i0 = std::max(0L, static_cast<long>(t0 * a.wave_rate)), i1 = std::min(static_cast<long>(wave.size()), static_cast<long>(t1 * a.wave_rate) + 2);
   i0 -= i0 % step;  // columns stay put while the track scrolls
@@ -748,9 +763,9 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     }
     const float x = x_of(static_cast<double>(i) * per_point);
     const float hl = half * wave_height(p.low), hm = half * 0.85f * wave_height(p.mid), hh = half * 0.75f * wave_height(p.high);
-    if (hl > 0.25f) dl_.rect(x, mid - hl, col, hl * 2, kWaveLow);
-    if (hm > 0.25f) dl_.rect(x, mid - hm, col, hm * 2, kWaveMid);
-    if (hh > 0.25f) dl_.rect(x, mid - hh, col, hh * 2, kWaveHigh);
+    candy_bar(dl_, x, col, mid, hl, kWaveLow);
+    candy_bar(dl_, x, col, mid, hm, kWaveMid);
+    candy_bar(dl_, x, col, mid, hh, kWaveHigh);
   }
   // Beat grid, over the waveform. In edit mode it is the point of the view: heavier lines, bar numbers, downbeats in colour.
   {

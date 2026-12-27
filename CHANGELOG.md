@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Scrolling waveforms have a glossy, see-through finish: each band is shaded with a highlight and a crisp bright edge,
+  and the columns are thinner.
 - Two effects: Sweep on the filter knob (a moving notch to the left, a resonant band-pass to the right; mappings:
   `color_fx effect=sweep`) and Layer Freeze (a beat-length loop that stacks what plays over it and freezes at the top
   of its knob). Engine protocol 16. Neither has been listened to.
