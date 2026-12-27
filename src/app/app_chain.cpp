@@ -232,7 +232,7 @@ void App::draw_chain_panel(const Rect& m) {
       if (ui_button({row.x + left_w - 26, row.y + 3, 22, row.h - 6}, "x", false)) remove_id = u.id;
       cy += row_h;
     }
-    if (move_from) {
+    if (move_from >= 0) {  // -1: no arrow was pressed
       FxChainEdit e;
       e.verb = FxChainVerb::Move;
       e.id = move_from;

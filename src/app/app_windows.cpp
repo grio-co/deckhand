@@ -335,6 +335,10 @@ void App::sync_panel_window() {
       if (!o->panel && o->role == "main") main = o.get();
     if (pw->has_anchor) {
       pw->st.x = pw->anchor_x;
+      if (main && main->st.have_pos) {  // a menu opened near the right edge stays inside the main window
+        const float k = win_eff_scale(*main) / std::max(0.1f, main->backing);
+        pw->st.x = std::max(main->st.x, std::min(pw->st.x, main->st.x + (main->pt_w - pw->pt_w) * k - 8));
+      }
       pw->st.y = pw->anchor_y;
       pw->st.have_pos = true;
     } else if (main && main->st.have_pos) {

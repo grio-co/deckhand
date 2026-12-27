@@ -6,6 +6,9 @@
 #include "deckhand/audio/plugin_host.hpp"
 
 #include <cctype>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 #include <cstdlib>
 #include <cstring>
 
@@ -143,6 +146,9 @@ void App::begin_export_menu() {
     for (const char* m : mounts) {
       for (std::filesystem::directory_iterator it(m, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_symlink(ec) || !it->is_directory(ec)) continue;  // the boot volume appears as a link
+#if !defined(_WIN32)
+        if (::access(it->path().c_str(), W_OK) != 0) continue;  // read-only volumes (recovery, disk images) cannot take an export
+#endif
         export_targets_.push_back(it->path().string());
       }
     }

@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
+- The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.
 - Edit history showed cue, grid and mix point changes as raw stored data; it now names the change. The keyboard
   shortcuts window is wider so action names are not cut off.
 - Tempo analysis: a track whose off-beat hi-hats register harder than the kick could be read at two thirds of its
