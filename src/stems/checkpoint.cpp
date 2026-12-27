@@ -284,7 +284,8 @@ struct Interp {
           break;
         }
         case 'u': { std::vector<VP> it; if (!pop_mark(it)) return false; if (st.empty() || (st.back()->k != Val::Dict && st.back()->k != Val::OrderedDict) || it.size() % 2) return bad("SETITEMS on a non-dict");
-                    for (std::size_t i = 0; i < it.size(); i += 2) st.back()->kv.emplace_back(it[i], it[i + 1]); break; }
+                    for (std::size_t i = 0; i < it.size(); i += 2) st.back()->kv.emplace_back(it[i], it[i + 1]);
+                    break; }
         case 'q': { auto b = rd(1); if (!b) return false; if (!need(1)) return false; memo[*b] = st.back(); break; }
         case 'r': { auto b = rd(4); if (!b) return false; if (!need(1)) return false; if (memo.size() > 4000000) return bad("pickle memo too large"); memo[le32(b)] = st.back();
           break;

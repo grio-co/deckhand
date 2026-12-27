@@ -2640,7 +2640,7 @@ struct Engine::Impl {
     g_master_prev = mg1;
     g_head_prev = hg1;
     s_head_mix += (head_mix - s_head_mix) * 0.4f;
-    const float head_mix = s_head_mix;
+    const float hp_mix = s_head_mix;
     float pl = 0, pr = 0;
     float tap_pre[kChunk * 2], tap_post[kChunk * 2];
     for (int i = 0; i < n; ++i) {
@@ -2658,8 +2658,8 @@ struct Engine::Impl {
       frame[master_ch] = ml;
       frame[master_ch + 1] = mr;
       if (phones_ch >= 0) {
-        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - head_mix) + master[i * 2] * head_mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
-        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - head_mix) + master[i * 2 + 1] * head_mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
+        frame[phones_ch] = soft_clip((cue[i * 2] * (1 - hp_mix) + master[i * 2] * hp_mix + micb[i * 2] * mn + click_bus[i * 2] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2])) * hg);
+        frame[phones_ch + 1] = soft_clip((cue[i * 2 + 1] * (1 - hp_mix) + master[i * 2 + 1] * hp_mix + micb[i * 2 + 1] * mn + click_bus[i * 2 + 1] * metro_level + (pv.master ? 0.0f : prev_bus[i * 2 + 1])) * hg);
       }
       pl = std::max(pl, std::fabs(ml));
       pr = std::max(pr, std::fabs(mr));
