@@ -86,15 +86,15 @@ Already there: the shared core UI and features in iPad landscape, the app icon, 
 maps / keymaps / stem manifests, CoreMIDI controllers, Bluetooth MIDI pairing, AirPlay / Bluetooth audio routes.
 
 Layout and touch
-- [ ] iPhone layouts (portrait and landscape): the desktop skin is scaled down until decks collapse and labels truncate
-- [ ] iPad portrait layout: deck buttons and library toolbar truncate to "..."
-- [ ] Double tap (double click: load a track, reset a knob, edit a cue); the shell always sends single clicks
-- [ ] Swipe to scroll the library, tree and panel lists; press and hold, then drag, to move tracks
-- [ ] Pinch to zoom the waveform; two-finger pan to scroll
-- [ ] Multi-touch: two controls at once (crossfader and a knob); the core follows one pointer
-- [ ] iPad trackpad / mouse (hover, scroll wheel) and hardware keyboard modifiers
-- [ ] Shortcuts with no touch equivalent (shift-click to stop a sampler slot, multi-select)
-- [ ] Bluetooth buttons are native overlays on top of the status bar: use the core's own settings button
+- [x] iPhone layouts (portrait and landscape): the desktop skin is scaled down until decks collapse and labels truncate
+- [x] iPad portrait layout: deck buttons and library toolbar truncate to "..."
+- [x] Double tap (double click: load a track, reset a knob, edit a cue); the shell always sends single clicks (unit test only)
+- [x] Swipe to scroll the library, tree and panel lists; press and hold, then drag, to move tracks
+- [x] Pinch to zoom the waveform; two-finger pan to scroll (unit test only)
+- [x] Multi-touch: two controls at once (crossfader and a knob); the core follows one pointer (unit test only)
+- [x] iPad trackpad / mouse (hover, scroll wheel) and hardware keyboard modifiers (compiled; not exercised)
+- [x] Shortcuts with no touch equivalent (shift-click to stop a sampler slot, multi-select): a Shift button on the touch layouts
+- [x] Bluetooth buttons are native overlays on top of the status bar: use the core's own settings button
 
 Files
 - [ ] Folder and file choosers (sync folder, relink, video source, export "Other folder..."): no callbacks

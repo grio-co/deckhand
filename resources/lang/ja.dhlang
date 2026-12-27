@@ -945,3 +945,10 @@ chain.plugin_preset_loaded = プラグインのプリセットを読み込みま
 chain.plugin_preset_saved = プラグインのプリセットを保存しました: {path}
 settings.track_storage = デコード済みトラックをメモリではなくディスクに置く(非常に長いトラック向け)
 settings.track_storage_hint = これから読み込むトラックに適用されます。オーディオエンジンのプロセスは次回の起動時に反映します。
+
+# Page tabs of the phone layouts.
+page.decks = デッキ
+page.mixer = ミキサー
+page.fx = FX
+page.library = ライブラリ
+touch.shift = Shift

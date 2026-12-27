@@ -181,7 +181,7 @@ void App::sync_windows() {
     return;
   }
   const skin::Skin* sk = skin_->skin();
-  const std::string main_id = skin_->has_window(variant_) ? variant_ : "main";
+  const std::string main_id = main_window_id();
   if (arr_gen_ == skin_gen_ && arr_variant_ == main_id && !wins_.empty()) return;
   arr_gen_ = skin_gen_;
   arr_variant_ = main_id;
@@ -881,6 +881,7 @@ void App::compose_single() {
     w.view->set_origin(c.r.x + ox, c.r.y + oy);
     w.view->layout(w.name, c.r.w, c.r.h, 0, 0, 0, 0);
     dl_.push_clip(c.r.x + ox, c.r.y + oy, c.r.w, c.r.h);
+    extra_fingers(*w.view);
     w.view->frame(*this, in_, now_);
     dl_.pop_clip();
     cur_win_ = nullptr;

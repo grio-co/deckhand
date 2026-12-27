@@ -4,6 +4,7 @@
 // (waveforms, jog, pads, track browser, playlist tree, text fields) are handed to the SkinHost.
 // Everything here runs on the UI thread. Coordinates are logical points (the layout is solved at scale 1
 // for the window size in points; the DrawList applies the backing scale).
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -99,6 +100,12 @@ class SkinView {
   float min_h() const { return min_h_; }
 
   void frame(SkinHost& host, const Input& in, double now_s);
+  // Touch screens: a further finger (slot 0..kExtraFingers-1) on a button, knob or fader, beside the pointer given to
+  // frame(). Call before frame(), each frame that finger is down or has just been lifted.
+  static constexpr int kExtraFingers = 4;
+  void extra_pointer(SkinHost& host, int slot, const Input& in);
+  // What is at (x, y): the widget's index, or -1 for no list or zoomed waveform there. `wave` tells the two apart.
+  int surface_at(float x, float y, bool& wave) const;
 
   // Resolved text of a widget (label/button), shared with the host for its own widgets.
   std::string text_of(const skin::ResolvedWidget& w, const Target& t, SkinHost& host, bool on);
@@ -139,6 +146,7 @@ class SkinView {
   void draw_fader(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double n, bool bipolar);
   void draw_meter(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double level);
   void handle_drag(SkinHost& host, const Input& in);
+  void handle_pointer(SkinHost& host, const Input& in);  // press, release and drag of the current grab
 
   gfx::DrawList& dl_;
   const i18n::Catalog& catalog_;
@@ -170,6 +178,14 @@ class SkinView {
   int hot_ = -1, active_ = -1;
   float drag_y_ = 0, drag_x_ = 0;
   double drag_start_ = 0;
+  struct Grab {  // what one finger holds; the pointer's lives in the members above
+    int active = -1;
+    float drag_y = 0, drag_x = 0;
+    double drag_start = 0;
+    bool down = false;
+  };
+  std::array<Grab, kExtraFingers> extra_{};
+  void swap_grab(Grab& g);
   double last_now_ = 0;
 };
 

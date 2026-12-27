@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- iOS / iPadOS touch use: layouts for iPhone portrait, iPhone landscape and iPad portrait (pages for decks, mixer, effects
+  and library on the phone); swipe to scroll lists, press and hold to drag tracks, double tap, pinch to zoom and two-finger
+  pan on the waveforms, several controls at once, a Shift button, iPad trackpad and mouse scrolling, and the Bluetooth
+  MIDI button in Settings. Multi-touch, pinch and double tap are covered by unit tests only, not tried on a device.
 - iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
 - iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
 - Track details: edit album, genre, comment and the colour tag, not only title, artist, key and rating.

@@ -945,3 +945,10 @@ chain.plugin_preset_loaded = Preset du plug-in chargé
 chain.plugin_preset_saved = Preset du plug-in enregistré : {path}
 settings.track_storage = Garder les morceaux décodés sur le disque plutôt qu'en mémoire (pour les morceaux très longs)
 settings.track_storage_hint = S'applique aux morceaux chargés à partir de maintenant. Le processus du moteur audio le prend en compte à son prochain démarrage.
+
+# Page tabs of the phone layouts.
+page.decks = Platines
+page.mixer = Mixage
+page.fx = FX
+page.library = Collection
+touch.shift = Maj

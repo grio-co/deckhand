@@ -68,6 +68,7 @@
 #include "deckhand/sync/sync.hpp"
 #include "hub_api.hpp"
 #include "skin_view.hpp"
+#include "touch_gesture.hpp"
 
 namespace deckhand {
 namespace detail {
@@ -309,8 +310,15 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     inset_[3] = ib / scale_;
   }
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
-  void pointer(dh_ptr_kind kind, float x, float y, int clicks);
+  void pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id = 0);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
+  void scroll_at(float x, float y, float dy) {
+    if (touch_ && !raw_.down) {  // a trackpad on a touch device: no pointer moves precede the scroll
+      raw_.x = x / (scale_ * fit_);
+      raw_.y = y / (scale_ * fit_);
+    }
+    scroll(dy);
+  }
   void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
   void text(const char* utf8);
@@ -1095,6 +1103,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool import_ok_ = false;
   float width_px_ = 1280, height_px_ = 800, scale_ = 1, inset_[4] = {0, 0, 0, 0};
   bool touch_ = false;
+  TouchGesture gesture_;               // touch screens only (app.cpp pointer / frame)
+  std::array<int, 4> extra_pad_{};     // hot-cue pads held by further fingers, as held_
+  void extra_fingers(ui::SkinView& view);
   NextSettings next_set_;
   std::vector<NextTrack> next_items_;
   std::vector<TrackRow> next_rows_;
@@ -1154,6 +1165,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   ui::Theme theme_ = ui::Theme::defaults();
   std::vector<SkinEntry> skins_;
   std::string skin_name_, variant_ = "main";
+  std::string page_ = "decks";  // phone layouts: the page shown
+  bool touch_shift_ = false;    // the Shift button of the touch layouts: held until tapped again
+  std::string main_window_id() const;  // the skin window drawn as the main one: variant_, or a touch layout
   bool legacy_ = false;
   std::string skin_error_;
 

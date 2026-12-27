@@ -87,6 +87,9 @@ mode can be switched on through the API. The scrolling waveform zooms with the m
 application draws those); the zoom is remembered per deck (`ui.wave_zoom.N`).
 
 ## Windows
+On a touch screen (iOS) a skin may also declare `phone` (iPhone landscape), `phone_tall` (iPhone portrait) and
+`tablet_tall` (iPad portrait); each replaces `main` when the screen has that shape. `app.page.decks|mixer|fx|library`
+switches and lights the current page of the phone layouts, and `app.shift` is a sticky Shift.
 A skin may declare up to twelve windows. The application uses `main` (the first) and, when present, `four`: the
 `app.layout` button (shown with `show="app.has_four"`) toggles between them, persisted as setting `ui.layout`.
 `four` is expected to bind decks 1-4.

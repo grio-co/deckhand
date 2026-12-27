@@ -207,10 +207,52 @@ int main() {
   for (auto& [name, sk] : skins)
     for (auto& z : sizes) check_layout(*sk, name.c_str(), z.w, z.h, z.s);
 
+  // the touch layouts of the default skin: every page of each, with decks A/B and with C/D, at the screens they serve
+  {
+    const Skin& d = *skins["default"];
+    struct Touch { const char* id; std::vector<std::pair<float, float>> sizes; };
+    const Touch touch[] = {{"phone", {{750, 381}, {667, 375}, {830, 382}}},
+                           {"phone_tall", {{402, 780}, {375, 667}, {440, 860}}},
+                           {"tablet_tall", {{834, 1170}, {744, 1089}, {1024, 1322}}}};
+    for (const Touch& t : touch) {
+      std::size_t win = 0;
+      while (win < d.windows.size() && d.windows[win].id != t.id) ++win;
+      CHECK(win < d.windows.size() && d.windows[win].variant && d.windows[win].role == "main");
+      for (const char* page : {"decks", "mixer", "fx", "library"})
+        for (const bool four : {false, true}) {
+          std::vector<char> hidden(d.nodes.size(), 0);
+          for (std::size_t i = 0; i < d.nodes.size(); ++i) {
+            const std::string& show = d.nodes[i].show;
+            if (show.rfind("app.page.", 0) == 0) hidden[i] = show != std::string("app.page.") + page;
+            else if (show == "app.layout") hidden[i] = !four;
+            else if (show == "!app.layout") hidden[i] = four;
+            else if (show.find("grid.edit") != std::string::npos) hidden[i] = 1;
+          }
+          for (const auto& [w, h] : t.sizes) {
+            const Layout L = solve_layout(d, win, w, h, 1, &hidden);
+            for (const auto& wd : L.widgets) {
+              const bool inside = wd.rect.x >= -0.01f && wd.rect.y >= -0.01f && wd.rect.right() <= w + 0.01f && wd.rect.bottom() <= h + 0.01f;
+              if (!inside) std::fprintf(stderr, "%s %s %gx%g: '%s' outside the window\n", t.id, page, w, h, wd.bind.c_str());
+              CHECK(inside);
+            }
+            int lists = 0;
+            for (const auto& wd : L.widgets)
+              if ((wd.kind == Kind::Browser || wd.kind == Kind::Tree) && wd.rect.w > 100 && wd.rect.h > 80) ++lists;
+            if (std::string(page) == "library" && lists != 2) {
+              std::fprintf(stderr, "%s %gx%g: a list is too small\n", t.id, w, h);
+              for (const auto& wd : L.widgets)
+                if (wd.kind == Kind::Browser || wd.kind == Kind::Tree) std::fprintf(stderr, "  %s %g x %g\n", wd.bind.c_str(), wd.rect.w, wd.rect.h);
+              CHECK(false);
+            }
+          }
+        }
+    }
+  }
+
   // the four-deck window of the default skin lays out cleanly too, and "main" stays first
   {
     const Skin& d = *skins["default"];
-    CHECK(d.windows.size() == 3 && d.windows[0].id == "main" && d.windows[1].id == "four" && d.windows[2].id == "browser");
+    CHECK(d.windows.size() == 6 && d.windows[0].id == "main" && d.windows[1].id == "four" && d.windows[2].id == "browser");
     CHECK(d.windows[1].variant && d.windows[2].role == "browser" && !d.windows[2].visible);
     {
       const Layout bl = solve_layout(d, 2, 980, 420, 1);

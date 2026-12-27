@@ -1288,7 +1288,42 @@ void App::load_selected(int deck) {
 }
 
 // ---- input ----------------------------------------------------------------------------
-void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
+void App::pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id) {
+  if (touch_ && !multi()) {  // fingers: see touch_gesture.hpp
+    const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+    if (kind == DH_PTR_DOWN) {
+      TouchGesture::Area area = TouchGesture::Area::Control;
+      int region = -1;
+      if (overlay_open()) {
+        area = TouchGesture::Area::List;
+      } else {
+        const auto look = [&](const ui::SkinView& v, int base) {
+          bool wave = false;
+          if (const int i = v.surface_at(px, py, wave); i >= 0) {
+            area = wave ? TouchGesture::Area::Wave : TouchGesture::Area::List;
+            region = base + i;
+          }
+        };
+        bool docked = false;
+        int base = 0;
+        for (const auto& w : wins_) {
+          if (!w->panel && w->role != "main" && w->st.visible) docked = true;
+        }
+        if (!docked && skin_) look(*skin_, 0);
+        if (docked)
+          for (const auto& w : wins_) {
+            if (w->view && !w->panel && w->st.visible) look(*w->view, base);
+            base += 100000;
+          }
+      }
+      gesture_.down(id, px, py, clicks, area, region, now_seconds());
+    } else if (kind == DH_PTR_MOVE) {
+      gesture_.move(id, px, py);
+    } else {
+      gesture_.up(id, px, py, kind == DH_PTR_CANCEL);
+    }
+    return;
+  }
   raw_.x = x / (scale_ * fit_);
   raw_.y = y / (scale_ * fit_);
   if (kind == DH_PTR_DOWN) {
@@ -1664,7 +1699,8 @@ const dh_frame* App::frame() {
   dl_.begin(width_px_, height_px_, eff);
   dl_.rect(0, 0, w, h, theme_.bg);
 
-  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
+  if (touch_) gesture_.step(now_, raw_);
+  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0 || touch_shift_;
   in_ = raw_;
   if (overlay_open()) {  // the overlay owns the pointer: the main UI sees it far away and never pressed
     in_.x = in_.y = -1e4f;
@@ -1797,10 +1833,10 @@ void dh_app_set_display(dh_app* app, float w, float h, float scale, float il, fl
   app->app.set_display(w, h, scale, il, it, ir, ib);
 }
 void dh_app_modifiers(dh_app* app, uint32_t mods) { app->app.set_modifiers(mods); }
-void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
-  app->app.pointer(kind, x, y, clicks);
+void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x, float y, int clicks) {
+  app->app.pointer(kind, x, y, clicks, id);
 }
-void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
+void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.scroll_at(x, y, dy); }
 void dh_app_zoom(dh_app* app, float, float, float magnification) { app->app.pinch(magnification); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }
 void dh_app_text(dh_app* app, const char* utf8) { app->app.text(utf8); }

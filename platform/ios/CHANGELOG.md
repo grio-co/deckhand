@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- Touch parity: gestures, multi-touch, trackpad scroll and pinch, tap counts; phone and portrait-iPad layouts in the default skin; the native Bluetooth overlay is replaced by the core's Settings button; 48 kHz preferred; simulator builds are signed and warning-free.
 - Parity merge: dh_stems linked, keymaps + stem-models bundled, hardware keyboard shortcuts (dh_app_key_event), mic usage string, parity status in docs/IOS.md
 - App icon asset catalog; link vendored SQLCipher (dh_sqlcipher) instead of system sqlite; merged origin/main
 - Merged skin-driven core: DECKHAND_WITH_API=OFF, new libs linked, skins/lang bundled (controllers were not being bundled before); Bluetooth buttons moved bottom-left

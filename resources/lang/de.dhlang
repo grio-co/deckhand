@@ -945,3 +945,10 @@ chain.plugin_preset_loaded = Plug-in-Preset geladen
 chain.plugin_preset_saved = Plug-in-Preset gespeichert: {path}
 settings.track_storage = Decodierte Titel auf der Festplatte statt im Speicher halten (für sehr lange Titel)
 settings.track_storage_hint = Gilt für Titel, die ab jetzt geladen werden. Der Audio-Engine-Prozess übernimmt es beim nächsten Start.
+
+# Page tabs of the phone layouts.
+page.decks = Decks
+page.mixer = Mixer
+page.fx = FX
+page.library = Sammlung
+touch.shift = Shift

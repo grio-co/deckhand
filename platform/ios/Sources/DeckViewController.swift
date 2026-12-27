@@ -21,10 +21,23 @@ final class DeckView: MTKView, UIKeyInput {
         if f.contains(.control) { m |= UInt32(DH_MOD_CONTROL) }
         return m
     }
+    var onModifiers: ((UInt32) -> Void)?
+    func modifiersChanged(_ f: UIKeyModifierFlags) { onModifiers?(mods(f)) }
     private func handle(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
         var rest = presses
         for p in presses {
             guard let k = p.key else { continue }
+            var held = k.modifierFlags
+            if !down {  // a modifier's own release still reports its flag
+                switch k.keyCode {
+                case .keyboardLeftShift, .keyboardRightShift: held.remove(.shift)
+                case .keyboardLeftGUI, .keyboardRightGUI: held.remove(.command)
+                case .keyboardLeftAlt, .keyboardRightAlt: held.remove(.alternate)
+                case .keyboardLeftControl, .keyboardRightControl: held.remove(.control)
+                default: break
+                }
+            }
+            modifiersChanged(held)
             let usage = UInt32(k.keyCode.rawValue)
             let ch = k.charactersIgnoringModifiers.unicodeScalars.first.map { UInt32($0.value) } ?? 0
             let again = down && heldKeys.contains(usage)
@@ -77,10 +90,23 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         // Audio session first: the core opens its output as soon as it is created.
         audio.start()
         core = CoreBridge(dataDir: FileAccess.documentsURL.path, resourceDir: Bundle.main.resourcePath ?? "")
+        core.onShowBluetooth = { [weak self] in
+            guard let self else { return }
+            BluetoothControls.present(from: self)
+        }
         deck.onText = { [weak self] in self?.core.text($0) }
         deck.onKey = { [weak self] in self?.core.key($0) }
         deck.onKeyEvent = { [weak self] p, c, m, d, r in self?.core.keyEvent(p, c, m, d, r) ?? false }
         deck.onKeysReleased = { [weak self] in self?.core.keysReleased() }
+        deck.onModifiers = { [weak self] in self?.core.modifiers($0) }
+        // iPad trackpad and mouse wheel. Fingers are handled below; these recognisers take no touches.
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+        wheel.allowedScrollTypesMask = .all
+        wheel.allowedTouchTypes = []
+        view.addGestureRecognizer(wheel)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        view.addGestureRecognizer(pinch)
         audio.onRouteChange = { [weak self] in self?.core.audioRouteChanged() }
         files.restoreBookmarks()
         #if DEBUG
@@ -91,15 +117,6 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
         #endif
         files.onFile = { [weak self] url in self?.core.openFile(url.path) }
         files.presenter = self
-        let bt = BluetoothControls()
-        bt.presenter = self
-        bt.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bt)
-        NSLayoutConstraint.activate([
-            bt.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            bt.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4),
-            bt.widthAnchor.constraint(equalToConstant: 86), bt.heightAnchor.constraint(equalToConstant: 32),
-        ])
         NotificationCenter.default.addObserver(forName: .deckOpenFile, object: nil, queue: .main) { [weak self] _ in
             self?.files.presentPicker()
         }
@@ -127,14 +144,31 @@ final class DeckViewController: UIViewController, MTKViewDelegate {
             var id = touchIDs[t]
             if id == nil { id = UInt32((0..<10).first { n in !touchIDs.values.contains(UInt32(n)) } ?? 9); touchIDs[t] = id }
             let p = t.location(in: deck)
-            core.pointer(kind, id: id!, x: Float(p.x * s), y: Float(p.y * s))
+            core.pointer(kind, id: id!, x: Float(p.x * s), y: Float(p.y * s), clicks: Int32(t.tapCount))
             if kind == DH_PTR_UP || kind == DH_PTR_CANCEL { touchIDs[t] = nil }
         }
     }
-    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_DOWN) }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) {
+        if let e { deck.modifiersChanged(e.modifierFlags) }
+        send(t, DH_PTR_DOWN)
+    }
     override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_MOVE) }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_UP) }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_CANCEL) }
     override var prefersStatusBarHidden: Bool { true }
+    // Faders and pads reach the edges: a first swipe there is DeckHand's, not the system's.
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    @objc private func scrolled(_ g: UIPanGestureRecognizer) {
+        let s = deck.contentScaleFactor, p = g.location(in: deck), d = g.translation(in: deck)
+        g.setTranslation(.zero, in: deck)
+        core.scroll(x: Float(p.x * s), y: Float(p.y * s), dx: Float(d.x * s), dy: Float(d.y * s))
+    }
+    @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+        let s = deck.contentScaleFactor, p = g.location(in: deck)
+        core.zoom(x: Float(p.x * s), y: Float(p.y * s), magnification: Float(g.scale - 1))
+        g.scale = 1
+    }
 }
 extension Notification.Name { static let deckOpenFile = Notification.Name("deckOpenFile") }

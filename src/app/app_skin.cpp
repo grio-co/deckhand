@@ -291,6 +291,8 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "sampler") return panel_ == Panel::Sampler;
     if (n == "learn") return panel_ == Panel::Learn;
     if (n == "layout") return variant_ == "four";
+    if (n.compare(0, 5, "page:") == 0) return page_ == n.substr(5);
+    if (n == "shift") return touch_shift_;
     if (n == "columns") return panel_ == Panel::Columns;
     if (n == "trash") return panel_ == Panel::Trash;
     if (n == "chain") return panel_ == Panel::Chain;
@@ -402,6 +404,10 @@ void App::do_action(const ui::Target& t) {
     cycle_skin();
   } else if (n == "layout") {
     toggle_layout();
+  } else if (n == "shift") {
+    touch_shift_ = !touch_shift_;
+  } else if (n.compare(0, 5, "page:") == 0) {
+    page_ = n.substr(5);
   } else if (n.compare(0, 7, "window.") == 0) {
     do_window_action(n);
   } else if (n == "sampler" && module_known("sampler")) {  // the skin has its own sampler window: that is the sampler
@@ -573,13 +579,25 @@ void App::playlist_action(const std::string& which) {
   }
 }
 
+// A touch screen too small or too tall for the desktop layout gets the skin's layout for its shape, when it has one:
+// a phone on its side, a phone upright, a tablet upright. A tablet on its side shows the desktop windows.
+std::string App::main_window_id() const {
+  if (touch_) {
+    const float w = width_px_ / scale_ - inset_[0] - inset_[2], h = height_px_ / scale_ - inset_[1] - inset_[3];  // points
+    const char* want = w > h ? (h < 560 ? "phone" : nullptr) : (w < 600 ? "phone_tall" : "tablet_tall");
+    if (want && skin_->has_window(want)) return want;
+  }
+  return skin_->has_window(variant_) ? variant_ : "main";
+}
+
 // ---- frame ------------------------------------------------------------------------------------------------
 void App::draw_skin_ui() {
   const float w = width_px_ / scale_, h = height_px_ / scale_;
   ui::SkinView* view = cur_win_ && cur_win_->view ? cur_win_->view.get() : skin_.get();
-  const std::string win = cur_win_ && cur_win_->view ? cur_win_->name : (skin_->has_window(variant_) ? variant_ : "main");
+  const std::string win = cur_win_ && cur_win_->view ? cur_win_->name : main_window_id();
   view->layout(win, w, h, inset_[0], inset_[1], inset_[2], inset_[3]);
   // Release bookkeeping for held controls started outside the skin widgets.
+  extra_fingers(*view);
   view->frame(*this, in_, now_);
   if (in_.released && drag_deck_ >= 0 && !any_down_ && !in_.down) drag_deck_ = -1;
   if (jog_deck_ >= 0 && !in_.down && !any_down_) {  // the platter vanished mid-touch (hidden, skin switched, overlay opened): let go
@@ -592,6 +610,13 @@ void App::draw_skin_ui() {
     }
     jog_deck_ = -1;
   }
+}
+
+void App::extra_fingers(ui::SkinView& view) {
+  if (!touch_ || overlay_open()) return;
+  const auto& fingers = gesture_.extra();
+  for (std::size_t s = 0; s < fingers.size(); ++s)
+    if (fingers[s].id >= 0) view.extra_pointer(*this, static_cast<int>(s), fingers[s].in);
 }
 
 void App::draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const skin::Style& st, const Rect& r) {
@@ -1073,11 +1098,26 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
       apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1), true, 1, error);
       held_ = id_base + 10 + k;
     }
+    for (std::size_t s = 0; touch_ && !overlay_open() && s < extra_pad_.size(); ++s) {  // further fingers
+      const auto& e = gesture_.extra()[s];
+      if (e.id >= 0 && e.in.pressed && set && pr.contains(e.in.x, e.in.y)) {
+        std::string error;
+        apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1), true, 1, error);
+        extra_pad_[s] = id_base + 10 + k;
+      }
+    }
   }
   if (in_.released && held_ / 100 == di + 1 && held_ % 100 >= 10 && held_ % 100 < 30) {
     std::string error;
     apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(held_ % 100 - 10 + 1), true, 0, error);
     held_ = 0;
+  }
+  for (std::size_t s = 0; s < extra_pad_.size(); ++s) {
+    const int h = extra_pad_[s];
+    if (h / 100 != di + 1 || (gesture_.extra()[s].id >= 0 && gesture_.extra()[s].in.down)) continue;
+    std::string error;
+    apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(h % 100 - 10 + 1), true, 0, error);
+    extra_pad_[s] = 0;
   }
 }
 

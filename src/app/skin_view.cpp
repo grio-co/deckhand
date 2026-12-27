@@ -262,6 +262,10 @@ Target map_binding(std::string_view n) {
   }
 
   if (g == "app" && s.size() == 3 && s[1].name == "window" && s[2].idx < 0) return info("window:" + s[2].name);  // true while that module window is shown
+  if (g == "app" && s.size() == 2 && s[1].name == "shift") return action("shift");  // touch screens have no Shift key
+  if (g == "app" && s.size() == 3 && s[1].name == "page" && s[2].idx < 0)  // phone layouts: switch page; lit on the current one
+    for (const char* p : {"decks", "mixer", "fx", "library"})
+      if (s[2].name == p) return action(std::string("page:") + p);
   if (g == "app" && s.size() == 3 && s[1].name == "capture" && s[2].name == "open") return action("capture_open");  // the recording indicator: its text, click opens the recording panel
   if (g == "app" && s.size() == 3 && s[1].name == "controller" && s[2].name == "open") return action("controller_open");  // the controller's name: click opens its panel
   if (g == "app" && s.size() == 2) {
@@ -402,6 +406,7 @@ bool SkinView::load(const std::string& path, std::string& error) {
   slots_.clear();
   window_.clear();
   active_ = hot_ = -1;
+  extra_ = {};
   if (!skin_->root_dir.empty()) {  // a skin directory: decode its atlas images; they upload with the next frame
     for (const skin::Atlas& a : skin_->atlases) {
       gfx::Image img;
@@ -429,6 +434,7 @@ void SkinView::share_assets(const SkinView& primary) {
   slots_.clear();
   window_.clear();
   active_ = hot_ = -1;
+  extra_ = {};
 }
 
 // Draws "atlas:region" into r: stretched, or as a nine-slice when the region declares slice insets (corners keep
@@ -530,6 +536,7 @@ void SkinView::relayout(bool reset_slots) {
   }
   hidden_.assign(layout_.widgets.size(), 0);
   active_ = hot_ = -1;
+  extra_ = {};
 }
 
 bool SkinView::bold_font(const skin::Style& st) const {
@@ -827,7 +834,8 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
   if (hidden) return;
 
   // ---- state and style
-  const bool pressed = active_ == i && in.down;
+  bool pressed = active_ == i && in.down;
+  for (const Grab& g : extra_) pressed = pressed || (g.down && g.active == i);
   const bool hover = !pressed && (active_ < 0 ? hot_ == i : active_ == i);
   bool on = false;
   if ((w.kind == skin::Kind::Button || w.kind == skin::Kind::Image) && t) on = host.read_flag(t);  // an image can follow a toggle
@@ -993,28 +1001,14 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
   }
 }
 
-void SkinView::frame(SkinHost& host, const Input& in, double now_s) {
-  if (!skin_ || layout_.widgets.empty()) return;
-  const double dt_ms = last_now_ > 0 ? std::clamp((now_s - last_now_) * 1000.0, 0.0, 100.0) : 16.0;
-  last_now_ = now_s;
+void SkinView::swap_grab(Grab& g) {
+  std::swap(active_, g.active);
+  std::swap(drag_y_, g.drag_y);
+  std::swap(drag_x_, g.drag_x);
+  std::swap(drag_start_, g.drag_start);
+}
 
-  // Visibility first: a hidden container hides its children.
-  for (std::size_t i = 0; i < layout_.widgets.size(); ++i) {
-    const skin::ResolvedWidget& w = layout_.widgets[i];
-    bool hide = w.parent >= 0 && hidden_[static_cast<std::size_t>(w.parent)];
-    if (!hide && slots_[i].show) hide = host.read_flag(slots_[i].show) == slots_[i].show_negate;
-    hidden_[i] = hide ? 1 : 0;
-  }
-  {  // a hidden widget gives its space back in rows, columns and grids: solve again when the set changed
-    std::vector<char> mask(skin_->nodes.size(), 0);
-    for (std::size_t i = 0; i < layout_.widgets.size(); ++i)
-      if (hidden_[i]) mask[static_cast<std::size_t>(layout_.widgets[i].node)] = 1;
-    if (mask != node_hidden_) {
-      node_hidden_ = std::move(mask);
-      relayout(false);
-    }
-  }
-
+void SkinView::handle_pointer(SkinHost& host, const Input& in) {
   // Pointer: press picks the widget; a release ends the drag.
   if (active_ >= 0 && in.released) {
     const skin::ResolvedWidget& aw = layout_.widgets[static_cast<std::size_t>(active_)];
@@ -1061,6 +1055,55 @@ void SkinView::frame(SkinHost& host, const Input& in, double now_s) {
     }
   }
   if (active_ >= 0 && in.down && !in.pressed) handle_drag(host, in);
+}
+
+void SkinView::extra_pointer(SkinHost& host, int slot, const Input& in) {
+  if (!skin_ || layout_.widgets.empty() || slot < 0 || slot >= kExtraFingers) return;
+  Grab& g = extra_[static_cast<std::size_t>(slot)];
+  swap_grab(g);
+  if (in.pressed) active_ = -1;
+  handle_pointer(host, in);
+  swap_grab(g);
+  g.down = in.down;
+}
+
+int SkinView::surface_at(float x, float y, bool& wave) const {
+  for (int i = static_cast<int>(layout_.widgets.size()) - 1; i >= 0; --i) {
+    const skin::ResolvedWidget& w = layout_.widgets[static_cast<std::size_t>(i)];
+    if (i >= static_cast<int>(hidden_.size()) || hidden_[static_cast<std::size_t>(i)] || !w.rect.contains(x, y)) continue;
+    const bool list = w.kind == skin::Kind::Browser || w.kind == skin::Kind::Tree;
+    const auto mode = w.props.find("mode");
+    wave = w.kind == skin::Kind::Waveform && !(mode != w.props.end() && mode->second == "overview");
+    if (list || wave) return i;
+    if (w.interactive) return -1;  // a control on top of whatever is below
+  }
+  wave = false;
+  return -1;
+}
+
+void SkinView::frame(SkinHost& host, const Input& in, double now_s) {
+  if (!skin_ || layout_.widgets.empty()) return;
+  const double dt_ms = last_now_ > 0 ? std::clamp((now_s - last_now_) * 1000.0, 0.0, 100.0) : 16.0;
+  last_now_ = now_s;
+
+  // Visibility first: a hidden container hides its children.
+  for (std::size_t i = 0; i < layout_.widgets.size(); ++i) {
+    const skin::ResolvedWidget& w = layout_.widgets[i];
+    bool hide = w.parent >= 0 && hidden_[static_cast<std::size_t>(w.parent)];
+    if (!hide && slots_[i].show) hide = host.read_flag(slots_[i].show) == slots_[i].show_negate;
+    hidden_[i] = hide ? 1 : 0;
+  }
+  {  // a hidden widget gives its space back in rows, columns and grids: solve again when the set changed
+    std::vector<char> mask(skin_->nodes.size(), 0);
+    for (std::size_t i = 0; i < layout_.widgets.size(); ++i)
+      if (hidden_[i]) mask[static_cast<std::size_t>(layout_.widgets[i].node)] = 1;
+    if (mask != node_hidden_) {
+      node_hidden_ = std::move(mask);
+      relayout(false);
+    }
+  }
+
+  handle_pointer(host, in);
   hot_ = in.down ? -1 : pick(in.x, in.y);
 
   for (std::size_t i = 0; i < layout_.widgets.size(); ++i) draw_widget(static_cast<int>(i), host, in, now_s, dt_ms, hidden_[i] != 0);
