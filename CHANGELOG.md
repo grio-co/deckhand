@@ -22,6 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- `test_video_decoder` sometimes crashed on macOS (SIGTRAP) on a busy machine while writing its test movie; the writer
+  now allocates its own pixel buffers instead of sharing the video encoder's pool.
 - The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
 - The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
 - The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.
