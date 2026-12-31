@@ -3,6 +3,7 @@
 // code-drawn fallback in app_legacy.cpp.
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
+#include "session_record.hpp"
 #include "cover_art.hpp"
 #include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
@@ -123,6 +124,15 @@ App::App(const dh_platform& platform, const dh_config& config)
   meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
   sync_tagger();
   apply_mixer_settings();
+  // read before the control thread starts writing this run's record
+  const std::vector<session_record::Deck> unfinished = session_record::take(data_dir_);
+  if (session_record::mark_running(data_dir_)) {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    DH_LOG(Warn, "the last run of DeckHand did not close properly; a macOS crash report, if one was made, is in ~/Library/Logs/DiagnosticReports");
+#else
+    DH_LOG(Warn, "the last run of DeckHand did not close properly");
+#endif
+  }
   loader_ = std::thread([this] { loader_main(); });
   local_start();
   control_ = std::thread([this] { control_main(); });
@@ -139,6 +149,17 @@ App::App(const dh_platform& platform, const dh_config& config)
       post(j);
     }
     set_status(T("engine.attached"));
+  }
+  if (!unfinished.empty() && !(remote_ && remote_->attached_existing())) {  // a surviving engine still has its decks
+    for (const session_record::Deck& d : unfinished) {
+      if (d.deck >= kMaxDecks) continue;
+      Job j;
+      j.kind = Job::Load;
+      j.deck = d.deck;
+      j.track_id = d.track_id;
+      post(j);
+    }
+    set_status(T("session.restored"));
   }
   if (remote_ && remote_->attached_existing() && engine_->running()) {
     Job j;  // the engine kept its samples: only bring the slot names back
@@ -222,6 +243,8 @@ App::~App() {
   if (loader_.joinable()) loader_.join();
   local_stop();
   if (control_.joinable()) control_.join();
+  session_record::remove(data_dir_);  // closed properly: nothing to restore
+  session_record::mark_closed(data_dir_);
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
   hid_.reset();
@@ -567,6 +590,16 @@ void App::control_main() {
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
     for (int i = 0; i < kMaxDecks; ++i) views[i] = engine_->deck(i);
+    bool any_playing = false;
+    for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
+    sleep_guard_.set(any_playing);
+    std::vector<session_record::Deck> on_decks;
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (views[i].loaded && views[i].track_id > 0) on_decks.push_back({i, views[i].track_id});
+    if (on_decks != recorded_decks_) {
+      session_record::save(data_dir_, on_decks);
+      recorded_decks_ = std::move(on_decks);
+    }
     const double now = now_seconds();
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {
@@ -614,6 +647,11 @@ void App::control_main() {
       seq_dirty_ = false;
     }
     engine_->collect_garbage();
+    if (const bool output = engine_->running(); output != had_output_) {  // say so: silence alone explains nothing
+      if (!output) set_status(T("audio.output_lost")), output_was_lost_ = true;
+      else if (output_was_lost_) set_status(T("audio.output_back"));
+      had_output_ = output;
+    }
 
     // Follow controllers being plugged in or removed: use their audio interface when present.
     // (with the engine in its own process it follows controllers and reopens lost devices by itself)
@@ -693,6 +731,11 @@ void App::run_job(Library& lib, const Job& j) {
         const DeckView v = engine_->deck(d);
         if (v.loaded && v.track_id == j.track_id && v.stems_state == 0) attach_stems(lib, d, j.track_id);
       }
+      break;
+    case Job::StemsList:  // a few tracks, then back to the end of the queue: a deck load asked meanwhile goes first
+      if (!stems_ || !j.stems || !stems_step(lib, *j.stems, true, 32)) break;
+      if (j.stems->next < j.stems->ids.size()) post(j);
+      else stems_report(*j.stems);
       break;
     case Job::StemsFailed:
       if (const auto row = lib.track(j.track_id)) set_status(T("status.stems_failed", {{"title", row->title}, {"error", j.text}}));
@@ -1231,19 +1274,35 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
 
 void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
   if (!stems_) return;
-  int queued = 0, ready = 0, later = 0;
-  const bool switching = manual && stems_->model_switch_pending();
-  for (const std::int64_t id : ids) {
+  StemBatch batch;
+  batch.ids = ids;
+  batch.switching = manual && stems_->model_switch_pending();
+  if (stems_step(lib, batch, manual, ids.size()) && manual) stems_report(batch);
+}
+
+void App::post_stems(std::vector<std::int64_t> ids) {
+  if (!stems_ || ids.empty()) return;
+  Job j;
+  j.kind = Job::StemsList;
+  j.stems = std::make_shared<StemBatch>();
+  j.stems->ids = std::move(ids);
+  j.stems->switching = stems_->model_switch_pending();
+  post(std::move(j));
+}
+
+bool App::stems_step(Library& lib, StemBatch& batch, bool manual, std::size_t limit) {
+  for (std::size_t n = 0; n < limit && batch.next < batch.ids.size(); ++n) {
+    const std::int64_t id = batch.ids[batch.next++];
     const auto row = lib.track(id);
     if (!row) continue;
     // Stems made by another model are redone only when the user asks, never by the automatic setting.
     if (!stems_->stems_file(id).empty()) {
       if (!manual || stems_->has_current_stems(id)) {
-        ++ready;
+        ++batch.ready;
         continue;
       }
-      if (switching) {  // the queue would only find the old stems again
-        ++later;
+      if (batch.switching) {  // the queue would only find the old stems again
+        ++batch.later;
         continue;
       }
     }
@@ -1256,14 +1315,17 @@ void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool
       bool have_model = false;
       for (const StemModelRow& m : stems_->models()) have_model = have_model || (m.installed && m.usable);
       set_status(have_model ? T("status.stems_unavailable", {{"why", error}}) : T("status.stems_no_model"));
-      return;
+      return false;
     }
-    ++queued;
+    ++batch.queued;
   }
-  if (!manual) return;
-  if (later > 0) set_status(T("status.stems_model_busy"));
-  else if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
-  else if (ready > 0) set_status(T("status.stems_ready_already"));
+  return true;
+}
+
+void App::stems_report(const StemBatch& batch) {
+  if (batch.later > 0) set_status(T("status.stems_model_busy"));
+  else if (batch.queued > 0) set_status(T("status.stems_queued", {{"count", batch.queued}}));
+  else if (batch.ready > 0) set_status(T("status.stems_ready_already"));
 }
 
 // Starts or stops recording the master output. Safe from any thread.

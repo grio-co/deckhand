@@ -436,6 +436,8 @@ class Library {
   // Memory cues and saved loops (kind Memory / Loop without a slot), replaced as a set. Hot cues are not touched.
   std::vector<Cue> memory_cues(std::int64_t track_id);
   void replace_memory_cues(std::int64_t track_id, const std::vector<Cue>& cues);
+  // True when a cue of this slot (-1 = memory) at this position was removed here; importers then leave it out.
+  bool cue_was_removed(std::int64_t track_id, const Cue& cue);
   // Grid lock: analysis (and re-analysis) leaves a locked grid alone; hand edits lock it.
   bool grid_locked(std::int64_t track_id);
   void set_grid_locked(std::int64_t track_id, bool locked);
@@ -662,6 +664,8 @@ class Library {
 
  private:
   void migrate();
+  // Remembers those of `before` that the track no longer has.
+  void note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before);
   void journal_record(std::int64_t track_id, const std::string& field, const std::optional<std::string>& old_value,
                       const std::optional<std::string>& new_value);
   void tracked(std::int64_t track_id, const char* source, const std::function<void()>& change);
