@@ -281,6 +281,8 @@ const PrepDef kPrep[] = {
     {"wave_zoom", "wave.zoom", "seconds of track visible in the scrolling waveform, 1.5..48", "Zoom the scrolling waveform"},
     {"wave_zoom_in", "wave.zoom_in", "none", "Zoom the scrolling waveform in"},
     {"wave_zoom_out", "wave.zoom_out", "none", "Zoom the scrolling waveform out"},
+    {"wave_lock", "wave.lock", "0 off, 1 on, none = toggle",
+     "Lock the scroll speed: every deck's waveform gets this deck's zoom and passes at the same speed on screen"},
 };
 
 struct LightingDef {

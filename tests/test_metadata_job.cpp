@@ -12,6 +12,7 @@
 #include "check.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "deckhand/library/library.hpp"
+#include "deckhand/metadata/tagger.hpp"
 
 using namespace deckhand;
 
@@ -139,6 +140,139 @@ int main() {
     CHECK(!job.status().running);
     metadata::ApplyResult ar;
     CHECK(job.apply(false, ar, err));  // what was found can still be applied
+  }
+  // ---- automatic fill: tracks a watched folder brought in ----
+  {
+    Env e("deckhand_test_metadata_job_auto");
+    const auto a = e.add("a.mp3", "Nightfall", "Aurora Vale");
+    const auto b = e.add("b.mp3", "Nightfall", "Aurora Vale");
+    MetadataJob job(e.db, e.tr, e.clock);
+    // everything off: queued tracks are dropped and nothing is sent
+    job.enqueue_auto({a});
+    job.wait();
+    CHECK(e.tr->urls.empty() && e.lib->track(a)->album.empty());
+    // the automatic fill alone is not enough: the lookup itself is still off
+    job.set_auto_enabled(true);
+    job.enqueue_auto({a});
+    job.wait();
+    CHECK(e.tr->urls.empty() && !job.status().auto_on && e.lib->track(a)->album.empty());
+    job.set_enabled(true);
+    CHECK(job.status().auto_on);
+    // a sure match fills the empty fields by itself
+    const std::uint64_t changes = job.changes();
+    job.enqueue_auto({a, b});
+    job.wait();
+    CHECK(e.lib->track(a)->album == "Dusk Tapes" && e.lib->track(b)->album == "Dusk Tapes" && e.lib->track(a)->genre == "House");
+    MetadataJob::Status st = job.status();
+    CHECK(st.auto_filled == 6 && st.auto_waiting == 0 && !st.running && st.last_batch > 0 && job.changes() > changes);
+    CHECK(job.results().empty());  // nothing left to review
+    bool journalled = false;
+    for (const auto& ed : e.lib->recent_edits(20)) journalled = journalled || (ed.source == "metadata" && ed.batch_id == st.last_batch);
+    CHECK(journalled);
+    // ... and is undone like any other batch
+    UndoResult ur;
+    std::string err;
+    CHECK(job.undo_last(ur, err) && ur.status == UndoStatus::Ok && e.lib->track(a)->album.empty() && e.lib->track(b)->album.empty());
+
+    // a match that is good but not sure (the length is 4.5 s off) changes nothing: it waits in the review list
+    NewTrack nt;
+    nt.path = (e.dir / "c.mp3").string();
+    nt.title = "Nightfall";
+    nt.artist = "Aurora Vale";
+    nt.duration_ms = 245500;
+    const auto c = e.lib->upsert_track(nt);
+    job.enqueue_auto({c});
+    job.wait();
+    CHECK(e.lib->track(c)->album.empty());
+    auto res = job.results();
+    CHECK(res.size() == 1 && res[0].track_id == c && res[0].confidence >= 0.8 && res[0].confidence < metadata::kAutoApplyConfidence);
+    metadata::ApplyResult ar;
+    CHECK(job.apply(false, ar, err) && ar.applied == 3 && e.lib->track(c)->album == "Dusk Tapes");
+
+    // sure of the recording, but the track already names another album: the year and genre on offer are that other
+    // release's, so nothing is written by itself
+    nt.path = (e.dir / "other-album.mp3").string();
+    nt.duration_ms = 241000;
+    nt.album = "Greatest Hits";
+    const auto oa = e.lib->upsert_track(nt);
+    job.enqueue_auto({oa});
+    job.wait();
+    CHECK(e.lib->track(oa)->genre.empty() && e.lib->track(oa)->album == "Greatest Hits");
+    res = job.results();
+    const MetadataJob::Track* waiting = nullptr;
+    for (const auto& t : res)
+      if (t.track_id == oa) waiting = &t;
+    CHECK(waiting && !waiting->rows.empty());
+    CHECK(waiting->confidence >= metadata::kAutoApplyConfidence);  // sure enough to be written, were it the same release
+    // the same album, written a little differently, is the same release
+    nt.path = (e.dir / "same-album.mp3").string();
+    nt.album = "dusk tapes";
+    const auto sa = e.lib->upsert_track(nt);
+    job.enqueue_auto({sa});
+    job.wait();
+    CHECK(e.lib->track(sa)->genre == "House" && e.lib->track(sa)->album == "dusk tapes");
+    job.clear();
+    nt.album.clear();
+
+    // an answer the background tagger stored for the same file is used without a request
+    nt.path = (e.dir / "d.mp3").string();
+    nt.duration_ms = 241000;
+    const auto d = e.lib->upsert_track(nt);
+    {
+      std::FILE* f = std::fopen(nt.path.c_str(), "wb");
+      CHECK(f);
+      std::fputs("audio", f);
+      std::fclose(f);
+    }
+    metadata::StoredLookup stored;
+    metadata::FileInfo fi;
+    CHECK(metadata::file_info(nt.path, fi));
+    stored.path = fi.path;
+    stored.size = fi.size;
+    stored.mtime = fi.mtime;
+    stored.lookup.status = metadata::Status::Ok;
+    stored.lookup.confidence = 0.97;
+    stored.lookup.provider = "MusicBrainz";
+    stored.lookup.best.title = "Nightfall";
+    stored.lookup.best.artist = "Aurora Vale";
+    stored.lookup.best.album = "Stored Album";
+    stored.lookup.best.year = 2011;
+    const std::string tagger = metadata::tagger_dir(e.dir.string());
+    metadata::ResultStore store(tagger + "/results.json");
+    store.put(stored);
+    CHECK(store.save(&err));
+    job.set_tagger_dir(tagger);
+    const std::size_t sent = e.tr->urls.size();
+    job.enqueue_auto({d});
+    job.wait();
+    CHECK(e.tr->urls.size() == sent && e.lib->track(d)->album == "Stored Album");
+    // the file changed since the tagger looked: its answer is for another file, so the track is looked up
+    {
+      std::FILE* f = std::fopen(nt.path.c_str(), "wb");
+      CHECK(f);
+      std::fputs("other audio, longer", f);
+      std::fclose(f);
+    }
+    nt.path = (e.dir / "e.mp3").string();
+    const auto e2 = e.lib->upsert_track(nt);
+    stored.path = nt.path;  // stored under e.mp3, with d.mp3's old size: e.mp3 does not exist, so it cannot match
+    store.put(stored);
+    CHECK(store.save(&err));
+    job.enqueue_auto({e2});
+    job.wait();
+    CHECK(e.tr->urls.size() == sent + 2 && e.lib->track(e2)->album == "Dusk Tapes");
+
+    // switched off again: what is queued is dropped
+    job.set_auto_enabled(false);
+    const auto g = e.add("g.mp3", "Nightfall", "Aurora Vale");
+    const std::size_t sent2 = e.tr->urls.size();
+    job.enqueue_auto({g});
+    job.wait();
+    CHECK(e.tr->urls.size() == sent2 && e.lib->track(g)->album.empty() && !job.status().auto_on);
+    // a lookup the user asks for still works while the automatic fill is off
+    CHECK(job.start({g}, {}, err));
+    job.wait();
+    CHECK(job.results().size() == 1 && job.results()[0].status == metadata::Status::Ok);
   }
   std::puts("metadata job ok");
   return 0;

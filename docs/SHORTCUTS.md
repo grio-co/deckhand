@@ -61,7 +61,7 @@ switch playlist, `Cmd/Ctrl+F` jumps to search, `Space` pre-listens to the select
 
 Besides the engine's control table the keymap can call these application actions; they have no REST route of their own.
 `ui.load.N`, `ui.load_free`, `ui.browse_*`, `ui.playlist_next/prev`, `ui.focus_search`, `ui.clear_search`, `ui.preview_*`,
-`ui.add_to_prepare` (adds the selection to the playlist named *Prepare*), `ui.add_to`, `ui.rate` (0..5), `ui.rate_up/down`,
+`ui.add_to_prepare` (adds the selection to the playlist named *Prepare*), `ui.add_to`, `ui.separate_stems`, `ui.rate` (0..5), `ui.rate_up/down`,
 `ui.undo_edit` (undoes the last tag edit), `ui.edit_track`, `ui.compatible`, `ui.settings`, `ui.shortcuts`, `ui.sampler`,
 `ui.learn`, `ui.columns`, `ui.close_panel`, `ui.window.browser/sampler`, `ui.layout`, `ui.skin_next`, `ui.cheat_sheet`,
 `ui.nudge.N` (pitch bend, bind with `mode=repeat`), `ui.tempo_step.N`.
@@ -77,6 +77,7 @@ Besides the engine's control table the keymap can call these application actions
 
 | Shortcut | What it does | Control |
 |---|---|---|
+| `Mod+Shift+V` | Separate the stems of the selected tracks | `ui.separate_stems` |
 | `Mod+E` | Add the selected tracks to the end of the play queue | `ui.queue_add` |
 | `Mod+Shift+E` | Play the selected tracks next | `ui.queue_play_next` |
 | `Mod+Shift+C` | Open or close the connected controller's panel (mapping, jog and LED settings) | `ui.controller` |
@@ -188,6 +189,7 @@ Besides the engine's control table the keymap can call these application actions
 | `Shift+X` | Pitch bend up (nudge forward) | `ui.nudge.1 0.01 (repeat)` |
 | `-` | Zoom the scrolling waveform out | `deck1.wave_zoom_out` |
 | `=` | Zoom the scrolling waveform in | `deck1.wave_zoom_in` |
+| `\` | Lock the scroll speed of the waveforms | `deck1.wave_lock` |
 | `Mod+Alt+1` | Deck 1: mute / unmute the vocals stem | `deck1.stem.vocals.mute` |
 | `Mod+Alt+2` | Deck 1: mute / unmute the drums stem | `deck1.stem.drums.mute` |
 | `Mod+Alt+3` | Deck 1: mute / unmute the bass stem | `deck1.stem.bass.mute` |

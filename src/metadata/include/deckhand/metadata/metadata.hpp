@@ -24,6 +24,17 @@ namespace deckhand::metadata {
 constexpr const char* kSettingEnabled = "metadata.musicbrainz.enabled";  // "1" = lookups allowed; anything else = off (the default)
 constexpr const char* kSource = "metadata";                               // journal source of the edits apply() makes
 constexpr const char* kBaseUrl = "https://musicbrainz.org/ws/2/";
+// Automatic fill (docs/METADATA.md, "Automatic fill"): a second opt-in on top of kSettingEnabled. With both on, tracks that a watched
+// folder brings in are looked up by themselves and matches of at least kAutoApplyConfidence fill their empty fields.
+constexpr const char* kSettingAuto = "metadata.auto";                     // "1" = on; anything else = off (the default)
+constexpr double kAutoApplyConfidence = 0.90;
+// ... unless the track already names an album and the matched release is another one (below this similarity): year, genre and
+// label would then be those of a different release, so the match waits for review instead.
+constexpr double kAutoApplySameAlbum = 0.85;
+// Identifying by sound (AcoustID): a third opt-in, for tracks without an artist or a title. Sends an audio fingerprint, never audio.
+constexpr const char* kSettingAcoustId = "metadata.acoustid.enabled";     // "1" = on; anything else = off (the default)
+constexpr const char* kSettingAcoustIdKey = "metadata.acoustid.key";      // the application key acoustid.org issued to the user
+constexpr const char* kAcoustIdUrl = "https://api.acoustid.org/v2/lookup";
 
 // True when this build can make requests (DECKHAND_WITH_METADATA and a TLS library); false in the stub build.
 bool network_built();
@@ -31,6 +42,9 @@ bool network_built();
 std::string user_agent();
 bool enabled(Library& lib);
 void set_enabled(Library& lib, bool on);
+bool auto_enabled(Library& lib);       // kSettingAuto and kSettingEnabled
+void set_auto_enabled(Library& lib, bool on);
+bool acoustid_enabled(Library& lib);   // kSettingAcoustId, kSettingEnabled and a key
 
 // ---- text normalisation and similarity (normalize.cpp) ---------------------------------------------------------------
 struct Normalized {
@@ -169,6 +183,47 @@ struct Scored {
 // Every candidate that passes the gates, best first.
 std::vector<Scored> score_candidates(const TrackQuery& q, const std::vector<Candidate>& c, const MatchOptions& o);
 
+// ---- identifying by sound (acoustid.cpp) ------------------------------------------------------------------------------------
+// What the fpcalc helper (Chromaprint's command-line tool, a separate program that DeckHand runs and does not link) says about a file.
+struct Fingerprint {
+  std::string text;    // the compressed fingerprint, as fpcalc prints it
+  int duration_s = 0;  // whole seconds
+};
+// The helper to run: the environment variable DECKHAND_FPCALC, else `fpcalc` on PATH, in /opt/homebrew/bin or in /usr/local/bin. "" = none.
+std::string find_fpcalc();
+bool parse_fpcalc(const std::string& json, Fingerprint& out, std::string* error);
+// Runs `fpcalc -json <path>` (60 s limit). False with *error when there is no helper, it failed, or this platform cannot run one.
+bool fingerprint_file(const std::string& fpcalc, const std::string& path, Fingerprint& out, std::string* error);
+
+struct AcoustIdMatch {
+  double score = 0;  // 0..1, how well the fingerprint matched
+  std::string recording_id, title, artist;
+  std::int64_t duration_ms = 0;
+};
+class AcoustId {
+ public:
+  AcoustId(std::shared_ptr<RateLimitedClient> http, std::string client_key, std::string base_url = kAcoustIdUrl);
+  // Best match first. False with *error on a transport or service error; true with no matches when the sound is unknown.
+  bool identify(const Fingerprint& f, std::vector<AcoustIdMatch>& out, std::string* error, const std::atomic<bool>* cancel = nullptr);
+  // Pure parts, exposed for tests.
+  std::string lookup_url(const Fingerprint& f) const;
+  static bool parse(const std::string& json, std::vector<AcoustIdMatch>& out, std::string* error);
+
+ private:
+  std::shared_ptr<RateLimitedClient> http_;
+  std::string key_, base_;
+};
+
+// Names a file that has no usable artist or title. Service asks one only for such tracks.
+class Identifier {
+ public:
+  virtual ~Identifier() = default;
+  // True with artist, title and duration of `out` set and `score` 0..1; false with *error ("" = simply not known).
+  virtual bool identify(const std::string& path, TrackQuery& out, double& score, std::string* error, const std::atomic<bool>* cancel) = 0;
+};
+// fpcalc + AcoustID. Matches below `min_score` are not used.
+std::shared_ptr<Identifier> make_acoustid_identifier(std::shared_ptr<AcoustId> service, std::string fpcalc, double min_score = 0.85);
+
 // ---- proposals -------------------------------------------------------------------------------------------------------------
 struct Proposal {
   std::int64_t track_id = 0;
@@ -181,6 +236,7 @@ struct Proposal {
   bool info_only = false;      // the library has no column for it: shown, never applied
   bool overwrites = false;     // current is not empty
   bool edited_by_hand = false; // the journal shows the user (or the API) set this field
+  bool placeholder = false;    // current is only the file's name, put there because the file had no tag: replacing it is not an overwrite
 };
 enum class Status { Ok, Disabled, Skipped, NoMatch, LowConfidence, Error, Cancelled };
 struct TrackProposals {
@@ -189,6 +245,7 @@ struct TrackProposals {
   std::string message;
   double confidence = 0;
   std::string matched;  // "artist - title" the database holds
+  std::string album;    // the release the proposals come from ("" = none matched)
   std::vector<Proposal> proposals;
 };
 struct FillOptions {
@@ -210,23 +267,44 @@ struct ApplyResult {
 
 using ProgressFn = std::function<void(std::size_t done, std::size_t total)>;
 
+// One lookup without a library: search, score, and (o.lookup_release) the release detail of the best candidate. `best` is set when
+// status is Ok. This is the whole network part of Service::propose(); the background tagger (tagger.hpp) calls it directly.
+struct Lookup {
+  Status status = Status::Skipped;
+  std::string message;
+  double confidence = 0;
+  std::string matched;      // "artist - title" the database holds
+  Candidate best;
+  std::string provider;     // Provider::name()
+  bool identified = false;  // artist and title came from the sound (Identifier), not from the file's tags
+  bool partial = false;     // the release detail could not be fetched: album and year are there, genre and label are not
+};
+Lookup lookup(Provider& provider, const TrackQuery& q, const FillOptions& o, const std::atomic<bool>* cancel = nullptr);
+
 class Service {
  public:
   // Default transport and clock are the real ones; tests inject fakes. The provider is built on them (MusicBrainz).
   explicit Service(Library& lib, std::shared_ptr<Transport> t = nullptr, std::shared_ptr<Clock> c = nullptr, RatePolicy rate = {});
   Service(Library& lib, std::shared_ptr<Provider> provider);
+  // Tracks without an artist or a title are skipped unless an identifier is set; with one they are named from their sound first.
+  void set_identifier(std::shared_ptr<Identifier> id) { identifier_ = std::move(id); }
 
   bool enabled() const;
   // Looks the tracks up (one request per second) and returns proposals; changes nothing. Disabled when the opt-in setting is not "1".
   std::vector<TrackProposals> propose(const std::vector<std::int64_t>& track_ids, const FillOptions& o = {},
                                       const ProgressFn& progress = {}, const std::atomic<bool>* cancel = nullptr);
+  // The proposals a lookup made earlier (by the background tagger) gives for a track, without any request. Not gated by enabled():
+  // nothing is sent. The same rules as propose() decide which fields are proposed.
+  TrackProposals propose_from(std::int64_t track_id, const Lookup& known, const FillOptions& o = {});
   // Writes the accepted proposals through Library::edit_track under one journal batch.
   ApplyResult apply(const std::vector<Proposal>& accepted, const ApplyOptions& o = {});
   UndoResult undo(std::int64_t batch_id);
 
  private:
+  void add_proposals(const TrackRow& row, const Lookup& l, const FillOptions& o, TrackProposals& tp);
   Library& lib_;
   std::shared_ptr<Provider> provider_;
+  std::shared_ptr<Identifier> identifier_;
 };
 
 const char* status_name(Status s);

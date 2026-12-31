@@ -268,7 +268,7 @@ Target map_binding(std::string_view n) {
     const std::string& k = s[1].name;
     for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain", "pads", "pad_mode"})
       if (k == a) return action(a);
-    for (const char* i : {"any_grid_edit", "controller", "audio", "status", "has_import", "multi_language", "multi_skin", "has_four", "rec_time", "tracks_loading", "multi_window", "capture_active", "rec_active", "rec_status"})
+    for (const char* i : {"any_grid_edit", "controller", "audio", "status", "has_import", "multi_language", "multi_skin", "has_four", "top_row", "rec_time", "tracks_loading", "multi_window", "capture_active", "rec_active", "rec_status"})
       if (k == i) return info(i);
     return {};
   }
@@ -277,6 +277,7 @@ Target map_binding(std::string_view n) {
     const std::string k = rest(1);
     if (k == "tree" || k == "tracks" || k == "search" || k == "count") return info(k);
     if (k == "add_to") return action("add_to");
+    if (k == "stems") return action("separate_stems");
     if (k == "remove") return action("remove");
     if (k == "can_remove") return info("can_remove");
     if (k == "playlist.add_list") return action("playlist_add_list");

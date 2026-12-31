@@ -167,4 +167,18 @@ PhrasePoints phrase_mix_points(const StoredPhrases& phrases, double first_sound_
   return out;
 }
 
+bool is_suggested_cue_name(const std::string& label) {
+  for (const char* n : {"Load", "Mix in", "Load / Mix in", "Drop", "Breakdown", "Last drop", "Mix out", "Outro"})
+    if (label == n) return true;
+  return false;
+}
+
+std::vector<int> clear_suggested_hot_cues(Library& lib, std::int64_t track_id) {
+  std::vector<int> slots;
+  for (const Cue& c : lib.cues(track_id))
+    if (c.slot >= 0 && is_suggested_cue_name(c.label)) slots.push_back(c.slot);
+  for (const int slot : slots) lib.clear_hot_cue(track_id, slot);
+  return slots;
+}
+
 }  // namespace deckhand

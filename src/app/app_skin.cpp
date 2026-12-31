@@ -266,6 +266,7 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "multi_language") return i18n_.available().size() > 1;
     if (n == "multi_skin") return skins_.size() > 1;
     if (n == "has_four") return skin_ && skin_->has_window("four");
+    if (n == "top_row") return !host_menu_;  // the row of application buttons: the host's menu has them otherwise
     if (n == "multi_window") return multi();
     if (n.compare(0, 7, "window:") == 0) return module_visible(n.substr(7));
     if (n == "any_grid_edit") {
@@ -434,6 +435,13 @@ void App::do_action(const ui::Target& t) {
       if (sel_ >= 0 && sel_ < static_cast<int>(rows_.size())) id = rows_.id(static_cast<std::size_t>(sel_));
     }
     if (id) request_load(t.deck, id);
+  } else if (n == "separate_stems") {
+    std::vector<std::int64_t> ids;
+    {
+      std::lock_guard<std::mutex> lock(browse_mutex_);
+      ids = selected_ids();
+    }
+    request_stems(*lib_, ids, true);
   } else if (n == "add_to" || n == "edit_track") {
     bool have;
     {
@@ -579,6 +587,7 @@ void App::playlist_action(const std::string& which) {
     }
   } else if (which == "playlist_delete" && cur && cur->kind == TreeItem::DiskFolder && cur->watched) {
     lib_->remove_watch_folder(cur->path);  // stop watching; its tracks stay
+    sync_tagger();
     status_note_ = T("folder.unwatched", {{"name", cur->name}});
     rows_dirty_ = true;
   } else if (which == "playlist_rename" && cur && cur->kind == TreeItem::Smart) {
@@ -618,6 +627,7 @@ void App::draw_skin_ui() {
   view->layout(win, w, h, inset_[0], inset_[1], inset_[2], inset_[3]);
   // Release bookkeeping for held controls started outside the skin widgets.
   view->frame(*this, in_, now_);
+  skin_popups(*view);
   if (in_.released && drag_deck_ >= 0 && !any_down_ && !in_.down) drag_deck_ = -1;
   if (jog_deck_ >= 0 && !in_.down && !any_down_) {  // the platter vanished mid-touch (hidden, skin switched, overlay opened): let go
     if (jog_top_) {
@@ -771,7 +781,8 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     return;
   }
   const TrackAudio& a = *info.audio;
-  const double sr = a.sample_rate, window = wave_zoom_[di];
+  const double sr = a.sample_rate, zoom = wave_zoom_[di], window = wave_window(di, v.tempo);
+  const bool locked = wave_lock_;
   const bool edit = grid_edit_[di];
   const double pos = v.position / sr, pt_per_sec = r.w / window;
   const float cx = r.x + r.w / 2, mid = r.y + r.h / 2, half = r.h / 2 - 7;
@@ -779,18 +790,31 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   const bool inside = r.contains(in_.x, in_.y);
 
   // Zoom: the wheel or a pinch over the waveform, and the two small buttons in its corner (remembered per deck).
-  const Rect zout{r.x + r.w - 42, r.y + 2, 18, 16}, zin{r.x + r.w - 22, r.y + 2, 18, 16};
+  // The padlock beside them locks the scroll speed of all decks (see wave_window); a right-click opens the same as a menu.
+  const Rect zlock{r.x + r.w - 62, r.y + 2, 18, 16}, zout{r.x + r.w - 42, r.y + 2, 18, 16}, zin{r.x + r.w - 22, r.y + 2, 18, 16};
   bool on_button = false;
   if (inside && in_.scroll != 0) {
-    set_wave_zoom(di, window * (in_.scroll > 0 ? 1.0 / 1.25 : 1.25));
+    set_wave_zoom(di, zoom * (in_.scroll > 0 ? 1.0 / 1.25 : 1.25));
     in_.scroll = 0;
   }
   if (inside && in_.magnify != 0) {
-    set_wave_zoom(di, window / std::clamp(1.0 + static_cast<double>(in_.magnify), 0.5, 2.0));
+    set_wave_zoom(di, zoom / std::clamp(1.0 + static_cast<double>(in_.magnify), 0.5, 2.0));
     in_.magnify = 0;
   }
-  if (clicked(zin)) { set_wave_zoom(di, window / 1.5); on_button = true; }
-  if (clicked(zout)) { set_wave_zoom(di, window * 1.5); on_button = true; }
+  if (clicked(zin)) { set_wave_zoom(di, zoom / 1.5); on_button = true; }
+  if (clicked(zout)) { set_wave_zoom(di, zoom * 1.5); on_button = true; }
+  if (clicked(zlock)) { set_wave_lock(!locked, di); on_button = true; }
+  if (inside && in_.context) {  // the lock and zoom entries, then what the deck offers
+    std::vector<MenuItem> items = wave_menu_items(di);
+    deck_menu(di);  // fills menu_items_: taken over below
+    std::vector<MenuItem> deck_items = std::move(menu_items_);
+    menu_items_.clear();
+    if (!deck_items.empty()) deck_items.front().separator = true;
+    for (MenuItem& m : deck_items) items.push_back(std::move(m));
+    in_.context = true;
+    open_menu(std::move(items));
+  }
+  tip(zlock, T("wave.menu_lock"));
 
   dl_.push_clip(r.x + 3, r.y, r.w - 3, r.h);
 
@@ -897,7 +921,16 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   };
   small_button(zout, "-");
   small_button(zin, "+");
-  dl_.text(zout.x - 6, r.y + 3, fmt("%.1f s", window), 10, th.dim, Align::Right);
+  {  // the padlock: closed and in the accent colour while the scroll speed is locked
+    small_button(zlock, "");
+    const Color ink = locked ? th.accent : th.dim;
+    const float bx = zlock.x + 5, by = zlock.y + 8;
+    dl_.rrect(bx, by, 8, 6, 1, ink);
+    dl_.rect(bx + 5.5f, by - 4, 1.5f, 4, ink);
+    dl_.rect(bx + 1, by - 5, 6, 1.5f, ink);
+    if (locked) dl_.rect(bx + 1, by - 4, 1.5f, 4, ink);  // unlocked, the shackle's left leg is missing: it hangs open
+  }
+  dl_.text(zlock.x - 6, r.y + 3, fmt("%.1f s", window), 10, th.dim, Align::Right);
   if (edit) dl_.text(r.x + 10, r.y + 3, T("grid.editing", {{"bpm", v.bpm}}), 10, th.warn, Align::Left, 0, 1);
 
   // Pointer: drag a cue marker (double-click names it); a paused deck is scrubbed by dragging the waveform.
@@ -964,6 +997,79 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
       scrub_deck_ = -1;
     }
   }
+}
+
+// The entries of the host's menu: what the top row of buttons offers, in its order. Language and skin each step to the
+// next one, as their buttons do, and say which is active.
+std::uint32_t App::host_menu(dh_menu_entry* out, std::uint32_t cap) {
+  const auto target = [](const char* name, ui::Target::Type type) {
+    ui::Target t;
+    t.type = type;
+    t.name = name;
+    return t;
+  };
+  const auto flag = [&](const char* name) { return read_flag(target(name, ui::Target::Type::Info)); };
+  std::vector<HostMenuEntry> e;
+  const auto add = [&](const char* id, std::string title, bool separator = false) {
+    e.push_back({id, std::move(title), read_flag(target(id, ui::Target::Type::Action)), separator});
+  };
+  add("settings", T("app.settings") + "\xE2\x80\xA6");
+  add("learn", T("app.learn") + "\xE2\x80\xA6");
+  if (flag("has_four")) add("layout", T("app.layout_toggle"), true);
+  add("pad_mode", T("app.pad_mode"), !flag("has_four"));
+  add("pads", T("app.pads") + "\xE2\x80\xA6");
+  add("sampler", T("app.sampler"));
+  add("autodj", T("autodj.title") + "\xE2\x80\xA6");
+  e.back().checked = panel_ == Panel::AutoDj;
+  {
+    std::string rec;
+    read_text(target("rec", ui::Target::Type::Action), rec);
+    add("rec", rec.empty() ? T("app.rec") : rec, true);
+  }
+  add("export", T("app.export_usb") + "\xE2\x80\xA6");
+  if (flag("has_import")) add("import", T("app.import_library") + "\xE2\x80\xA6");
+  bool first = true;
+  if (flag("multi_language")) {
+    add("language", T("settings.language") + ": " + i18n_.language(), first);
+    first = false;
+  }
+  if (flag("multi_skin")) add("skin", T("settings.skin") + ": " + skin_name_, first);
+  for (HostMenuEntry& m : e)
+    if (m.id == "language" || m.id == "skin" || m.id == "pad_mode") m.checked = false;
+  host_menu_entries_ = std::move(e);
+  const std::uint32_t n = static_cast<std::uint32_t>(host_menu_entries_.size());
+  for (std::uint32_t i = 0; i < n && i < cap && out; ++i) {
+    const HostMenuEntry& m = host_menu_entries_[i];
+    out[i] = {m.id.c_str(), m.title.c_str(), m.checked, m.separator};
+  }
+  return n;
+}
+
+void App::host_menu_run(const std::string& id) {
+  if (id == "autodj") {
+    do_ui_action("ui.autodj", false, 0);
+    return;
+  }
+  for (const char* known : {"settings", "learn", "layout", "pad_mode", "pads", "sampler", "rec", "export", "import", "language", "skin"}) {
+    if (id != known) continue;
+    ui::Target t;
+    t.type = ui::Target::Type::Action;
+    t.name = id;
+    do_action(t);
+    return;
+  }
+}
+
+// The scrolling waveform's right-click menu.
+std::vector<App::MenuItem> App::wave_menu_items(int deck) {
+  std::vector<MenuItem> m;
+  m.push_back({T("wave.menu_lock"), [this, deck] { set_wave_lock(!wave_lock_, deck); }, wave_lock_.load()});
+  m.push_back({T("wave.menu_same_zoom"), [this, deck] {  // this deck's zoom on every deck, without locking
+                 const double z = wave_zoom_[deck];
+                 for (int i = 0; i < kMaxDecks; ++i) set_wave_zoom(i, z);
+               }});
+  m.push_back({T("wave.menu_reset"), [this, deck] { set_wave_zoom(deck, 6.0); }});
+  return m;
 }
 
 void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th) {
@@ -1147,6 +1253,19 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
     const int k = bank * cap + pos;
     const Rect pr{g.x + gap + static_cast<float>(pos % cols) * (cw + gap), g.y + gap + static_cast<float>(pos / cols) * (ch + gap), cw, ch};
     const bool hover = pr.contains(in_.x, in_.y);
+    if (hover && in_.context) {  // right-click: what this pad's cue, sample or the deck offers
+      if (mode == 3) {
+        std::vector<MenuItem> items;
+        items.push_back({T("menu.sample", {{"n", k + 1}}), nullptr});
+        items.push_back({T("menu.sample_load"), [this, k] { load_sample_from_selection(k); }});
+        if (samplers_[k].loaded) items.push_back({T("menu.sample_clear"), [this, k] { clear_sample(k); }});
+        open_menu(std::move(items));
+      } else if (mode == 0 || mode > 3) {
+        hotcue_menu(di, std::clamp(pad_cfg_.hotcue[k], 0, kHotCues - 1));
+      } else {
+        deck_menu(di);
+      }
+    }
     const float fs = std::min(12.0f, std::max(8.0f, pr.h * 0.5f));
     bool set = false;       // drawn filled
     Color fill = mix(theme_.panel2, rgba(255, 255, 255), 0.07f);
@@ -1234,6 +1353,13 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
     y += row_h;
     if (row.y + row.h < tree.y || row.y > tree.y + tree.h) continue;
     const bool pickable = item.kind == TreeItem::Playlist || item.kind == TreeItem::Folder || item.kind == TreeItem::Smart;
+    if (in_.context && row.contains(in_.x, in_.y) && tree.contains(in_.x, in_.y)) {  // right-click: its menu, on the row as the selected one
+      if (pickable && static_cast<int>(i) != tree_sel_) {
+        tree_sel_ = static_cast<int>(i);
+        apply_tree_selection();
+      }
+      tree_menu(static_cast<int>(i));
+    }
     if (i == tree_sel_) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, focus_tree_ ? 150 : 70));
     else if (pickable && tree_multi_.count({static_cast<int>(item.kind), item.id})) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, 50));
     const bool drop_here = rdrag_.active && item.kind == TreeItem::Playlist && row.contains(in_.x, in_.y) && tree.contains(in_.x, in_.y);
@@ -1260,6 +1386,10 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
       dl_.text(row.x + indent, ty, skin_->fit(item.name, 12, item.kind == TreeItem::Collection || container ? 1 : 0, tree.w - indent - 44), 12,
                container ? th.dim : th.text, Align::Left, tree.w - indent - 44, item.kind == TreeItem::Collection || container ? 1 : 0);
       if (!container) dl_.text(row.x + tree.w - 10, ty + 1, std::to_string(item.count), 10, th.dim, Align::Right);
+      if (item.kind == TreeItem::Playlist && remote_lists_.count(item.id)) {  // holds a file that is not on this computer
+        draw_remote_mark(row.x + tree.w - 52, ty, th.accent);
+        tip({row.x + tree.w - 56, row.y, 18, row.h}, T("local.tip_list"));
+      }
       if (item.watched) dl_.circle(row.x + indent - 7, row.y + row_h / 2, 2.5f, th.good);  // a watched music folder
     }
     // "+" on the Folders row: watch a music folder (the dialog opens after the tree is drawn, outside the browse lock).

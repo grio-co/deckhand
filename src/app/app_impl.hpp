@@ -25,6 +25,7 @@
 
 #include "browser_layouts.hpp"
 #include "confirm_dialog.hpp"
+#include "deckhand/library/backup.hpp"
 #include "cue_follow_confirm.hpp"
 #include "export_report.hpp"
 #include "shared_playlist_ui.hpp"
@@ -151,7 +152,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -169,7 +170,7 @@ struct Job {
 };
 
 struct TreeItem {
-  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder } kind = Collection;
+  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder, Missing } kind = Collection;  // Missing: the built-in list of tracks whose file is gone
   std::int64_t id = 0;
   int depth = 0;
   std::string name;
@@ -318,6 +319,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   }
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
   void pointer(dh_ptr_kind kind, float x, float y, int clicks);
+  void context_click(float x, float y);
+  // The host's menu in place of the top row of buttons (capi.h).
+  void set_host_menu(bool shown) { host_menu_ = shown; }
+  std::uint32_t host_menu(dh_menu_entry* out, std::uint32_t cap);
+  void host_menu_run(const std::string& id);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
   void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
@@ -351,6 +357,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   const dh_frame* window_frame(std::uint32_t id);
   const dh_frame* end_frame();
   void window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks);
+  void window_context_click(std::uint32_t id, float x, float y);
   void window_scroll(std::uint32_t id, float dy);
   void window_pinch(std::uint32_t id, float magnification);
   void window_open_file(std::uint32_t id, const std::string& path, float x, float y);
@@ -541,6 +548,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
   // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
   void attach_stems(Library& lib, int deck, std::int64_t track_id);
+  // Separates the stems of the tracks that have none yet. manual: the user asked (says what happened); otherwise the
+  // automatic setting (stems.auto_separate) did, and only a problem is reported.
+  void request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual);
+  bool auto_separate(Library& lib) { return lib.setting("stems.auto_separate", "0") == "1"; }
   int pad_bank_[kMaxDecks] = {};  // 0: pads 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
   // ---- performance pads (app_pads.cpp). UI thread unless noted.
   PadConfig pad_cfg_;                      // what the hot cue, pad FX and beat jump pads do
@@ -560,6 +571,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- waveform previews in the track list (app_preview_col.cpp)
   struct RowWave {
     std::vector<std::uint8_t> lmh;  // Library::overview
+    float floor[3] = {0, 0, 0};     // each band's quiet level (0..255), for drawing
     std::vector<Cue> cues;
     double fetched = 0;
   };
@@ -700,13 +712,37 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void send_meta(int deck, std::int64_t track_id, const std::vector<GridSection>& grid, const std::vector<MemCue>& mem, double bpm);
   void reanalyse(Library& lib, int deck, std::int64_t track_id);
   // Cue suggestions for the loaded track (loader thread): free hot slots only, one journalled batch; then the deck is synced.
-  void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory);
+  void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory, bool redo = false);
   // Brings the engine and the display of every deck holding `track_id` in step with the library's cues (adds only).
-  void sync_deck_cues(Library& lib, std::int64_t track_id);
+  void sync_deck_cues(Library& lib, std::int64_t track_id, const std::set<int>* replace = nullptr);
   HabitCache habit_cache_;
   void open_cue_editor(int deck, int slot, int mem_index);
   void apply_cue_editor(bool remove);
   void set_wave_zoom(int deck, double seconds);
+  // The scroll-speed lock: every deck's scrolling waveform has the same zoom and passes at the same speed on screen.
+  void set_wave_lock(bool on, int from_deck);
+  double wave_window(int deck, double tempo) const;  // seconds of track the scrolling waveform shows
+  // ---- right-click menus and mouseover tips (app_popups.cpp) -------------------------------------------------------
+  // One menu at a time, in the window it was opened in. It is drawn after everything else of that window and takes the
+  // next click: on an entry that runs it, anywhere else that only closes the menu.
+  struct MenuItem {
+    std::string label;
+    std::function<void()> run;  // empty: a heading, not selectable
+    bool checked = false;
+    bool separator = false;     // a line before this entry
+  };
+  void open_menu(std::vector<MenuItem> items);  // at the pointer; uses up the right-click (in_.context)
+  void menu_input();                            // start of a window's pass
+  void draw_popups(float w, float h);           // end of a window's pass: the menu, or the mouseover tip
+  // Mouseover tips (setting ui.tips, on unless "0"): what is under the pointer says what it is once the pointer rests.
+  void tip(const Rect& r, const std::string& text);  // for what the application draws itself
+  std::string widget_tip(const skin::ResolvedWidget& w, const ui::Target& t);
+  void skin_popups(ui::SkinView& view);  // after a skin view's frame: its hovered widget's tip and right-click menu
+  void track_menu(std::int64_t track_id);
+  void tree_menu(int index);
+  void deck_menu(int deck);
+  void hotcue_menu(int deck, int slot);
+  std::vector<MenuItem> wave_menu_items(int deck);
   void load_prep_settings();
   // Marker under the pointer on a zoomed waveform, for dragging and double-click editing: kind 1 hot cue, 2 memory cue, 3 main cue.
   struct CueHit {
@@ -746,6 +782,27 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_browser_settings();
   std::vector<std::int64_t> selected_ids();                 // browse_mutex_ held
   bool file_missing(const TrackRow& t);                     // cached per refresh
+  // Files that are not on this computer (app_local.cpp).
+  std::string local_folder(Library& lib);  // setting local.folder, else Music/DeckHand/Local in the home folder
+  void local_start();
+  void local_stop();
+  void local_main();                                         // the worker
+  std::vector<TrackRow> local_candidates(Library& lib);
+  void request_local(const std::vector<std::int64_t>& ids);  // any thread
+  void request_local_list(std::int64_t id, bool folder);
+  bool track_remote(const TrackRow& t);                      // cached per refresh
+  void local_refresh_marks();
+  void draw_remote_mark(float x, float y, Color c);
+  void draw_local_settings(float x, float& y, float rw);
+  std::thread local_thread_;
+  std::mutex local_mu_;
+  std::condition_variable local_cv_;
+  std::deque<std::int64_t> local_queue_;     // local_mu_
+  std::set<std::int64_t> local_failed_;      // local_mu_: not retried by the automatic step
+  bool local_manual_ = false;                // local_mu_: the queue holds something asked for by hand
+  std::atomic<int> local_left_{0};
+  std::map<std::string, bool> remote_dir_;   // per directory, cleared on refresh
+  std::set<std::int64_t> remote_lists_;      // playlists that hold a file that is not here
   bool compat_reference(double& bpm, std::string& key);     // the track the compatible filter is about
   void drop_rows_on_playlist(std::int64_t playlist_id);     // browse_mutex_ held
   void playlist_action(const std::string& which);
@@ -874,6 +931,14 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_setting(const std::string& key, const std::string& value) { lib_->set_setting(key, value); }
   bool field_key(dh_key key);
   void draw_sync_section(float x, float& y, float rw);
+  void draw_backup_section(float x, float& y, float rw);
+  // ---- libraries of other DJ software (app_foreign.cpp)
+  void draw_foreign_section(float x, float& y, float rw);
+  void foreign_import_job(Library& lib, const Job& j);
+  struct ForeignFound {
+    bool looked = false;
+    std::string traktor, serato;  // the collection file and the folder found in the usual places ("" = none)
+  } foreign_;
   void draw_microphone_section(float x, float& y, float rw);
   void draw_controller_section(float x, float& y, float rw);
   bool choose_folder(const std::string& title, std::string& out);
@@ -994,6 +1059,17 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<std::int64_t> meta_sel_;  // the tracks the panel will look up (selection when it opened)
   std::string meta_note_;
   bool meta_overwrite_ = false;
+  std::uint64_t meta_changes_seen_ = 0, meta_settings_seen_ = 0;
+  std::string tagger_line_;                 // what the background tagger last reported, for the settings
+  struct TaggerSeen {                       // ... and the numbers behind that line, for the progress bar
+    bool alive = false;
+    std::int64_t seen = 0, stored = 0;      // audio files in the watched folders, and how many have an answer
+    std::string error;                      // its last problem ("" = none)
+  } tagger_seen_;
+  Field f_acoustid_key_;                    // the AcoustID application key being typed (drawn as dots, never read back)
+  std::int64_t tagger_line_at_ms_ = -1;     // when it was read (the file is read every few seconds, not every frame)
+  void sync_tagger();                       // the opt-ins and watched folders, into the background tagger's settings file
+  std::string tagger_status_line();
   std::unique_ptr<VideoService> video_;     // inert until video.enabled
   VideoService::Settings video_stored_;      // what the library settings hold (the service may change them from other threads)
   bool video_stored_valid_ = false;
@@ -1156,11 +1232,34 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<HistRow> hist_cache_;
   bool trash_dirty_ = true;
   std::future<RelocateReport> loc_future_;
+
+  // ---- library backups (app_backup.cpp)
+  struct BackupList {
+    std::vector<LibraryBackup> copies;
+    std::string pending;  // the copy to be restored at the next start
+  };
+  void start_backup_job(bool startup, bool manual);
+  void take_backup_list();
+  std::future<BackupList> backup_future_;  // joins on destruction
+  BackupList backups_;
+  bool backups_loaded_ = false;
   std::atomic<bool> loc_cancel_{false};
 
   // ---- track preparation state
   std::atomic<bool> grid_edit_[kMaxDecks] = {};
   double wave_zoom_[kMaxDecks] = {6.0, 6.0, 6.0, 6.0};       // seconds visible in the scrolling waveform
+  int settings_tab_ = 0;                                     // the Settings panel's tab (UI thread)
+  std::atomic<bool> host_menu_{false};                       // the host shows the menu: skins leave the top row out
+  struct HostMenuEntry { std::string id, title; bool checked = false, separator = false; };
+  std::vector<HostMenuEntry> host_menu_entries_;             // what the last host_menu call handed out
+  std::atomic<bool> wave_lock_{false};                       // setting ui.wave_lock
+  std::vector<MenuItem> menu_items_;                         // the open right-click menu (UI thread); empty: none
+  std::uint32_t menu_win_ = 0;                               // the window it is open in (0 = the main window)
+  float menu_x_ = 0, menu_y_ = 0, menu_w_ = 0;
+  bool tips_on_ = true;                                      // setting ui.tips
+  struct TipState { std::string text; float x = 0, y = 0; double since = 0; };
+  std::map<std::uint32_t, TipState> tips_;                   // per window: what the pointer rests on, and since when
+  std::string tip_now_;                                      // this pass: the tip of what is under the pointer
   std::vector<gridedit::Grid> grid_undo_[kMaxDecks];         // state_mutex_
   std::vector<double> tap_times_[kMaxDecks];                 // state_mutex_
   struct CueDrag {

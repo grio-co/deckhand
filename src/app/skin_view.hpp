@@ -22,6 +22,7 @@ struct Input {
   float magnify = 0;  // trackpad pinch since the last frame: > 0 spreads (zoom in)
   bool down = false, pressed = false, released = false;
   int clicks = 0;
+  bool context = false;  // a right-click (or two-finger click) this frame, at x / y
   bool shift = false;
 };
 
@@ -102,6 +103,13 @@ class SkinView {
   float min_h() const { return min_h_; }
 
   void frame(SkinHost& host, const Input& in, double now_s);
+  // The widget under the pointer after frame() and what it is bound to (nullptr: none), for mouseover tips and menus.
+  const skin::ResolvedWidget* hot_widget() const {
+    return hot_ >= 0 && static_cast<std::size_t>(hot_) < layout_.widgets.size() ? &layout_.widgets[static_cast<std::size_t>(hot_)] : nullptr;
+  }
+  const Target* hot_target() const {
+    return hot_ >= 0 && static_cast<std::size_t>(hot_) < slots_.size() ? &slots_[static_cast<std::size_t>(hot_)].target : nullptr;
+  }
 
   // Resolved text of a widget (label/button), shared with the host for its own widgets.
   std::string text_of(const skin::ResolvedWidget& w, const Target& t, SkinHost& host, bool on);
