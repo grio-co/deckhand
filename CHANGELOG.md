@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- iOS / iPadOS: touch forms of the desktop menus (hold a list row and lift, or the Menu button then a tap), trackpad
+  secondary click and hover tips, a Paste button above the keyboard, and narrow layouts for the track list and Pads
+  panel (`dh_app_hover`). Also fixes the Pads panel's values being drawn over the step buttons on every platform.
 - iOS / iPadOS: microphone, talk-over and capture inputs; video output on an external display; OpenSSL built from the
   pinned source, so the remote control API, the metadata lookup and encrypted sync folders are in the app. Servers are
   verified with the system's trust evaluation (desktop tests check that it refuses a self-signed certificate).

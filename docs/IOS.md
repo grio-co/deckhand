@@ -56,6 +56,25 @@ multi-touch are unverified there.
 - App icon: `platform/ios/Assets.xcassets/AppIcon.appiconset` (copied from `design/icon/ios`; light/dark/tinted), `ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon`.
 - SQLite: the core's vendored SQLCipher (CommonCrypto, FTS5) is built for iOS (`dh_sqlcipher`, `-framework Security`); system sqlite is no longer linked. HID is a no-op on iOS.
 
+## Touch equivalents of desktop input
+- Right-click on a track or playlist row: hold it still and lift. Hold and move still drags.
+- Right-click on a pad, waveform, knob or fader: tap **Menu** (beside Shift), then the control.
+- iPad trackpad: secondary click opens the same menus; a resting pointer shows the tips. Fingers never show tips.
+- Menu bar menu: none; the row of buttons stays in the window (the core's `dh_app_set_host_menu` is not called).
+- Text fields: a **Paste** button sits above the keyboard.
+- On a phone the track list leaves out Preview and STEMS; an upright tablet shows a narrower Preview.
+
+## Parity with claude/preview-column (2026-12-31)
+Seen in the Simulator (iPhone 17e and iPad Pro 11-inch, iOS 27.0): track menu by long press, load from it, playback,
+detected cues on the pads, a pad's menu through the Menu button, Pads panel (Hot Cue, Pad FX, Sampler), Missing files
+list, Preview column (iPad), Settings tabs General / Library / AI, the Paste button.
+
+Built in from the shared core but not exercised on iOS: cover art on the jog wheel, scroll-speed lock, cue numbering
+setting, AutoDJ, AI requests and Keychain storage, automatic stem separation, automatic metadata fill, copying files to
+the device, Beat Jump tab, further fingers on beat-jump and sampler pads.
+Built but not exercised: trackpad secondary click and hover, pasting, the menu in columns (too long for the window).
+Not possible: naming tracks by their sound (it runs the `fpcalc` helper). Its switch still shows in Settings.
+
 ## Feature parity with macOS (status)
 The core is shared, so everything drawn by the core is present on iOS; this lists what is verified vs. not.
 - Built into the app and bundled: stems module (`dh_stems`; no ONNX runtime; the built-in graph engine is linked, separation itself not run on iOS), keymaps, stem-model manifests, skins, languages, controller maps.
