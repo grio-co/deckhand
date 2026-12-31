@@ -249,6 +249,14 @@ void App::tree_menu(int index) {
     const bool folder = kind == TreeItem::Folder;
     const std::vector<std::int64_t> kept = local_sync::kept_playlists(*lib_);
     const bool keep = std::find(kept.begin(), kept.end(), id) != kept.end();
+    items.push_back({T("menu.stems_list"), [this, id, folder] {
+                       std::vector<std::int64_t> ids;
+                       {
+                         std::lock_guard<std::mutex> lock(browse_mutex_);
+                         ids = folder ? lib_->folder_track_ids(id, "") : lib_->playlist_track_ids(id);
+                       }
+                       post_stems(std::move(ids));
+                     }, false, true});
     items.push_back({T("menu.local_list"), [this, id, folder] {
                        std::lock_guard<std::mutex> lock(browse_mutex_);
                        request_local_list(id, folder);

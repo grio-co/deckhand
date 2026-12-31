@@ -1,5 +1,7 @@
 // Audio file decoding and tag reading through the system codecs (macOS and iOS).
 // Handles MP3, AAC/M4A, FLAC, WAV, AIFF and anything else the OS can open.
+#include <stdexcept>
+#include <new>
 #include <AudioToolbox/AudioToolbox.h>
 
 #include <algorithm>
@@ -26,7 +28,7 @@ std::string to_string(CFTypeRef ref) {
 
 }  // namespace
 
-std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+static std::shared_ptr<TrackAudio> decode_unguarded(const std::string& path, std::string& error) {
   CFURLRef url = url_for(path);
   ExtAudioFileRef file = nullptr;
   const OSStatus opened = url ? ExtAudioFileOpenURL(url, &file) : -1;
@@ -66,7 +68,8 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
   SInt64 length = 0;
   size = sizeof length;
   if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &length) == noErr && length > 0) {
-    audio->pcm.reserve(static_cast<std::size_t>(length) * 2 + 8192);
+    // the header's claim, never more than the limit: a damaged file can claim anything
+    audio->pcm.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(length, max_decoded_frames())) * 2 + 8192);
   }
 
   const UInt32 block = 65536;
@@ -87,6 +90,11 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
     }
     if (got == 0) break;
     frames += got;
+    if (frames > max_decoded_frames()) {
+      ExtAudioFileDispose(file);
+      error = too_long_error(path);
+      return nullptr;
+    }
   }
   ExtAudioFileDispose(file);
   audio->pcm.resize(frames * 2);
@@ -98,6 +106,17 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
   }
   build_waveform(*audio);
   return audio;
+}
+
+std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+  try {
+    return decode_unguarded(path, error);
+  } catch (const std::bad_alloc&) {
+    error = "not enough memory to load: " + path;
+  } catch (const std::length_error&) {
+    error = too_long_error(path);
+  }
+  return nullptr;
 }
 
 bool read_file_tags(const std::string& path, FileTags& out) {

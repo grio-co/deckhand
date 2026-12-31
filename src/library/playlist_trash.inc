@@ -127,7 +127,7 @@ std::int64_t Library::trash_playlist_node(std::int64_t id, bool smart, std::stri
     for (; s.step(); ++rank)
       if (s.i64(0) == id) break;
   }
-  const char* sub = "WITH RECURSIVE sub(id) AS (SELECT ?1 UNION ALL SELECT p.id FROM playlists p JOIN sub ON p.parent_id = sub.id) ";
+  const char* sub = "WITH RECURSIVE sub(id) AS (SELECT ?1 UNION SELECT p.id FROM playlists p JOIN sub ON p.parent_id = sub.id) ";
   {
     Stmt i(db_, "INSERT INTO trash_playlist_entries(kind, name, old_id, old_parent_id, position, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)");
     i.bind(1, folder ? "folder" : "playlist").bind(2, name).bind(3, id).bind(4, parent).bind(5, rank).bind(6, now);

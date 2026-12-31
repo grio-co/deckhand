@@ -12,6 +12,7 @@
  ],
  "quality": "Cleaner vocals than Demucs alone; drums, bass and other come from Demucs run on the instrumental.",
  "speed": "Both networks run on every chunk: slower than either model alone.",
+ "minutes_per_4min": 7,
  "files": [],
  "requires": [
   "melband-roformer-vocals",

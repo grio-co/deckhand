@@ -1,5 +1,6 @@
 #pragma once
 // Decoded audio held in memory, plus its display waveform.
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -38,7 +39,17 @@ struct FileTags {
   std::int64_t duration_ms = 0;
 };
 
-// Implemented per platform (platform/<os>). Returns nullptr and sets error on failure.
+// The longest file a decoder will take, in stereo frames: 4 GiB of samples, about 3 h 20 min at 44.1 kHz. Without a
+// limit a very long recording, or a damaged header, takes the whole machine's memory with it.
+inline constexpr std::uint64_t kDefaultMaxDecodedFrames = (4ull << 30) / (2 * sizeof(float));
+inline std::atomic<std::uint64_t>& max_decoded_frames() {  // a variable so that tests can lower it
+  static std::atomic<std::uint64_t> frames{kDefaultMaxDecodedFrames};
+  return frames;
+}
+inline std::string too_long_error(const std::string& path) { return "file is too long to load: " + path; }
+
+// Implemented per platform (platform/<os>). Returns nullptr and sets error on failure; running out of memory and a
+// file over max_decoded_frames() are failures like any other.
 std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error);
 bool read_file_tags(const std::string& path, FileTags& out);
 
