@@ -221,6 +221,11 @@ void App::draw_tools(const Rect& m) {
       if (button(T(st.running ? "queue.stop" : "queue.start"), 96, st.running)) automix_control(st.running ? "stop" : "start", false, 0, err);
       if (button(T(st.paused ? "queue.resume" : "queue.pause"), 96, st.paused)) automix_control("pause", false, 0, err);
       if (button(T("queue.skip"), 96, false)) automix_control("skip", false, 0, err);
+      if (button(T("autodj.open"), 110, adj_ && adj_->status().running)) {
+        open_panel(Panel::AutoDj);
+        dl_.pop_clip();
+        return;
+      }
       cy += 32;
       bx = lx;
       if (button(T("queue.type", {{"type", as.transition_type}}), 180, false)) automix_control("next_type", false, 0, err);

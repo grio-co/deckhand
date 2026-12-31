@@ -359,15 +359,17 @@ if(DECKHAND_WITH_API)
     endif()
   endif()
 endif()
+# AI services (opt-in, keys in the system secret store): uses the HTTPS client of the metadata module.
+dh_lib(ai        DEPS core log library api metadata)
 dh_lib(skin      DEPS core log i18n)
 dh_lib(gfx       DEPS core log)
 dh_lib(services  DEPS core log library audio export analysis)
 # The API server needs OpenSSL; platforms without it (iOS) build with -DDECKHAND_WITH_API=OFF.
 if(DECKHAND_WITH_API)
-  dh_lib(app     DEPS core log library import audio midi gfx services api i18n skin broadcast sync capture metadata)
+  dh_lib(app     DEPS core log library import audio midi gfx services api i18n skin broadcast sync capture metadata ai)
   target_compile_definitions(dh_app PRIVATE DECKHAND_WITH_API=1)
 else()
-  dh_lib(app     DEPS core log library import audio midi gfx services i18n skin broadcast sync capture metadata)
+  dh_lib(app     DEPS core log library import audio midi gfx services i18n skin broadcast sync capture metadata ai)
   target_compile_definitions(dh_app PRIVATE DECKHAND_WITH_API=0)
 endif()
 
@@ -431,7 +433,8 @@ if(APPLE)
   file(GLOB apple_srcs CONFIGURE_DEPENDS platform/apple/*.cpp)
   add_library(dh_platform STATIC ${apple_srcs})
   target_link_libraries(dh_platform PUBLIC dh_audio dh_midi
-    "-framework AudioToolbox" "-framework CoreMIDI" "-framework CoreFoundation" "-framework CoreAudio")
+    "-framework AudioToolbox" "-framework CoreMIDI" "-framework CoreFoundation" "-framework CoreAudio"
+    "-framework Security")  # Security: the Keychain as the secret store (keychain_apple.cpp)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(dh_platform PUBLIC "-framework IOKit")  # HID (iOS has no IOHID: hid_apple.cpp compiles to a stub)
   endif()
@@ -657,13 +660,21 @@ if(TARGET test_keymap)
 endif()
 # The queue and automix tests compile the application-layer sources directly (they need only library + audio), so they do
 # not depend on the whole dh_app (stems, UI).
-foreach(t test_queue test_automix test_cue_suggest test_prep_mode test_suggest test_auto_analyse)
+foreach(t test_queue test_automix test_cue_suggest test_prep_mode test_suggest test_auto_analyse test_autodj)
   if(TARGET ${t})
     target_sources(${t} PRIVATE src/app/auto_analyse.cpp src/app/play_queue.cpp src/app/automix.cpp src/app/cue_suggest.cpp src/app/prep_mode.cpp src/app/next_tracks.cpp)
     target_link_libraries(${t} dh_services dh_analysis)  # automix takes its default mix points from the phrase analysis
     target_include_directories(${t} PRIVATE src/app/include)
   endif()
 endforeach()
+# AutoDJ and the AI adviser: the application-layer sources they need, plus the AI module.
+if(TARGET test_autodj)
+  target_sources(test_autodj PRIVATE src/app/autodj.cpp src/app/ai_adviser.cpp)
+  target_link_libraries(test_autodj dh_ai)
+endif()
+if(TARGET test_ai)
+  target_link_libraries(test_ai dh_ai)
+endif()
 if(TARGET test_auto_analyse)
   target_include_directories(test_auto_analyse PRIVATE src/app)  # add_reveal.hpp
 endif()

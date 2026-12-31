@@ -62,6 +62,11 @@ std::string percent_encode(const std::string& s);
 struct HttpRequest {
   std::string url;  // https only
   std::string user_agent;
+  // For requests other than a plain GET (the AI services): the method, extra header lines and the body. A request with a
+  // body or extra headers is never redirected, so what it carries (an API key) goes to the named host only.
+  std::string method = "GET";
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::string body;
   int timeout_ms = 15000;
   std::size_t max_bytes = 2u << 20;  // response size cap
 };

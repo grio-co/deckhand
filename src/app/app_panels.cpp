@@ -177,7 +177,9 @@ void App::open_panel(Panel p) {
   last_focus_ = nullptr;
   confirm_remove_ = false;
   switch (p) {
+    case Panel::AutoDj: autodj_refresh_advisers(); break;
     case Panel::Settings: {
+      ai_ui_.loaded = false;
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
@@ -296,6 +298,7 @@ void App::commit_settings() {
       sv_[key] = v;
     }
   };
+  commit_ai_fields();
   numeric("api.port", f_port_);
   numeric("obs.port", f_obs_port_);
   text("obs.host", f_obs_host_, false);
@@ -355,6 +358,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Shared: m = {0, 0, std::min(640.0f, w - 24), std::min(560.0f, h - 24)}; title = T("shared.title"); break;
     case Panel::Metadata: m = {0, 0, std::min(720.0f, w - 24), std::min(600.0f, h - 24)}; title = T("metadata.title"); break;
     case Panel::Video: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("video.title"); break;
+    case Panel::AutoDj: m = {0, 0, std::min(760.0f, w - 24), std::min(640.0f, h - 24)}; title = T("autodj.title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
     case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
@@ -418,6 +422,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Shared) draw_shared_panel(m);
   else if (panel_ == Panel::Metadata) draw_metadata_panel(m);
   else if (panel_ == Panel::Video) draw_video_panel(m);
+  else if (panel_ == Panel::AutoDj) draw_autodj(m);
 }
 
 void App::draw_overlays() {
@@ -428,6 +433,7 @@ void App::draw_overlays() {
     panel_fresh_ = false;
   }
   draw_prep_badge();
+  draw_autodj_presence();
   if (panel_ == Panel::None) return;
   const float w = width_px_ / scale_, h = height_px_ / scale_;
   const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
@@ -677,6 +683,7 @@ void App::draw_settings(const Rect& m) {
   draw_metadata_section(x, y, rw);
   draw_video_section(x, y, rw);
   draw_sync_section(x, y, rw);
+  draw_ai_section(x, y, rw);
 
   ui_heading(x, y, T("settings.library"));
   y += 18;

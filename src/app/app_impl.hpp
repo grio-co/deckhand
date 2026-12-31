@@ -33,7 +33,10 @@
 #include "trash_history.hpp"
 #include "deckhand/app/api_bridge.hpp"
 #include "deckhand/app/auto_analyse.hpp"
+#include "deckhand/ai/ai.hpp"
+#include "deckhand/app/autodj.hpp"
 #include "deckhand/app/automix.hpp"
+#include "deckhand/core/secret_store.hpp"
 #include "add_reveal.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "mixer_prefs.hpp"
@@ -501,6 +504,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void set_number(const ui::Target& t, double v) override;
   double beat_age_ms(const ui::Target& t) override;
   float activity(const ui::Target& t) override;
+  void control_lit(const ui::Target& t, const skin::Rect& r, float lit) override;  // app_autodj.cpp: AutoDJ's sparkles
   void draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const skin::Style& st, const Rect& r) override;
 
  private:
@@ -652,6 +656,20 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void request_load(int deck, std::int64_t track_id);
   void setup_automix();
   bool automix_control(const std::string& action, bool has_value, double value, std::string& error);
+  // ---- AutoDJ and the AI settings (app_autodj.cpp)
+  void setup_autodj();
+  void autodj_glow_tick();                     // keeps the controls of running automix ramps lit
+  void autodj_refresh_advisers();              // who decides per deck, from the settings and the stored keys
+  std::int64_t autodj_generate();              // builds a set and stores it as a playlist; 0 = nothing to build from
+  bool autodj_control(const std::string& action, bool has_value, double value, std::string& error);
+  std::string autodj_line(const autodj::LogEntry& e) const;
+  void draw_autodj(const Rect& m);
+  void draw_autodj_presence(bool with_box = true);  // while AutoDJ runs: the sparkling edge and, on one window, the status box
+  bool autodj_box_window(const Win& w) const;     // of several windows, the one that carries the status box
+  void draw_star(float cx, float cy, float size, Color c);
+  void draw_ai_section(float x, float& y, float rw);
+  void ai_fields_load();
+  void commit_ai_fields();
   void queue_selected(bool play_next);
   bool record(bool start, std::string& path, std::string& error);
   std::string source_db() const {
@@ -735,7 +753,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Pads, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Pads, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video, AutoDj };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
@@ -919,6 +937,49 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::unique_ptr<PlayQueue> queue_;
   std::unique_ptr<AutomixHost> amx_host_;
   std::unique_ptr<AutomixService> automix_;
+  // AutoDJ (app_autodj.cpp): after automix_, so it is destroyed first
+  std::shared_ptr<SecretStore> secrets_;         // the system's secret store: the only place an AI key is kept
+  std::unique_ptr<Library> adj_lib_;
+  std::unique_ptr<autodj::LibrarySource> adj_source_;
+  std::unique_ptr<autodj::ActionLog> adj_log_;
+  std::unique_ptr<autodj::Director> adj_;
+  std::recursive_mutex adj_mutex_;               // adj_ui_: the panel, a shortcut and the API can all act
+  struct AutoDjUi {
+    std::string curve = "wave";
+    int minutes = 60;
+    std::uint32_t variation = 0;
+    std::int64_t playlist = 0;                   // the set Start plays (0 = a new one is generated)
+    std::string playlist_name;
+    std::string who;                             // "Deck 1: the rules   Deck 2: Claude"
+    std::string who_deck[2];                     // who decides on decks 1 and 2, by name
+    float log_scroll = 0;
+    bool follow = true;                          // the log follows its newest line
+  } adj_ui_;
+  std::atomic<bool> adj_on_{false};              // AutoDJ is running (set by the thread that ticks it)
+  float adj_presence_ = 0;                       // 0..1: the edge and the box fade in and out
+  double adj_presence_at_ = 0;
+  struct AutoDjBox {                             // the status box's text, rebuilt when the log changes
+    std::uint64_t revision = ~0ull;
+    std::string language;
+    std::string doing, next, how, why_title, why;
+    bool problem = false;                        // `why` starts with an agent's failure
+  } adj_box_;
+  std::mutex glow_mutex_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> glow_until_;  // control -> end of its ramp
+  struct AiTestState {                           // the answer to "does this service work?", shared with the asking thread
+    std::mutex m;
+    bool done = false, ok = false;
+    std::string text;
+  };
+  struct AiUi {
+    bool loaded = false;                         // read from the settings and the secret store since the panel opened
+    int tab = 0;                                 // the service whose model, address and key are shown
+    bool on = false, has_key = false, store_ok = false;
+    std::string deck[kMaxDecks];
+    std::string note;
+    std::shared_ptr<AiTestState> test;
+  } ai_ui_;
+  Field f_ai_model_, f_ai_url_, f_ai_key_;
   std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first

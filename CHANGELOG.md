@@ -6,6 +6,33 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- AutoDJ (Mod+Alt+G, or "AutoDJ" on the play queue tab): builds its own playlists from the analysis of the library
+  (tempo, key, energy and rating, along an energy curve you choose: rises and falls, builds up, peaks in the middle or
+  stays level, for 30 minutes to 3 hours), keeps each as an ordinary playlist in the folder "AutoDJ" (a new one every
+  time, never overwriting), and plays it unattended through automix. Tracks under a minute (samples, loops) and tracks
+  whose file is gone are left out. For every pair of tracks it chooses the transition:
+  a long crossfade when the energy drops or both are quiet, a filter sweep when the next track hits harder or the keys
+  clash, an echo out or a fade when the tempos are too far apart or there is no beat grid. A track's or queue entry's
+  own transition still wins. Controls `automix.autodj`, `automix.autodj_start`, `automix.autodj_stop`,
+  `automix.autodj_generate`.
+- New automix transition `filter`: the outgoing track's filter sweeps up while the next comes in, and is open again
+  afterwards (global setting, per track, per queue entry and per mix link).
+- The controls automix operates light up on screen while it moves them (faders, bass, filter, tempo, play, effect,
+  crossfader), for as long as a ramp runs, and the AutoDJ panel shows a running log: every move with its time, deck and
+  length, every track pick and transition with the reason, and when you take a control over. The same lines go to the
+  log file, and each move is the WebSocket event `automix.action`.
+- While AutoDJ is on, the edge of the DeckHand window glows and sparkles, every control it presses or turns sparkles
+  with more sparkles dripping off it, and a box in the bottom right corner shows "AutoDJ: ON", who decides on each
+  deck (the rules or which agent and model, and when an agent is being asked), what it is doing right now, the next
+  track and transition, and the reason for that decision in its maker's own words.
+- Settings > AI: an optional agent per deck that advises AutoDJ (Claude, OpenAI, Gemini, or any OpenAI-compatible
+  server at an https address of your own). The agent picks the next track for its deck from the rules' best candidates
+  and the transition from DeckHand's own list, with its reason in the log; a slow, failed or invalid answer leaves the
+  choice to the built-in rules, and no agent ever moves a control itself. Off until switched on: when on, only title,
+  artist, tempo, key, genre and energy of the playing track and of up to eight candidates are sent. API keys are kept
+  in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
+  settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
+  cannot be used there.
 - Settings, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
   problem, and the AcoustID key can be typed in (shown as dots, never shown again once saved).
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
