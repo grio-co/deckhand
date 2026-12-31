@@ -255,6 +255,7 @@ std::vector<TrackProposals> Service::propose(const std::vector<std::int64_t>& id
       tp.confidence = l.confidence;
       tp.matched = l.matched;
       tp.album = l.status == Status::Ok ? l.best.album : std::string();
+      tp.release_id = l.status == Status::Ok ? l.best.release_id : std::string();
       if (l.status == Status::Ok) add_proposals(*row, l, o, tp);
     }
     out.push_back(std::move(tp));
@@ -285,6 +286,7 @@ TrackProposals Service::propose_from(std::int64_t track_id, const Lookup& known,
     return tp;
   }
   tp.album = known.best.album;
+  tp.release_id = known.status == Status::Ok ? known.best.release_id : std::string();
   add_proposals(*row, known, o, tp);
   return tp;
 }

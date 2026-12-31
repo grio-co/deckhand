@@ -82,6 +82,39 @@ Setting `metadata.acoustid.enabled` (`1` = on; needs the lookup itself, an appli
   title that is only the file's name (what a file without tags is called when it is added) counts as empty; a title the file
   did carry is not replaced.
 
+## Covers
+
+A lookup that matched names a release. With covers on (the default once the lookup itself is on), DeckHand and the
+background tagger also get that release's front cover.
+
+- **What is sent, to whom:** one request to `coverartarchive.org` (run by the same foundation as MusicBrainz) for the
+  database's own id of the matched release, answered by a redirect to the Internet Archive's download servers
+  (`archive.org`), where the picture is. Nothing of yours is in it: no artist, title, file name or path. One request per
+  release, at most one a second; a release the archive has no cover for is not asked about again for 30 days.
+- **When:** in the application, for a track whose proposals were applied (by you, or by the automatic fill). In the
+  background tagger, for every file it matched, including the ones matched before covers existed: those need no new
+  lookup, only the picture.
+- **Where it is kept:** `<data>/covers/<release id>.jpg` (500 pixels), with a small file per audio file that names its
+  release. The deck's platter shows that picture for a file that has none in its own tags.
+- **Written into the file** (setting `metadata.covers.embed`, on unless set to `0`): an MP3 that has no picture gets the
+  cover as the front-cover picture of its ID3v2 tag. This is the one thing the metadata fill writes into your music
+  files; the text fields still go to the library only.
+  - A file that already has a picture is never changed, and nothing is fetched for it.
+  - Only the tag at the start of the file is rewritten. The frames that were there are kept byte for byte and the audio
+    is copied unchanged, into a new file beside the old one that replaces it in one step: at any moment the file is
+    either the old one or the new one. On macOS its extended attributes (Finder tags, "where from") and permissions go
+    with it; its creation date becomes the moment of the change.
+  - A tag this code is not sure of is left alone, and the cover is only kept in the store: ID3v2.2, a tag with
+    unsynchronisation, an extended header or a footer, one that is not well formed, and a file with no tag that does
+    not start with MPEG audio. Other formats (FLAC, M4A, WAV, AIFF) are never written to.
+  - The file's size and date change, so the library takes its fingerprint again the next time it sees the file.
+  - **Undo does not take a cover out again.** Undoing a batch restores the library's fields; the picture stays in the
+    file.
+- **Switches:** Settings, "Metadata fill": "Fetch the cover picture of matched tracks" and "Write the cover into MP3
+  files that have no picture". Command line: `deckhandctl metadata covers on|off` and `embed-covers on|off`. Settings
+  `metadata.covers` and `metadata.covers.embed`, both on unless set to `0`, both without effect while the lookup is off.
+  `deckhandctl metadata fill --apply 1` fetches no covers; the REST routes have no switch for them yet.
+
 ## Musical key
 
 The database holds no musical key and DeckHand does not invent another source for it. Key stays with DeckHand's local analysis.

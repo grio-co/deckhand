@@ -58,9 +58,11 @@ int usage() {
                "  status                what the running service last reported\n"
                "  lookup FILE           look one file up now and print the answer\n"
                "  config [--enabled 0|1] [--add-folder DIR] [--remove-folder DIR] [--acoustid 0|1] [--acoustid-key KEY]\n"
+               "         [--covers 0|1] [--embed-covers 0|1]\n"
                "                        show or change the settings (DeckHand writes them from its own when it runs)\n"
                "With the settings off nothing is sent. On: artist and title of each new file go to musicbrainz.org; with --acoustid 1,\n"
-               "an audio fingerprint of files without those goes to acoustid.org. See docs/TAGGER.md.\n");
+               "an audio fingerprint of files without those goes to acoustid.org. With covers on, the release id of a match goes to\n"
+               "coverartarchive.org, and unless --embed-covers is 0 the picture is written into MP3s that have none. See docs/TAGGER.md.\n");
   return 2;
 }
 
@@ -131,8 +133,9 @@ int run(const std::string& dir, int port, bool once) {
   if (once) {
     for (;;) {
       const auto pass = service.tick(5, &g_stop);
-      std::printf("seen %d, looked up %d, matched %d, waiting %d\n", pass.seen, pass.looked_up, pass.matched, pass.waiting);
-      if (pass.looked_up < 5 || g_stop) break;
+      std::printf("seen %d, looked up %d, matched %d, waiting %d, covers %d (%d written into files)\n", pass.seen, pass.looked_up,
+                  pass.matched, pass.waiting, pass.covers, pass.embedded);
+      if ((pass.looked_up < 5 && pass.covers < 5) || g_stop) break;
     }
     return 0;
   }
@@ -156,7 +159,9 @@ int run(const std::string& dir, int port, bool once) {
     const auto pass = service.tick(5, &g_stop);
     if (pass.looked_up > 0)
       std::fprintf(stderr, "deckhand-tagger: looked up %d (%d matched), %d waiting of %d\n", pass.looked_up, pass.matched, pass.waiting, pass.seen);
-    if (pass.looked_up >= 5) continue;  // more to do: no pause between slices (the lookups themselves keep to one request a second)
+    if (pass.covers > 0)
+      std::fprintf(stderr, "deckhand-tagger: covers for %d file(s), %d written into the file\n", pass.covers, pass.embedded);
+    if (pass.looked_up >= 5 || pass.covers >= 5) continue;  // more to do: no pause between slices (the lookups themselves keep to one request a second)
     const int wait_s = service.scan_interval_seconds();
     for (int i = 0; i < wait_s * 4 && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(250));
   }
@@ -198,6 +203,8 @@ int main(int argc, char** argv) {
     if (*opt(argc, argv, "--enabled", "")) c.enabled = std::atoi(opt(argc, argv, "--enabled", "0")) != 0;
     if (*opt(argc, argv, "--acoustid", "")) c.acoustid = std::atoi(opt(argc, argv, "--acoustid", "0")) != 0;
     if (*opt(argc, argv, "--acoustid-key", "")) c.acoustid_key = opt(argc, argv, "--acoustid-key", "");
+    if (*opt(argc, argv, "--covers", "")) c.covers = std::atoi(opt(argc, argv, "--covers", "1")) != 0;
+    if (*opt(argc, argv, "--embed-covers", "")) c.embed_covers = std::atoi(opt(argc, argv, "--embed-covers", "1")) != 0;
     for (int i = 2; i + 1 < argc; ++i) {
       std::string d = argv[i + 1];
       while (d.size() > 1 && d.back() == '/') d.pop_back();
@@ -208,8 +215,10 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "error: %s\n", err.c_str());
       return 1;
     }
-    std::printf("lookups: %s\nname files by their sound: %s (key %s, fpcalc %s)\nfolders:\n", c.enabled ? "on" : "off", c.acoustid ? "on" : "off",
+    std::printf("lookups: %s\nname files by their sound: %s (key %s, fpcalc %s)\n", c.enabled ? "on" : "off", c.acoustid ? "on" : "off",
                 c.acoustid_key.empty() ? "not set" : "set", metadata::find_fpcalc().empty() ? "not found" : "found");
+    std::printf("covers: %s\nwrite covers into MP3s without a picture: %s\nfolders:\n", c.covers ? "on" : "off",
+                c.covers && c.embed_covers ? "on" : "off");
     for (const std::string& f : c.folders) std::printf("  %s\n", f.c_str());
     return 0;
   }
