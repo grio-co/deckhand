@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
+  the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
+  MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;
+  the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
+  "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
+  a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,

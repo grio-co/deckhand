@@ -29,7 +29,14 @@ written is not looked up half-finished. A lookup that failed (no network, servic
 
 What is sent, to whom, and at what rate is exactly what docs/METADATA.md describes for the application: artist and title to
 musicbrainz.org at one request per second; and, only with "name tracks by their sound" on, a fingerprint and length of files
-without an artist or title to acoustid.org. Nothing is written to your audio files.
+without an artist or title to acoustid.org.
+
+After the lookups of a pass, matched files get their cover (docs/METADATA.md, "Covers"): the front cover of the matched
+release is fetched from coverartarchive.org into `<data>/covers`, once per release, and, unless that is switched off,
+written into an MP3 that has no picture of its own. That is the only thing the tagger writes into an audio file, and only
+into its tag. A file changed this way is not looked up again: its answer is kept under its new size and date. `covers` and
+`embed_covers` in the settings file are both on unless DeckHand's settings (or `config --covers 0`, `--embed-covers 0`)
+turn them off.
 
 ## Commands
 
@@ -59,7 +66,7 @@ Plain HTTP on `127.0.0.1` only; the port is in `<data>/tagger/status.json` (`"po
 
 | Route | Scope | What |
 |---|---|---|
-| `GET /v1/tagger/status` | `read` | `enabled`, `folders`, `seen`, `waiting`, `stored`, `matched`, `acoustid`, `fpcalc`, `port`, `pid`, `updated`, `last_error` |
+| `GET /v1/tagger/status` | `read` | `enabled`, `folders`, `seen`, `waiting`, `stored`, `matched`, `acoustid`, `fpcalc`, `covers_on`, `embed_covers`, `covers` (files with a cover), `embedded` (written into the file), `port`, `pid`, `updated`, `last_error` |
 | `GET /v1/tagger/results?path=FILE` | `read` | The stored answer for one file (`results` is empty when there is none) |
 | `GET /v1/tagger/results?since=UNIX&limit=N` | `read` | The newest answers first (200 by default, 1000 at most) |
 | `POST /v1/tagger/lookup` `{"path": "FILE"}` | `control` | Looks one file up now and stores the answer. 403 while the tagger is off, 404 when it is not an audio file |
@@ -67,7 +74,9 @@ Plain HTTP on `127.0.0.1` only; the port is in `<data>/tagger/status.json` (`"po
 An answer: `path`, `size`, `mtime`, `looked_up`, the `artist` and `title` that were asked, and `lookup` with `status`
 (`ok`, `no_match`, `low_confidence`, `skipped`, `error`), `confidence`, `matched`, `identified` (named by its sound) and, when
 `ok`, `best`: `title`, `artist`, `album`, `year`, `genres`, `label`, `isrc`, `track_number`, `recording_id`, `release_id`,
-`source_url`.
+`source_url`. Once its cover was dealt with: `cover` (`embedded`, `stored`, `own` = the file has its own picture,
+`unsupported` = kept in the store, the file's tag was left alone, `none` = the archive has none, `failed`), `cover_message`
+and `cover_tried`.
 
 ## Not verified
 

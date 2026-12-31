@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 #include "deckhand/core/utf8_path.hpp"
 
@@ -201,9 +202,29 @@ gfx::Image cover_disc(const gfx::Image& src, int size) {
   return out;
 }
 
+namespace {
+std::shared_ptr<const gfx::Image> disc_of(const EmbeddedPicture& pic, const std::string& path, int size);
+}
+
 std::shared_ptr<const gfx::Image> load_cover_disc(const std::string& path, int size) {
   EmbeddedPicture pic;
   if (!embedded_picture(path, pic)) return nullptr;
+  return disc_of(pic, path, size);
+}
+
+std::shared_ptr<const gfx::Image> load_picture_disc(const std::string& picture_file, int size) {
+  EmbeddedPicture pic;
+  std::ifstream f(utf8_path(picture_file), std::ios::binary);
+  if (!f) return nullptr;
+  pic.data.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  if (pic.data.size() < 8 || pic.data.size() > (32u << 20)) return nullptr;
+  pic.format = pic.data[0] == 0x89 ? "png" : pic.data[0] == 0xFF && pic.data[1] == 0xD8 ? "jpeg" : "";
+  return disc_of(pic, picture_file, size);
+}
+
+namespace {
+// `path` only names the temporary file the platform decoder is given.
+std::shared_ptr<const gfx::Image> disc_of(const EmbeddedPicture& pic, const std::string& path, int size) {
   gfx::Image img;
   std::string error;
   if (pic.format == "png") {
@@ -241,5 +262,6 @@ std::shared_ptr<const gfx::Image> load_cover_disc(const std::string& path, int s
   if (disc.width == 0) return nullptr;
   return std::make_shared<const gfx::Image>(std::move(disc));
 }
+}  // namespace
 
 }  // namespace deckhand
