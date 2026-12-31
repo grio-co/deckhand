@@ -311,6 +311,8 @@ bool Library::in_watch_folder(const std::string& dir_in) {
   return false;
 }
 
+bool Library::audio_file_name(const std::string& name) { return audio_extension(name); }
+
 bool Library::add_watch_folder(const std::string& dir_in) {
   const std::string dir = clean_dir(dir_in);
   if (dir.empty() || in_watch_folder(dir)) return false;

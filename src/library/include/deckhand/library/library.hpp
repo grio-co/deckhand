@@ -642,6 +642,8 @@ class Library {
   bool in_watch_folder(const std::string& dir);      // dir is a watched folder or lies inside one
   // Audio files in dir and below that the library does not hold yet (hidden files and directories are skipped).
   std::vector<std::string> new_files_in(const std::string& dir, const std::function<bool()>& cancelled = {});
+  // True when a file of this name is taken for audio by its extension (what new_files_in looks for).
+  static bool audio_file_name(const std::string& name);
   std::vector<std::int64_t> disk_folder_track_ids(const std::string& dir, bool recursive, const std::string& search,
                                                   SortKey sort = SortKey::Default, bool descending = false);
 

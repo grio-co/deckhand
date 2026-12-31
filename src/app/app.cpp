@@ -4,6 +4,7 @@
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
 #include "cover_art.hpp"
+#include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
@@ -105,6 +106,8 @@ App::App(const dh_platform& platform, const dh_config& config)
   setup_automix();
   setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
+  meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  sync_tagger();
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
   control_ = std::thread([this] { control_main(); });
@@ -1692,6 +1695,17 @@ void App::prepare_frame() {
     } else if (ps.generation != plugin_scan_seen_) {
       if (plugin_scan_seen_ != 0 || ps.blocked_now > 0) set_status(T("chain.scan_done", {{"message", ps.last_message}}));
       plugin_scan_seen_ = ps.generation;
+    }
+  }
+  if (meta_) {
+    // The automatic fill wrote tags: show them. A switch was set (here or over the API): tell the background tagger.
+    if (const std::uint64_t n = meta_->changes(); n != meta_changes_seen_) {
+      meta_changes_seen_ = n;
+      rows_dirty_ = true;
+    }
+    if (const std::uint64_t n = meta_->settings_serial(); n != meta_settings_seen_) {
+      meta_settings_seen_ = n;
+      sync_tagger();
     }
   }
   if (rows_dirty_.exchange(false)) refresh_rows();
