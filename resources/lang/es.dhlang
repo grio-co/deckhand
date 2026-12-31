@@ -1205,3 +1205,7 @@ menu.local_restore = Volver a usar el archivo original
 menu.local_from = Desde {path}
 menu.local_list = Copiar sus archivos a este ordenador
 menu.local_keep = Mantener en este ordenador
+settings.jog_art = Carátula en la rueda
+settings.jog_art_off = Oculta
+settings.jog_art_static = Fija
+settings.jog_art_rotate = Gira con la rueda

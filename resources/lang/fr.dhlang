@@ -1205,3 +1205,7 @@ menu.local_restore = Réutiliser le fichier d'origine
 menu.local_from = Depuis {path}
 menu.local_list = Copier ses fichiers sur cet ordinateur
 menu.local_keep = Garder sur cet ordinateur
+settings.jog_art = Pochette sur la molette
+settings.jog_art_off = Masquée
+settings.jog_art_static = Fixe
+settings.jog_art_rotate = Tourne avec la molette

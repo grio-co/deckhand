@@ -16,6 +16,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
+  pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
+  the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
+- The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
+  turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,

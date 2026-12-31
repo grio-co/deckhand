@@ -1205,3 +1205,7 @@ menu.local_restore = Wieder die Originaldatei verwenden
 menu.local_from = Von {path}
 menu.local_list = Dateien auf diesen Computer kopieren
 menu.local_keep = Auf diesem Computer behalten
+settings.jog_art = Cover auf dem Jogwheel
+settings.jog_art_off = Ausgeblendet
+settings.jog_art_static = Fest
+settings.jog_art_rotate = Dreht sich mit dem Rad
