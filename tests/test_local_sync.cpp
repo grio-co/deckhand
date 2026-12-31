@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #include "check.hpp"
@@ -36,7 +37,8 @@ int main() {
   const fs::path share = base / "share", here = base / "here";
   const std::string db = (base / "library.db").string();
   fs::create_directories(base);
-  Library lib(db);
+  auto library = std::make_unique<Library>(db);
+  Library& lib = *library;
   // In this test the "share" folder plays the drive that is not this computer.
   const auto local = [&](const std::string& p) { return fs::path(p).generic_string().find(share.generic_string()) != 0; };
 
@@ -93,6 +95,7 @@ int main() {
   ls::set_kept(lib, 4, false);
   CHECK(ls::kept_playlists(lib).size() == 1 && ls::kept_playlists(lib)[0] == 9);
 
+  library.reset();  // the library file is closed before its folder goes (Windows does not remove an open file)
   fs::remove_all(base);
   std::printf("test_local_sync passed\n");
   return 0;
