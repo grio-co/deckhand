@@ -975,10 +975,31 @@ std::vector<Hit> strong_hits(const std::vector<float>& x, double hop_s) {
   return hits;
 }
 
+// Do these hits keep a half-beat lattice of their own, at a tempo near but not at `bpm`?
+bool other_tempo(const Hit* from, const Hit* to, double bpm) {
+  double best = 0, found = bpm, weight = 0;
+  for (const Hit* h = from; h != to; ++h) weight += h->w;
+  for (int i = -240; i <= 240; ++i) {
+    const double b = bpm * (1.0 + i * 5e-4), half = 30.0 / b;
+    double re = 0, im = 0;
+    for (const Hit* h = from; h != to; ++h) {
+      const double a = 2.0 * kPi * std::fmod(h->t, half) / half;
+      re += h->w * std::cos(a);
+      im += h->w * std::sin(a);
+    }
+    if (re * re + im * im > best) {
+      best = re * re + im * im;
+      found = b;
+    }
+  }
+  return best >= 0.36 * weight * weight && std::fabs(found / bpm - 1.0) > 0.004;
+}
+
 // Does one unchanging half-beat lattice hold these hits from start to end? Judged in 16-beat blocks: a block whose
 // hits agree among themselves must agree with the lattice; blocks without a clear pattern say nothing. Gives the
 // tempo and the share of blocks that agree (0: no). A tempo that drifts or jumps puts coherent blocks off the
-// lattice, or leaves a quarter of the track without one that fits.
+// lattice. One quarter of the track may have no block that fits (a long intro or breakdown). Anywhere, two blocks
+// in a row that do not fit must not keep another tempo between them: at a new tempo one block can look like noise.
 double lattice_fit(const std::vector<Hit>& hits, double bpm_hint, double& bpm) {
   if (hits.size() < 32) return 0;
   const auto sum = [](const Hit* from, const Hit* to, double period, double& re, double& im, double& weight) {
@@ -1030,12 +1051,22 @@ double lattice_fit(const std::vector<Hit>& hits, double bpm_hint, double& bpm) {
     quarter[i * 4 / n] = true;
   }
   if (agree < 6 || agree * 4 < n || disagree * 20 > agree) return 0;
-  if (!(quarter[0] && quarter[1] && quarter[2] && quarter[3])) return 0;
+  const auto held = std::count(quarter.begin(), quarter.end(), true);
+  if (held < 3) return 0;
+  const auto block_start = [&](std::size_t k) {
+    return std::partition_point(first, last, [&](const Hit& h) { return static_cast<std::size_t>(h.t / block) < k; });
+  };
+  for (std::size_t k = from; k + 1 < verdict.size(); ++k) {
+    if (verdict[k] > 0 || verdict[k + 1] > 0) continue;
+    const Hit* a = block_start(k);
+    const Hit* b = block_start(k + 2);
+    if (b - a >= 16 && other_tempo(a, b, bpm)) return 0;
+  }
   return double(agree) / double(n);
 }
 
 // A real half-beat edit moves the kick to the other half of the beat and leaves it there, which a half-beat lattice
-// cannot see: compare the side of the beat the low end is on at the start and at the end (16-beat blocks).
+// cannot see: look for the point where the low end changes side of the beat for good (16-beat blocks).
 bool moved_half_beat(const std::vector<float>& lowflux, double hop_s, double first_s, double T) {
   const auto near = [&](double t) {
     const long c = std::lround(t / hop_s), n = static_cast<long>(lowflux.size());
@@ -1065,8 +1096,18 @@ bool moved_half_beat(const std::vector<float>& lowflux, double hop_s, double fir
     else if (b.off > 2 * b.on) side.push_back(-1);
   }
   if (side.size() < 4) return false;
-  const int head = side[0] + side[1] + side[2], tail = side[side.size() - 1] + side[side.size() - 2] + side[side.size() - 3];
-  return (head > 0) != (tail > 0);
+  // Moved and stayed: some point has one side before it and the other after it. A breakdown that plays off the beat
+  // comes back, so no point splits it that way.
+  const auto on = std::count(side.begin(), side.end(), 1);
+  long on_before = 0;
+  for (std::size_t k = 0; k < side.size(); ++k) {
+    if (k >= 2 && k + 2 <= side.size()) {
+      const double before = double(on_before) / double(k), after = double(on - on_before) / double(side.size() - k);
+      if ((before >= 0.8 && after <= 0.2) || (before <= 0.2 && after >= 0.8)) return true;
+    }
+    on_before += side[k] > 0;
+  }
+  return false;
 }
 
 // Produced music holds one tempo, while the beat-by-beat tracker wanders onto off-beats and syncopated hits in

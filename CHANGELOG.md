@@ -121,7 +121,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   half a beat away) and read that as tempo changes, so one track could come out as a dozen sections at made-up tempos
   and the grid on the deck waveform did not sit on the beats. When one tempo holds from start to end, the whole track
   now gets one grid at that tempo, placed on the attack of the beats. Drifting tempo, tempo changes and half-beat
-  edits are followed as before. Tracks analysed earlier keep their stored grid: load the track on a deck, right-click
+  edits are followed as before. A long intro or breakdown with no clear beat, or a breakdown that plays off the beat,
+  no longer splits the grid, and a tempo change late in a track is no longer carried over by the first tempo. Tracks analysed earlier keep their stored grid: load the track on a deck, right-click
   its waveform and choose "Analyse again" (the grid must not be locked).
 - The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
 - The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.

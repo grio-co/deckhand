@@ -495,23 +495,29 @@ Pcm render_beats(const std::vector<double>& beats, double seconds, bool groove, 
 
 // A produced track at one tempo whose middle and late parts have no four-on-the-floor kick to follow: stabs on the
 // off-beat and between the beats are the loudest hits there. The tracker moves onto them; the grid must not.
-void test_steady_through_syncopation() {
-  const double bpm = 128.0, T = 60.0 / bpm, offset = 0.248, seconds = 240.0;
+void test_steady_through_syncopation(double quiet_from = 0, double quiet_to = 0, double bass_until = 1e9, double seconds = 240.0) {
+  const double bpm = 128.0, T = 60.0 / bpm, offset = 0.248;
   Pcm p(seconds);
   for (int k = 0; offset + k * T < seconds - 0.5; ++k) {
     const double t = offset + k * T;
+    if (t >= quiet_from && t < quiet_to) continue;
     const int section = (k / 32) % 4;
     if (section == 0 || section == 2) {
       add_kick(p, t, 1.0f);
       add_hat(p, t + T / 2, 0.5f);
-    } else if (section == 1) {  // off-beat bass stabs, no kick
+    } else if (section == 1) {  // off-beat stabs, no kick, low or high
       add_click(p, t + T / 2, 0.8f);
-      add_note(p, t + T / 2, 0.15, 55.0, 0.6f, 3);
+      add_note(p, t + T / 2, 0.15, t < bass_until ? 55.0 : 440.0, 0.6f, 3);
     } else {  // syncopated stabs ahead of the beat over a quiet kick
       add_kick(p, t, 0.25f);
       add_click(p, t + T * 0.68, 0.9f);
       add_snare(p, t + T * 0.68, 0.6f);
     }
+  }
+  // A stretch with hits at no tempo at all says nothing about the grid either way.
+  for (int i = 0; quiet_from + 0.3 < quiet_to; ++i) {
+    add_click(p, quiet_from, 0.7f);
+    quiet_from += 0.2 + 0.5 * std::fmod(i * 0.6180339887, 1.0);
   }
   const BeatGrid g = analyse_beats(p.d.data(), p.frames, kRate);
   CHECK(g.ok);
@@ -521,6 +527,17 @@ void test_steady_through_syncopation() {
   CHECK(g.sections.size() == 1);
   CHECK(std::fabs(g.bpm - bpm) < 0.005);
   CHECK(worst < 8.0);
+}
+
+// The last quarter goes to another tempo: the grid has to follow it, not carry the first tempo through.
+void test_late_tempo_change(double bpm) {
+  const auto beats = make_beats(0.248, 240.0, [bpm](double t) { return t < 184.0 ? 128.0 : bpm; }, 0.0, 7);
+  Pcm p = render_beats(beats, 240.0, true, 4242);
+  const BeatGrid g = analyse_beats(p.d.data(), p.frames, kRate);
+  CHECK(g.ok);
+  std::printf("  128 then %.1f: sections=%zu last=%.3f\n", bpm, g.sections.size(), g.sections.back().bpm);
+  CHECK(g.sections.size() >= 2);
+  CHECK(std::fabs(g.sections.back().bpm - bpm) < 0.2);
 }
 
 void run_fluid(const char* name, const std::vector<double>& beats, double seconds, bool fluid_opt, bool expect_steady,
@@ -1266,6 +1283,11 @@ int main() {
   test_tempo_change();
   std::printf("steady through syncopation\n");
   test_steady_through_syncopation();
+  test_steady_through_syncopation(0.0, 66.0);
+  test_steady_through_syncopation(180.0, 240.0);
+  test_steady_through_syncopation(0.0, 0.0, 45.0, 420.0);  // only the first breakdown is low
+  test_late_tempo_change(131.0);
+  test_late_tempo_change(140.0);
   std::printf("key\n");
   for (int tonic : {0, 6, 8, 10}) test_key_progression(tonic, false);
   for (int tonic : {9, 4, 1, 3}) test_key_progression(tonic, true);
