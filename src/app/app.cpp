@@ -126,6 +126,13 @@ App::App(const dh_platform& platform, const dh_config& config)
   apply_mixer_settings();
   // read before the control thread starts writing this run's record
   const std::vector<session_record::Deck> unfinished = session_record::take(data_dir_);
+  if (session_record::mark_running(data_dir_)) {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    DH_LOG(Warn, "the last run of DeckHand did not close properly; a macOS crash report, if one was made, is in ~/Library/Logs/DiagnosticReports");
+#else
+    DH_LOG(Warn, "the last run of DeckHand did not close properly");
+#endif
+  }
   loader_ = std::thread([this] { loader_main(); });
   local_start();
   control_ = std::thread([this] { control_main(); });
@@ -237,6 +244,7 @@ App::~App() {
   local_stop();
   if (control_.joinable()) control_.join();
   session_record::remove(data_dir_);  // closed properly: nothing to restore
+  session_record::mark_closed(data_dir_);
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
   hid_.reset();

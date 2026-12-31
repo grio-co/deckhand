@@ -5,6 +5,7 @@
 #include <cctype>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <condition_variable>
 #include <deque>
@@ -209,6 +210,7 @@ struct Deck {
   float tempo_range = 0.06f;
   bool sync = false;
   mutable double sync_hold = 0;  // the tempo last followed; kept while there is no deck to follow (0 = none)
+  std::uint64_t air = 0;      // order in which the decks went on air (0 = not playing); leads between synced decks
   bool touching = false;
   double scratch_target = 0;
   double speed = 0;
@@ -363,6 +365,7 @@ struct Engine::Impl {
   bool stem_quit = false;
 
   Deck decks[kMaxDecks];
+  std::uint64_t air_last = 0;
   mixer::Settings mix;
   float crossfader = 0.5f, head_mix = 0.5f, head_level = 0.8f, master_level = 0.8f;
   float g_master_prev = 1, g_head_prev = 1, s_head_mix = 0.5f;
@@ -632,6 +635,12 @@ struct Engine::Impl {
 
   double own_tempo(const Deck& d) const { return 1.0 + static_cast<double>(d.tempo_fader) * d.tempo_range; }
 
+  // Between two synced decks the one that has been on air longer leads (a tie, or both stopped: the lower index), so
+  // starting a freshly loaded deck never moves the tempo of the one already playing.
+  bool leads(int a, int b) const {
+    const std::uint64_t ra = decks[a].air ? decks[a].air : UINT64_MAX, rb = decks[b].air ? decks[b].air : UINT64_MAX;
+    return ra < rb || (ra == rb && a < b);
+  }
   // The deck a synced deck follows, or -1.
   int sync_master(int di) const {
     int best = -1;
@@ -641,7 +650,7 @@ struct Engine::Impl {
         if (o == di || o < 0 || o >= kMaxDecks) continue;
         const Deck& od = decks[o];
         if (!od.trk || bpm_at(od) <= 0) continue;
-        if (od.sync && o > di) continue;          // two synced decks: the lower index leads
+        if (od.sync && !leads(o, di)) continue;   // two synced decks: see leads()
         if (pass == 0 && !od.playing) continue;   // prefer a playing deck
         // a deck that is on air never takes its tempo from a stopped one: loading a track there would change it
         if (pass == 1 && decks[di].playing) continue;
@@ -702,7 +711,8 @@ struct Engine::Impl {
     const double mine = bpm_at(d);
     if (d.sync && mine > 0) {
       const int o = sync_master(di);
-      if (o >= 0) return d.sync_hold = bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      // A synced leader sounds at what it follows or holds, not at its own fader. leads() is a strict order: no cycles.
+      if (o >= 0) return d.sync_hold = bpm_at(decks[o]) * (decks[o].sync ? effective_tempo(decks[o], o) : own_tempo(decks[o])) / mine;
       if (d.playing && d.sync_hold > 0) return d.sync_hold;  // the other deck stopped: hold the tempo
     }
     return own_tempo(d);
@@ -884,6 +894,7 @@ struct Engine::Impl {
         stems_reset(d, di);
         d.trk = c.track;
         d.sync_hold = 0;
+        d.air = 0;
         d.key_index = c.track ? c.track->key_index : -1;
         d.ks_cand = d.ks_target = -1;
         d.ks_result = 0;
@@ -2080,6 +2091,7 @@ struct Engine::Impl {
         d.xf_pos = d.pos;
         d.xf_left = 128;
         d.pos = len > 1 ? d.loop_out - std::fmod(d.loop_in - d.pos, len) : d.loop_out;
+        if (d.touching) d.scratch_target += len;  // else the platter chases a target outside the loop for ever
       }
       if (d.pos >= static_cast<double>(total)) {
         d.pos = static_cast<double>(total);
@@ -2465,6 +2477,12 @@ struct Engine::Impl {
     }
   }
 
+  // A damaged float file can hold NaN / Inf; one such sample would stay in the filter and effect memory for good.
+  static void scrub(float* b, int n) {
+    for (int i = 0; i < n * 2; ++i)
+      if (!std::isfinite(b[i])) b[i] = 0;
+  }
+
   void render_chunk(float* out, int n) {
     float master[kChunk * 2];
     float cue[kChunk * 2];
@@ -2476,6 +2494,10 @@ struct Engine::Impl {
     const float inv_n = 1.0f / static_cast<float>(n);
     double pos0[kMaxDecks];
     for (int di = 0; di < kMaxDecks; ++di) pos0[di] = decks[di].pos;
+    for (Deck& d : decks) {
+      if (!d.trk || !d.playing) d.air = 0;
+      else if (!d.air) d.air = ++air_last;
+    }
 
     for (int di = 0; di < kMaxDecks; ++di) {
       Deck& d = decks[di];
@@ -2505,10 +2527,12 @@ struct Engine::Impl {
       }
       d.g_tail_prev = -1;
       render_deck(d, di, buf, n);
+      scrub(buf, n);
       const FxCtx cx = make_ctx(d, fxb[di], n, pos0[di]);
       if (d.stems) {
         for (int k = 0; k < kStems; ++k) {
           if (!sbuf_on[k]) continue;
+          scrub(sbuf[k], n);
           chains[fx_target_stem(di, k)].run(sbuf[k], n, cx, fx_garbage);
           for (int i = 0; i < n * 2; ++i) buf[i] += sbuf[k][i];
           float pk = 0;
@@ -2614,11 +2638,13 @@ struct Engine::Impl {
       float sb[kChunk * 2];
       std::memset(sb, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
       render_sampler(sb, n);
+      scrub(sb, n);
       chains[kFxTargetSampler].run(sb, n, mcx, fx_garbage);
       for (int i = 0; i < n * 2; ++i) master[i] += sb[i];
     } else {
       render_sampler(master, n);
     }
+    scrub(master, n);
     chains[kFxMaster].run(master, n, mcx, fx_garbage);
 
     // microphone channel: its own clock-joined input (or the offline feed), processed, mixed into the master bus

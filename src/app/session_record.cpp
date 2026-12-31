@@ -10,6 +10,7 @@ namespace deckhand::session_record {
 
 namespace {
 std::filesystem::path file_of(const std::string& data_dir) { return utf8_path(data_dir + "/session.decks"); }
+std::filesystem::path marker_of(const std::string& data_dir) { return utf8_path(data_dir + "/session.running"); }
 }  // namespace
 
 void save(const std::string& data_dir, const std::vector<Deck>& decks) {
@@ -42,6 +43,18 @@ std::vector<Deck> take(const std::string& data_dir) {
 void remove(const std::string& data_dir) {
   std::error_code ec;
   std::filesystem::remove(file_of(data_dir), ec);
+}
+
+bool mark_running(const std::string& data_dir) {
+  std::error_code ec;
+  const bool left = std::filesystem::exists(marker_of(data_dir), ec);
+  std::ofstream(marker_of(data_dir), std::ios::trunc) << "running\n";
+  return left;
+}
+
+void mark_closed(const std::string& data_dir) {
+  std::error_code ec;
+  std::filesystem::remove(marker_of(data_dir), ec);
 }
 
 }  // namespace deckhand::session_record
