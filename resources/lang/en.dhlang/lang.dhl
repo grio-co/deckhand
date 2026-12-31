@@ -1077,3 +1077,5 @@ autodj.box.how = {type} over {beats} beats
 autodj.box.why = WHY ({who})
 autodj.box.idle = Playing. Every move shows here as it happens.
 autodj.box.asking = asking...
+browser.col.preview = PREVIEW
+settings.cue_order = Number detected cues 1-8 from the start of the track to the end (off: by importance)

@@ -1077,3 +1077,5 @@ autodj.box.how = {type} en {beats} tiempos
 autodj.box.why = POR QUÉ ({who})
 autodj.box.idle = Sonando. Cada movimiento aparece aquí en cuanto ocurre.
 autodj.box.asking = preguntando...
+browser.col.preview = VISTA PREVIA
+settings.cue_order = Numerar los cues detectados del 1 al 8 desde el inicio hasta el final de la pista (desactivado: por importancia)

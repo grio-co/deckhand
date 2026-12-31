@@ -1077,3 +1077,5 @@ autodj.box.how = {type} über {beats} Beats
 autodj.box.why = WARUM ({who})
 autodj.box.idle = Spielt. Jeder Handgriff erscheint hier, sobald er passiert.
 autodj.box.asking = fragt...
+browser.col.preview = VORSCHAU
+settings.cue_order = Erkannte Cues 1-8 vom Anfang bis zum Ende des Titels nummerieren (aus: nach Wichtigkeit)

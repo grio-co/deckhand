@@ -1077,3 +1077,5 @@ autodj.box.how = {type}、{beats} ビート
 autodj.box.why = 理由 ({who})
 autodj.box.idle = 再生中。操作が行われるたびにここに表示されます。
 autodj.box.asking = 問い合わせ中...
+browser.col.preview = プレビュー
+settings.cue_order = 検出したキューを曲の先頭から終わりへ 1-8 の順に番号付けする (オフ: 重要度順)

@@ -448,6 +448,10 @@ class Library {
   void set_analysis_cues(std::int64_t track_id, std::optional<double> load_cue_ms, std::optional<double> first_sound_ms);
   void set_last_sound_ms(std::int64_t track_id, std::optional<double> ms);  // not journalled (derived data)
   // Phrase sections and compact per-bar data (derived data, not journalled). nullopt when never analysed.
+  // A small picture of the whole track for the track list: triples of low / mid / high peaks (0..255), left to right.
+  // Empty when none is stored (the track was never decoded). A cache: not journalled, not synced.
+  std::vector<std::uint8_t> overview(std::int64_t track_id);
+  void set_overview(std::int64_t track_id, const std::vector<std::uint8_t>& lmh);
   std::optional<StoredPhrases> phrases(std::int64_t track_id);
   void set_phrases(std::int64_t track_id, const StoredPhrases& p);
   void clear_phrases(std::int64_t track_id);

@@ -1077,3 +1077,5 @@ autodj.box.how = {type} sur {beats} temps
 autodj.box.why = POURQUOI ({who})
 autodj.box.idle = Lecture en cours. Chaque geste s'affiche ici dès qu'il a lieu.
 autodj.box.asking = question en cours...
+browser.col.preview = APERÇU
+settings.cue_order = Numéroter les cues détectés de 1 à 8 du début à la fin du titre (désactivé : par importance)

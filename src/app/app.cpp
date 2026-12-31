@@ -671,6 +671,7 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     }
     case Job::ScanFolder: scan_job(lib); break;
+    case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
     case Job::RestoreSamples:
@@ -1124,18 +1125,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 800);
+  info.overview.resize(800);  // a track without a waveform: flat
   if (attach_only) {  // the engine already holds this track: only rebuild what the UI shows
     if (engine_->deck(deck).track_id != track_id) return;
   } else {
@@ -1175,6 +1166,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   }
   attach_stems(lib, deck, track_id);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck] = std::move(info);
@@ -1635,6 +1627,8 @@ void App::prepare_frame() {
     set_status(status_note_);
     status_note_.clear();
   }
+  overview_fill_tick(now_seconds());
+  row_wave_fetches_ = 0;
   if (!add_folder_pending_.empty()) {  // "+" on the Folders row of the tree
     add_folder_pending_.clear();
     choose_music_folder();
