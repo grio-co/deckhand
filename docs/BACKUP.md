@@ -20,7 +20,14 @@ Copies contain everything in the library, including the folder-sync passphrase (
 are readable by their owner only. `restore` keeps the passphrase of the library it replaces, so that an older copy
 does not bring back unencrypted sync; a damaged library's passphrase cannot be kept, so check Settings afterwards.
 
-Only `library.db` is covered: not settings files outside it, API tokens or audio files. There is no screen for this in the app yet.
+Only `library.db` is covered: not settings files outside it, API tokens or audio files.
+
+## In the application
+
+At start DeckHand runs a quick check of the library and, if it passes and the last "daily" copy is older than 20 hours,
+takes a new one (the newest seven are kept). A damaged library is reported in the status line and not copied. Settings >
+Library lists the copies, has "Back up now", and restores one: the choice is noted in `restore-pending.txt` and carried
+out at the next start, before the library is opened.
 
 ## Metadata safety
 

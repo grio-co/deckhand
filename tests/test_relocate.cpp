@@ -212,6 +212,39 @@ int main() {
     CHECK(lib.remove_watch_folder(dir.generic_string()) && !lib.remove_watch_folder(dir.generic_string()));
     CHECK(lib.watch_folders().empty() && lib.track_count() == 2);
   }
+  {  // a moved file added again takes over its old entry
+    Library lib((dir / "moved.db").string());
+    const fs::path from = dir / "mv" / "from", to = dir / "mv" / "to";
+    put(from / "one.mp3", "ONE-content");
+    put(from / "two.mp3", "TWO-content!");
+    put(from / "copy.mp3", "COPY-content");
+    const auto one = add(lib, from / "one.mp3", "One"), two = add(lib, from / "two.mp3", "Two", 200000), copy = add(lib, from / "copy.mp3", "Copy");
+    lib.record_fingerprint(one);
+    lib.record_fingerprint(copy);
+    lib.set_hot_cue(one, 0, 1000.0, -1.0);
+    // a copy while the original is still there is a new file
+    put(to / "copy.mp3", "COPY-content");
+    CHECK(!lib.adopt_moved_file((to / "copy.mp3").string(), 0));
+    // moved and renamed: found by content, cues stay
+    put(to / "renamed.mp3", "ONE-content");
+    fs::remove(from / "one.mp3");
+    CHECK(lib.adopt_moved_file((to / "renamed.mp3").string(), 0) == one);
+    CHECK(lib.track(one)->path == (to / "renamed.mp3").string() && lib.cues(one).size() == 1 && lib.track_count() == 3);
+    // no fingerprint (added by an earlier version): same name and length, not the name alone
+    put(to / "two.mp3", "TWO-content!");
+    fs::remove(from / "two.mp3");
+    CHECK(!lib.adopt_moved_file((to / "two.mp3").string(), 0));
+    CHECK(!lib.adopt_moved_file((to / "two.mp3").string(), 90000));
+    CHECK(lib.adopt_moved_file((to / "two.mp3").string(), 200400) == two);
+    // a drive that is not plugged in: its tracks are not moved anywhere
+    NewTrack away;
+    away.path = "/Volumes/deckhand-test-not-mounted/x.mp3";
+    away.title = "Away";
+    away.duration_ms = 1000;
+    lib.upsert_track(away);
+    put(to / "x.mp3", "X");
+    CHECK(!lib.adopt_moved_file((to / "x.mp3").string(), 1000));
+  }
   {  // track overviews for the track list: stored, replaced, per track
     Library lib((dir / "ov.db").string());
     const std::int64_t a = add(lib, dir / "ov-a.mp3", "A"), b = add(lib, dir / "ov-b.mp3", "B");

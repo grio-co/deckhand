@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 
@@ -93,7 +94,7 @@ void copy_database(Db& from, Db& to) {
 }
 
 std::string reason_of(const std::string& name) {
-  for (const char* r : {"upgrade", "before-restore", "manual"})
+  for (const char* r : {"upgrade", "before-restore", "manual", "daily"})
     if (name.ends_with(std::string("-") + r + ".db")) return r;
   return {};
 }
@@ -143,15 +144,66 @@ std::string backup_library(const std::string& db_path, const std::string& reason
     fs::remove(part, ec);
     throw;
   }
-  if (reason == "upgrade") {
+  if (reason == "upgrade" || reason == "daily") {
+    const int kept = reason == "upgrade" ? kUpgradeBackupsKept : kDailyBackupsKept;
     int seen = 0;
     for (const auto& f : backup_files(db_path)) {
-      if (reason_of(utf8(f.filename())) != "upgrade" || ++seen <= kUpgradeBackupsKept) continue;
+      if (reason_of(utf8(f.filename())) != reason || ++seen <= kept) continue;
       std::error_code ec;
       fs::remove(f, ec);
     }
   }
   return utf8(dst);
+}
+
+std::string library_problem(const std::string& db_path) {
+  try {
+    inspect(db_path);
+    return {};
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+}
+
+std::string daily_backup(const std::string& db_path) {
+  for (const auto& f : backup_files(db_path)) {  // newest first
+    if (reason_of(utf8(f.filename())) != "daily") continue;
+    std::error_code ec;
+    const auto written = fs::last_write_time(f, ec);
+    if (!ec && fs::file_time_type::clock::now() - written < std::chrono::hours(20)) return {};
+    break;
+  }
+  return backup_library(db_path, "daily");
+}
+
+namespace {
+fs::path restore_note(const std::string& db_path) { return utf8_path(db_path).parent_path() / "restore-pending.txt"; }
+}  // namespace
+
+void request_restore(const std::string& db_path, const std::string& backup_path) {
+  inspect(backup_path);
+  std::ofstream out(restore_note(db_path), std::ios::binary | std::ios::trunc);
+  out << backup_path;
+  if (!out.flush()) throw std::runtime_error("cannot write the restore note");
+}
+
+std::string pending_restore(const std::string& db_path) {
+  std::ifstream in(restore_note(db_path), std::ios::binary);
+  std::string path;
+  std::getline(in, path);
+  return path;
+}
+
+void cancel_restore(const std::string& db_path) {
+  std::error_code ec;
+  fs::remove(restore_note(db_path), ec);
+}
+
+std::string apply_pending_restore(const std::string& db_path) {
+  const std::string from = pending_restore(db_path);
+  cancel_restore(db_path);
+  if (!from.empty()) restore_library(db_path, from);
+  return from;
 }
 
 std::vector<LibraryBackup> library_backups(const std::string& db_path) {
