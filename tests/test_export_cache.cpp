@@ -44,6 +44,7 @@ int main() {
   const fs::path root = fs::temp_directory_path() / ("dh_export_cache_" + std::to_string(std::hash<std::string>{}(__FILE__ __TIME__)));
   fs::remove_all(root);
   fs::create_directories(root / "music");
+  {  // the library closes before the folder is removed: Windows will not delete an open file
   Library lib((root / "library.db").string());
   for (const char* name : {"One", "Two"}) {
     const std::string title = name;
@@ -110,6 +111,7 @@ int main() {
   run(res);
   CHECK(res.decoded == 1 && res.cached == 1);
 
+  }
   fs::remove_all(root);
   std::printf("export cache ok\n");
   return 0;
