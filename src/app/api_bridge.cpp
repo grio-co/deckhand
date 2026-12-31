@@ -223,7 +223,7 @@ std::string mix_link_from_body(const Json& b, MixLink& l) {
     if (b["transition_type"].is_null()) l.transition_type.reset();
     else {
       const std::string t = b["transition_type"].is_string() ? b["transition_type"].as_string() : std::string();
-      if (t != "crossfade" && t != "cut" && t != "fade" && t != "echo_out") return "transition_type must be crossfade, cut, fade, echo_out or null";
+      if (!AutomixSettings::valid_type(t)) return "transition_type must be crossfade, cut, fade, echo_out, filter or null";
       l.transition_type = t;
     }
   }
@@ -1015,7 +1015,7 @@ struct ApiBridge::Impl {
       } else if (v.is_string() && AutomixSettings::valid_type(v.as_string())) {
         p.transition_type = v.as_string();
       } else {
-        error = "transition_type must be crossfade, cut, fade, echo_out or null";
+        error = "transition_type must be crossfade, cut, fade, echo_out, filter or null";
         return false;
       }
     } else if (!merge) {
@@ -1114,7 +1114,7 @@ struct ApiBridge::Impl {
       error = std::string(k) + " has an unknown value";
       return false;
     };
-    if (!choice(b, "transition_type", st.transition_type, {"crossfade", "cut", "fade", "echo_out"}) ||
+    if (!choice(b, "transition_type", st.transition_type, {"crossfade", "cut", "fade", "echo_out", "filter"}) ||
         !choice(b, "unsynced_type", st.unsynced_type, {"cut", "fade", "echo_out"}) ||
         !choice(b, "override_mode", st.override_mode, {"yield", "hands_off"}) || !choice(b, "on_empty", st.on_empty, {"finish", "fade"}) ||
         !num("transition_beats", st.transition_beats, 1, 64) || !num("mix_out_bars", st.mix_out_bars, 0, 128) ||

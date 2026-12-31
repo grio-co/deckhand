@@ -102,6 +102,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
   apply_input(false);
   setup_automix();
+  setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
@@ -522,6 +523,11 @@ void App::control_main() {
       }
     }
     if (automix_) automix_->tick();
+    if (adj_) {
+      adj_->tick();
+      adj_on_ = adj_->status().running;
+      autodj_glow_tick();
+    }
     if (prep_) prep_->tick();
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
