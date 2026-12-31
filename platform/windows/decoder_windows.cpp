@@ -7,6 +7,8 @@
 //    (Windows 10 and later), asked for float output at the file's own sample rate.
 // Output matches the other platforms: interleaved stereo float, mono duplicated, the first two channels of a
 // multichannel file when Media Foundation cannot downmix.
+#include <stdexcept>
+#include <new>
 #include <windows.h>
 
 #include <mfapi.h>
@@ -242,6 +244,10 @@ std::shared_ptr<TrackAudio> decode_pcm(std::ifstream& in, const PcmInfo& f, cons
     error = "audio file too long: " + path;
     return nullptr;
   }
+  if (frames > max_decoded_frames()) {
+    error = too_long_error(path);
+    return nullptr;
+  }
   audio->pcm.resize(static_cast<std::size_t>(frames) * 2);
   const std::size_t bps = static_cast<std::size_t>(f.bits / 8), fb = bps * static_cast<std::size_t>(f.channels);
   constexpr std::size_t kChunk = 16384;
@@ -395,7 +401,8 @@ std::shared_ptr<TrackAudio> decode_mf(const std::string& path, std::string& erro
   if (SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &pv)) &&
       pv.vt == VT_UI8) {
     const double est = static_cast<double>(pv.uhVal.QuadPart) / 1e7 * rate;
-    if (est > 0 && est < 1e9) audio->pcm.reserve(static_cast<std::size_t>(est) * 2 + 8192);
+    if (est > 0 && est < 1e9)
+      audio->pcm.reserve(static_cast<std::size_t>(std::min(static_cast<double>(est), static_cast<double>(max_decoded_frames()))) * 2 + 8192);
   }
   PropVariantClear(&pv);
 
@@ -424,6 +431,10 @@ std::shared_ptr<TrackAudio> decode_mf(const std::string& path, std::string& erro
     if (FAILED(buffer->Lock(&data, nullptr, &cur))) continue;
     const std::size_t frames = cur / (sizeof(float) * channels);
     const std::size_t at = audio->pcm.size();
+    if (at / 2 + frames > max_decoded_frames()) {
+      error = too_long_error(path);
+      return nullptr;
+    }
     audio->pcm.resize(at + frames * 2);
     float* out = audio->pcm.data() + at;
     const float* in = reinterpret_cast<const float*>(data);
@@ -489,7 +500,7 @@ bool tags_mf(const std::string& path, FileTags& out) {
 
 }  // namespace
 
-std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+static std::shared_ptr<TrackAudio> decode_unguarded(const std::string& path, std::string& error) {
   PcmInfo info;
   std::ifstream in;
   const Probe p = probe_pcm(path, info, in);
@@ -499,6 +510,17 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
     // A WAV or AIFF header the parsers do not accept (an unusual codec): let Media Foundation try.
   }
   return decode_mf(path, error);
+}
+
+std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+  try {
+    return decode_unguarded(path, error);
+  } catch (const std::bad_alloc&) {
+    error = "not enough memory to load: " + path;
+  } catch (const std::length_error&) {
+    error = too_long_error(path);
+  }
+  return nullptr;
 }
 
 bool read_file_tags(const std::string& path, FileTags& out) {

@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Fixed
+- An unplugged audio output is now noticed, reopened and reported; before, a chosen device that went away left silence.
+- A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
+  44.1 kHz).
+- The computer and its screen no longer idle-sleep while a deck is playing (macOS and Windows).
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)

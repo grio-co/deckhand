@@ -566,6 +566,9 @@ void App::control_main() {
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
     for (int i = 0; i < kMaxDecks; ++i) views[i] = engine_->deck(i);
+    bool any_playing = false;
+    for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
+    sleep_guard_.set(any_playing);
     const double now = now_seconds();
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {
@@ -613,6 +616,11 @@ void App::control_main() {
       seq_dirty_ = false;
     }
     engine_->collect_garbage();
+    if (const bool output = engine_->running(); output != had_output_) {  // say so: silence alone explains nothing
+      if (!output) set_status(T("audio.output_lost")), output_was_lost_ = true;
+      else if (output_was_lost_) set_status(T("audio.output_back"));
+      had_output_ = output;
+    }
 
     // Follow controllers being plugged in or removed: use their audio interface when present.
     // (with the engine in its own process it follows controllers and reopens lost devices by itself)

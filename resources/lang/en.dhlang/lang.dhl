@@ -1205,3 +1205,5 @@ menu.local_restore = Use the original file again
 menu.local_from = From {path}
 menu.local_list = Copy its files to this computer
 menu.local_keep = Keep on this computer
+audio.output_lost = Audio output lost. Trying to reopen it.
+audio.output_back = Audio output is back.
