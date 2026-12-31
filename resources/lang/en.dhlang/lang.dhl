@@ -1228,3 +1228,4 @@ menu.local_keep = Keep on this computer
 audio.output_lost = Audio output lost. Trying to reopen it.
 audio.output_back = Audio output is back.
 session.restored = DeckHand did not close properly last time. The decks are loaded again.
+menu.stems_list = Separate stems of all tracks
