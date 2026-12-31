@@ -24,7 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   set by hand stay. Nothing is deleted when the track has no phrase analysis to detect from.
 - Mouseover tips: a control says what it does once the pointer rests on it (the skin's `tooltip=`, else the control's
   description). Settings, General: "Show tips ..." switches them off.
-- macOS: a DeckHand menu in the menu bar holds what the row of buttons at the top of the window did (settings, MIDI
+- macOS: a Controls menu in the menu bar (called DeckHand inside a host application such as Rig) holds what the row of buttons at the top of the window did (settings, MIDI
   learn, 2 / 4 decks, pad mode, pads, sampler, recording, export, import, language, skin); the default skin leaves the
   row out when the host shows that menu (`dh_app_set_host_menu`, `dh_app_menu`, `dh_app_menu_run`). DeckHandKit's
   `DeckHandMenu` gives an embedding application the same menu.

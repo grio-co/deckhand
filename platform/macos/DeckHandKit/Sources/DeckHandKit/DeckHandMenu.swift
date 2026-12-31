@@ -26,9 +26,11 @@ public final class DeckHandMenu: NSObject, NSMenuDelegate {
     rebuild()
   }
 
-  /// A menu bar item holding the menu, for NSApp.mainMenu.
-  public func makeItem() -> NSMenuItem {
-    let item = NSMenuItem(title: "DeckHand", action: nil, keyEquivalent: "")
+  /// A menu bar item holding the menu, for NSApp.mainMenu. A host application shows it as "DeckHand"; DeckHand's own
+  /// application, whose first menu already carries that name, passes another title.
+  public func makeItem(title: String = "DeckHand") -> NSMenuItem {
+    menu.title = title
+    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
     item.submenu = menu
     return item
   }
