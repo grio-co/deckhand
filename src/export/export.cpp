@@ -6,6 +6,13 @@
 
 #include <deque>
 #include <algorithm>
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -523,6 +530,22 @@ bool same_file_content(const fs::path& a, const fs::path& b) {
 
 // ---- transaction: stage under temporary names, commit by rename, roll back on failure -----------------------
 
+// Asks the system to put one file's data on the device.
+bool flush_file(const fs::path& path) {
+#if defined(_WIN32)
+  const int fd = _wopen(path.c_str(), _O_RDWR | _O_BINARY);
+  if (fd < 0) return false;
+  const bool ok = _commit(fd) == 0;
+  _close(fd);
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  const bool ok = ::fsync(fd) == 0;
+  ::close(fd);
+#endif
+  return ok;
+}
+
 class Txn {
  public:
   bool mkdirs(const fs::path& dir, std::string& error) {
@@ -579,6 +602,17 @@ class Txn {
       error = "export: cannot copy " + src.string() + ": " + ec.message();
       return false;
     }
+    return true;
+  }
+
+  // After commit(): make the system write the new files to the drive now, not at its leisure. A stick pulled right after
+  // "export finished" then holds what was written.
+  bool flush_to_drive(std::string& error) const {
+    for (const Entry& e : entries_)
+      if (!flush_file(e.final)) {
+        error = "export: cannot finish writing " + e.final.string() + " (was the stick removed?)";
+        return false;
+      }
     return true;
   }
 
@@ -1157,6 +1191,7 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
     if (!detail::write_onelibrary(std::string(staged.begin(), staged.end()), onelibrary_key, one, lists, date, error)) return false;
   }
   if (!txn.commit(opt.fail_after_commits, error)) return false;
+  if (!txn.flush_to_drive(error)) return false;
   if (!onelibrary_key.empty())  // journals left beside the database this one replaced do not belong to it
     for (const char* side : {"-wal", "-shm", "-journal"}) fs::remove(root / (std::string("PIONEER/rekordbox/exportLibrary.db") + side), ec);
   DH_LOG(Info, "export: wrote %zu tracks, %zu playlists, %u pages to %s", recs.size(), lists.size(), total,

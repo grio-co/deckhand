@@ -3,6 +3,7 @@
 // code-drawn fallback in app_legacy.cpp.
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
+#include "session_record.hpp"
 #include "cover_art.hpp"
 #include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
@@ -123,6 +124,8 @@ App::App(const dh_platform& platform, const dh_config& config)
   meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
   sync_tagger();
   apply_mixer_settings();
+  // read before the control thread starts writing this run's record
+  const std::vector<session_record::Deck> unfinished = session_record::take(data_dir_);
   loader_ = std::thread([this] { loader_main(); });
   local_start();
   control_ = std::thread([this] { control_main(); });
@@ -139,6 +142,17 @@ App::App(const dh_platform& platform, const dh_config& config)
       post(j);
     }
     set_status(T("engine.attached"));
+  }
+  if (!unfinished.empty() && !(remote_ && remote_->attached_existing())) {  // a surviving engine still has its decks
+    for (const session_record::Deck& d : unfinished) {
+      if (d.deck >= kMaxDecks) continue;
+      Job j;
+      j.kind = Job::Load;
+      j.deck = d.deck;
+      j.track_id = d.track_id;
+      post(j);
+    }
+    set_status(T("session.restored"));
   }
   if (remote_ && remote_->attached_existing() && engine_->running()) {
     Job j;  // the engine kept its samples: only bring the slot names back
@@ -221,6 +235,7 @@ App::~App() {
   if (loader_.joinable()) loader_.join();
   local_stop();
   if (control_.joinable()) control_.join();
+  session_record::remove(data_dir_);  // closed properly: nothing to restore
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
   hid_.reset();
@@ -569,6 +584,13 @@ void App::control_main() {
     bool any_playing = false;
     for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
     sleep_guard_.set(any_playing);
+    std::vector<session_record::Deck> on_decks;
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (views[i].loaded && views[i].track_id > 0) on_decks.push_back({i, views[i].track_id});
+    if (on_decks != recorded_decks_) {
+      session_record::save(data_dir_, on_decks);
+      recorded_decks_ = std::move(on_decks);
+    }
     const double now = now_seconds();
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {

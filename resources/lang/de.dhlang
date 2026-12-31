@@ -1207,3 +1207,4 @@ menu.local_list = Dateien auf diesen Computer kopieren
 menu.local_keep = Auf diesem Computer behalten
 audio.output_lost = Audioausgabe verloren. Sie wird neu geöffnet.
 audio.output_back = Audioausgabe ist wieder da.
+session.restored = DeckHand wurde beim letzten Mal nicht richtig beendet. Die Decks werden wieder geladen.

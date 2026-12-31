@@ -1207,3 +1207,4 @@ menu.local_list = Copier ses fichiers sur cet ordinateur
 menu.local_keep = Garder sur cet ordinateur
 audio.output_lost = Sortie audio perdue. Tentative de réouverture.
 audio.output_back = La sortie audio est revenue.
+session.restored = DeckHand ne s'est pas fermé correctement la dernière fois. Les platines sont rechargées.

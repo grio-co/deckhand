@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Fixed
+- A playing synced deck keeps its tempo when the other deck is stopped; loading a track on the stopped deck no longer
+  changes it.
+- USB export writes its files through to the drive before reporting that it is finished.
+- After a crash, power cut or force quit, the tracks that were on the decks are loaded again at the next start.
 - An unplugged audio output is now noticed, reopened and reported; before, a chosen device that went away left silence.
 - A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
   44.1 kHz).

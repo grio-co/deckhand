@@ -208,6 +208,7 @@ struct Deck {
   float tempo_fader = 0;      // -1..1
   float tempo_range = 0.06f;
   bool sync = false;
+  mutable double sync_hold = 0;  // the tempo last followed; kept while there is no deck to follow (0 = none)
   bool touching = false;
   double scratch_target = 0;
   double speed = 0;
@@ -642,6 +643,8 @@ struct Engine::Impl {
         if (!od.trk || bpm_at(od) <= 0) continue;
         if (od.sync && o > di) continue;          // two synced decks: the lower index leads
         if (pass == 0 && !od.playing) continue;   // prefer a playing deck
+        // a deck that is on air never takes its tempo from a stopped one: loading a track there would change it
+        if (pass == 1 && decks[di].playing) continue;
         best = o;
         break;
       }
@@ -699,7 +702,8 @@ struct Engine::Impl {
     const double mine = bpm_at(d);
     if (d.sync && mine > 0) {
       const int o = sync_master(di);
-      if (o >= 0) return bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      if (o >= 0) return d.sync_hold = bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      if (d.playing && d.sync_hold > 0) return d.sync_hold;  // the other deck stopped: hold the tempo
     }
     return own_tempo(d);
   }
@@ -879,6 +883,7 @@ struct Engine::Impl {
         if (d.trk) garbage.push(d.trk);  // freed later, off the audio thread
         stems_reset(d, di);
         d.trk = c.track;
+        d.sync_hold = 0;
         d.key_index = c.track ? c.track->key_index : -1;
         d.ks_cand = d.ks_target = -1;
         d.ks_result = 0;
@@ -932,6 +937,7 @@ struct Engine::Impl {
       case Op::TempoRange: d.tempo_range = std::clamp(c.f, 0.0f, 1.0f); return;
       case Op::SyncToggle:
         d.sync = !d.sync;
+        d.sync_hold = 0;
         if (d.sync && d.trk) phase_align(d, di);
         return;
       default: break;
