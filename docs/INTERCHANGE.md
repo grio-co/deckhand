@@ -73,6 +73,19 @@ nothing. New tracks take the file's date added; existing ones only with `overwri
 Export, import into an empty library (with `import_play_counts`), export again: byte-identical. Cues, loops, grid
 sections and playlist order survive. Without `import_play_counts` the second file lacks `PlayCount`.
 
+## Traktor and Serato (import only)
+
+Read into the same entries as the XML, so matching, merging and `dry_run` behave as above. The other program's files are
+only read.
+
+- **Traktor** `collection.nml`: tags, BPM, key, rating; `CUE_V2` cues (0), loops (5) and the grid anchor (4) with the
+  track's tempo; fade and load marks are ignored; playlists under a folder "Traktor" (smart lists skipped).
+- **Serato** `_Serato_` folder: `database V2` and `Subcrates/*.crate` ("%%" nests), under a folder "Serato"; from MP3,
+  AIFF, WAV and FLAC files the `Serato Markers2` cues and loops and the `Serato BeatGrid`. MP4 markers are not read.
+  Serato's MP3 cue positions can sit some 10-50 ms off depending on the decoder; no correction is applied.
+
+Neither has been tried on a library written by the real program.
+
 ## M3U8
 `export_playlist_m3u8(lib, id, path, relative_paths)`: `#EXTM3U`, `#PLAYLIST:`, `#EXTINF:<seconds>,<artist - title>`,
 then the path (relative paths are relative to the playlist file and use `/`). A folder id exports its playlists

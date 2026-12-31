@@ -5,7 +5,53 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Fixed
+- USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
+  selection. The check before exporting now names them, and says when the library there cannot be read or when a
+  OneLibrary from another program is on the stick. (The API and command line export as before.)
+- Exporting from the app now keeps the playlists already on the stick that the selection does not hold, with their tracks
+  and analysis (cover art written by another program is not carried over). The check lists them and has a switch to
+  replace the library instead.
+- A file moved or renamed inside a watched folder (or added again from its new place) now takes over its old entry, with
+  cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
+
 ### Added
+- Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
+  Never checked against rekordbox's own output or on a player.
+- Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
+  AIFF, WAV and FLAC files): Settings > Library, or `deckhandctl import-traktor` / `import-serato`. Built from public
+  format descriptions; not yet tried on a real Traktor or Serato library.
+- Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
+- Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
+  Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
+- Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
+  "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
+  or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that
+  copies in the background, "Copy everything now" and "Give up local copies". The track points at the copy from then
+  on and where it came from is remembered; the original is never changed. Such tracks carry a mark in the track list,
+  and so do the playlists that hold one. Right-click a track: "Copy to this computer", "Use the original file again";
+  a playlist or folder: "Copy its files to this computer", "Keep on this computer". Settings `local.mode`,
+  `local.auto`, `local.folder`.
+- Missing files: a built-in list under the Collection in the playlist tree shows every track whose file is not where
+  the library has it, with its count.
+- Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
+  redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
+  (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad
+  (load, clear) and a knob or fader (reset to default).
+- Redo detected cues: the hot cues that carry a detection name (Drop, Mix out ...) are deleted and detected again; cues
+  set by hand stay. Nothing is deleted when the track has no phrase analysis to detect from.
+- Mouseover tips: a control says what it does once the pointer rests on it (the skin's `tooltip=`, else the control's
+  description). Settings, General: "Show tips ..." switches them off.
+- macOS: a Controls menu in the menu bar (called DeckHand inside a host application such as Rig) holds what the row of buttons at the top of the window did (settings, MIDI
+  learn, 2 / 4 decks, pad mode, pads, sampler, recording, export, import, language, skin); the default skin leaves the
+  row out when the host shows that menu (`dh_app_set_host_menu`, `dh_app_menu`, `dh_app_menu_run`). DeckHandKit's
+  `DeckHandMenu` gives an embedding application the same menu.
+- Settings are split into tabs: General, Audio, Library, Controllers, Video and streaming.
+- Scrolling waveforms: a scroll-speed lock. Locked, every deck's waveform has the same zoom and passes at the same
+  speed on screen (a deck playing faster shows that much more of its track), so matched beats line up. A padlock beside
+  the zoom buttons, the backslash key (`deckN.wave_lock`) and a right-click on the waveform switch it; the right-click
+  menu also puts one deck's zoom on every deck and resets the zoom.
+- Right-clicks reach the core (`dh_app_context_click`, `dh_app_window_context_click`); the macOS shell sends them.
 - AutoDJ (Mod+Alt+G, or "AutoDJ" on the play queue tab): builds its own playlists from the analysis of the library
   (tempo, key, energy and rating, along an energy curve you choose: rises and falls, builds up, peaks in the middle or
   stays level, for 30 minutes to 3 hours), keeps each as an ordinary playlist in the folder "AutoDJ" (a new one every
@@ -33,7 +79,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
   settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
   cannot be used there.
-- Settings, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
+- Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
+  `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
+  selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure
+  for the reason). A track that is on a deck goes first and is separated even while a deck plays; the others wait until
+  playback stops. Until now only the REST API could start a separation. The fourth stem is now labelled INST.
+- Settings, Library, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
   problem, and the AcoustID key can be typed in (shown as dots, never shown again once saved).
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The

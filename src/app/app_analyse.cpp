@@ -9,6 +9,11 @@ using broadcast::Json;
 
 void App::start_analyser() {
   AutoAnalyser::Hooks h;
+  h.playing = [this] {
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (engine_->deck(i).playing) return true;
+    return false;
+  };
   h.progress = [this](const AnalysisProgress& p) {
     if (p.active) set_status(T("status.analysing", {{"done", p.done + 1}, {"total", p.total}, {"title", p.current_title}}));
     else if (p.analysed > 0) set_status(T("status.analysed", {{"count", p.analysed}}));
@@ -23,7 +28,7 @@ void App::start_analyser() {
     j.track_id = id;
     post(j);
   };
-  analyser_ = std::make_unique<AutoAnalyser>(data_dir_ + "/library.db", &habit_cache_, std::move(h));
+  analyser_ = std::make_unique<AutoAnalyser>(data_dir_ + "/library.db", &habit_cache_, std::move(h), AutoAnalyser::default_workers());
   analyser_->enqueue_unanalysed();  // tracks added earlier that never got analysed, newest first
 }
 

@@ -93,6 +93,11 @@ final class ShellView: NSView {
       dh_app_window_pointer(shell.core, windowID, DH_PTR_DOWN, 0, x, y, Int32(event.clickCount))
     }
   }
+  override func rightMouseDown(with event: NSEvent) {
+    sendModifiers(event)
+    let (x, y) = pixels(event)
+    dh_app_window_context_click(shell.core, windowID, x, y)
+  }
   override func mouseDragged(with event: NSEvent) {
     sendModifiers(event)
     if dragging {
@@ -528,6 +533,7 @@ final class Shell: NSObject {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var shell: Shell?
   private var moduleItems: [NSMenuItem] = []
+  private var deckHandMenu: DeckHandMenu?
   private var classicWindow: NSWindow?
   private var classicView: DeckHandView?
 
@@ -571,6 +577,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     self.shell = shell
+    // The "Controls" menu holds what the row of buttons at the top of the window used to: the core leaves the row out.
+    // (Inside a host application the same menu is called "DeckHand"; here the application menu already has that name.)
+    if let core = shell.core, let main = NSApp.mainMenu {
+      let menu = DeckHandMenu(core: core)
+      deckHandMenu = menu
+      main.insertItem(menu.makeItem(title: "Controls"), at: min(1, main.items.count))
+    }
     // Optional: DeckHand --deck-a <file> --deck-b <file> loads tracks at launch (once the first frame is up).
     let args = CommandLine.arguments
     var decks: [(String, Float)] = []

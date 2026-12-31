@@ -51,7 +51,8 @@ StemQueue::~StemQueue() {
   {
     std::lock_guard<std::mutex> g(mu_);
     for (auto& j : todo_) j->cancel = true;
-    if (running_) running_->cancel = true;
+    if (running_) running_->cancel = running_->abort = true;
+    apply_locked();
   }
   cv_.notify_all();
   if (worker_.joinable()) worker_.join();
@@ -68,6 +69,7 @@ std::uint64_t StemQueue::enqueue(JobSpec spec) {
     j->spec = std::move(spec);
     todo_.push_back(j);
     all_.push_back(j);
+    apply_locked();
   }
   cv_.notify_all();
   return id;
@@ -76,16 +78,64 @@ std::uint64_t StemQueue::enqueue(JobSpec spec) {
 bool StemQueue::cancel(std::uint64_t id) {
   std::lock_guard<std::mutex> g(mu_);
   for (auto& j : all_)
-    if (j->info.id == id && !j->info.finished()) { j->cancel = true; cv_.notify_all(); return true; }
+    if (j->info.id == id && !j->info.finished()) {
+      j->cancel = j->abort = true;
+      cv_.notify_all();
+      return true;
+    }
   return false;
 }
 void StemQueue::cancel_all() {
   std::lock_guard<std::mutex> g(mu_);
-  for (auto& j : all_) if (!j->info.finished()) j->cancel = true;
+  for (auto& j : all_)
+    if (!j->info.finished()) j->cancel = j->abort = true;
   cv_.notify_all();
 }
-void StemQueue::pause() { paused_ = true; }
-void StemQueue::resume() { paused_ = false; cv_.notify_all(); }
+void StemQueue::pause() {
+  std::lock_guard<std::mutex> g(mu_);
+  paused_ = true;
+  apply_locked();
+}
+void StemQueue::resume() {
+  std::lock_guard<std::mutex> g(mu_);
+  paused_ = false;
+  apply_locked();
+}
+void StemQueue::set_hold(bool hold) {
+  std::lock_guard<std::mutex> g(mu_);
+  held_ = hold;
+  apply_locked();
+}
+void StemQueue::set_urgent(std::uint64_t id, bool urgent) {
+  std::lock_guard<std::mutex> g(mu_);
+  for (auto& j : all_)
+    if (j->info.id == id) j->spec.urgent = urgent;
+  apply_locked();
+}
+
+void StemQueue::apply_locked() {  // mu_ held
+  if (running_ && !running_->info.finished()) {
+    const bool held = held_ && !running_->spec.urgent;
+    running_->blocked = !quit_ && (paused_ || held);
+    if (held && !paused_)
+      for (const auto& j : todo_)
+        if (j->spec.urgent && !j->cancel) running_->abort = true;  // make room: it goes back into the queue
+  }
+  cv_.notify_all();
+}
+
+bool StemQueue::runnable_locked(const Job& j) const { return !paused_ && (j.cancel || !held_ || j.spec.urgent); }
+
+// The job to run now: the first urgent one, else the first that may run; todo_.end() when there is none.
+std::deque<std::shared_ptr<StemQueue::Job>>::iterator StemQueue::next_locked() {
+  auto pick = todo_.end();
+  for (auto it = todo_.begin(); it != todo_.end(); ++it) {
+    if (!runnable_locked(**it)) continue;
+    if ((*it)->spec.urgent) return it;
+    if (pick == todo_.end()) pick = it;
+  }
+  return pick;
+}
 
 JobInfo StemQueue::job(std::uint64_t id) const {
   std::lock_guard<std::mutex> g(mu_);
@@ -130,18 +180,28 @@ void StemQueue::run() {
     std::shared_ptr<Job> j;
     {
       std::unique_lock<std::mutex> lk(mu_);
+      running_.reset();
       if (todo_.empty()) {
         model.reset();  // idle: give the memory back
-        running_.reset();
         idle_cv_.notify_all();
       }
-      cv_.wait(lk, [&] { return quit_ || (!todo_.empty() && !paused_.load()); });
+      cv_.wait(lk, [&] { return quit_ || next_locked() != todo_.end(); });
       if (quit_ && todo_.empty()) return;
-      if (todo_.empty()) continue;
-      j = todo_.front();
-      todo_.pop_front();
+      const auto it = next_locked();
+      if (it == todo_.end()) continue;
+      j = *it;
+      todo_.erase(it);
       running_ = j;
+      j->abort = j->cancel.load();
+      apply_locked();
     }
+    // Puts a job that made room for an urgent one back at the front, to start over later.
+    auto requeue = [&] {
+      update(*j, [](JobInfo& i) { i.state = JobState::Queued; i.progress = 0; });
+      std::lock_guard<std::mutex> g(mu_);
+      todo_.push_front(j);
+      running_.reset();
+    };
     auto finish = [&](JobState st, const std::string& err = {}) {
       update(*j, [&](JobInfo& i) { i.state = st; i.error = err; if (st == JobState::Done || st == JobState::AlreadyCached) i.progress = 1; });
     };
@@ -152,6 +212,7 @@ void StemQueue::run() {
     std::string err;
     if (!j->spec.load || !j->spec.load(audio, &err)) { finish(JobState::Failed, err.empty() ? "could not decode audio" : err); continue; }
     if (j->cancel) { finish(JobState::Cancelled); continue; }
+    if (j->abort) { requeue(); continue; }
     std::string key = content_key(audio, model_id_);
     update(*j, [&](JobInfo& i) { i.key = key; });
     if (cache_.has_stems(key)) { cache_.open(key); finish(JobState::AlreadyCached); continue; }
@@ -161,12 +222,16 @@ void StemQueue::run() {
     }
     update(*j, [](JobInfo& i) { i.state = JobState::Running; });
     SeparateOptions so = opt_.separate;
-    so.cancel = &j->cancel;
-    so.pause = &paused_;
+    so.cancel = &j->abort;
+    so.pause = &j->blocked;
     so.progress = [&](float f) { update(*j, [&](JobInfo& i) { i.progress = f * 0.97f; }); };
     SeparateResult r = separate(audio, *model, so);
     audio = Audio();
-    if (r.status == SeparateResult::Status::Cancelled) { finish(JobState::Cancelled); continue; }
+    if (r.status == SeparateResult::Status::Cancelled) {
+      if (j->cancel || quit_) finish(JobState::Cancelled);
+      else requeue();
+      continue;
+    }
     if (r.status != SeparateResult::Status::Ok) { finish(JobState::Failed, r.error); continue; }
     if (!cache_.store(key, r.stems, &err)) { finish(JobState::Failed, err); continue; }
     update(*j, [&](JobInfo& i) { i.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); });

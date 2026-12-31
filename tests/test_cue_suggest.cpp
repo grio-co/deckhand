@@ -126,6 +126,26 @@ int main() {
   CHECK(lib.undo_batch(batch).status == UndoStatus::Ok);
   const std::vector<Cue> undone = lib.cues(a);
   CHECK(undone.size() == 2 && undone[0].label == "mine" && undone[1].label == "mine");
+  {  // Redo: what detection wrote is deleted (by its names), the user's own cues stay, and detecting again puts it back.
+    CHECK(is_suggested_cue_name("Drop") && is_suggested_cue_name("Load / Mix in") && !is_suggested_cue_name("mine") && !is_suggested_cue_name(""));
+    const ApplyResult first = apply_suggestions(lib, a, o, &cache, false);
+    CHECK(!first.written.empty());
+    const std::vector<int> gone = clear_suggested_hot_cues(lib, a);
+    int hot_written = 0;
+    for (const AppliedCue& w : first.written) hot_written += w.slot >= 0;
+    CHECK(static_cast<int>(gone.size()) == hot_written);
+    int mine = 0;
+    for (const Cue& c : lib.cues(a)) {
+      if (c.slot >= 0) CHECK(!is_suggested_cue_name(c.label));
+      mine += c.label == "mine";
+    }
+    CHECK(mine == 2);
+    const ApplyResult second = apply_suggestions(lib, a, o, &cache, false);
+    CHECK(second.written.size() == first.written.size());
+    CHECK(clear_suggested_hot_cues(lib, a).size() == gone.size());  // back to the user's own cues for what follows
+    for (const Cue& c : lib.cues(a))
+      if (c.slot < 0 && is_suggested_cue_name(c.label)) CHECK(false);  // (no memory cues were asked for)
+  }
   {  // cue.suggest_order = rank: the order of usefulness in the free slots, as before
     lib.set_setting("cue.suggest_order", "rank");
     const ApplyResult ranked = apply_suggestions(lib, a, o, &cache, true);

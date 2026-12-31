@@ -466,6 +466,7 @@ void App::draw_window_pass(Win& w) {
   raw_ = w.raw;
   raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
   in_ = raw_;
+  menu_input();
   const skin::Window* def = win_def(skin_ && skin_->loaded() ? skin_->skin() : nullptr, w);
   const float W = w.px_w / eff, H = w.px_h / eff;
   dl_.begin(w.px_w, w.px_h, eff);
@@ -494,8 +495,9 @@ void App::draw_window_pass(Win& w) {
       draw_panel_body(m, title);
     }
   }
+  draw_popups(W, H);
   w.raw = raw_;
-  w.raw.pressed = w.raw.released = false;
+  w.raw.pressed = w.raw.released = w.raw.context = false;
   w.raw.clicks = 0;
   w.raw.scroll = 0;
   w.raw.magnify = 0;
@@ -579,6 +581,15 @@ const dh_frame* App::end_frame() {
 }
 
 // ---- input -------------------------------------------------------------------------------------------------------------
+void App::window_context_click(std::uint32_t id, float x, float y) {
+  Win* w = find_win(id);
+  if (!w) return;
+  const float eff = win_eff_scale(*w);
+  w->raw.x = x / eff;
+  w->raw.y = y / eff;
+  w->raw.context = true;
+}
+
 void App::window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks) {
   Win* w = find_win(id);
   if (!w) return;
@@ -887,6 +898,7 @@ void App::compose_single() {
     w.view->layout(w.name, c.r.w, c.r.h, 0, 0, 0, 0);
     dl_.push_clip(c.r.x + ox, c.r.y + oy, c.r.w, c.r.h);
     w.view->frame(*this, in_, now_);
+    skin_popups(*w.view);
     dl_.pop_clip();
     cur_win_ = nullptr;
   }

@@ -36,6 +36,12 @@ struct SuggestResult {
 };
 SuggestResult suggest_for_track(Library& lib, std::int64_t track_id, const SuggestOptions& o, HabitCache* cache);
 
+// True for a name cue detection gives ("Drop", "Mix out", "Load / Mix in" ...). A cue the user set by hand has no name
+// until they give it one, so this tells the two apart unless a detected cue was renamed or a hand-set one named alike.
+bool is_suggested_cue_name(const std::string& label);
+// Deletes the hot cues that carry such a name and returns their slots (0-based). Memory cues and other hot cues stay.
+std::vector<int> clear_suggested_hot_cues(Library& lib, std::int64_t track_id);
+
 struct AppliedCue {
   CueSuggestion suggestion;
   int slot = -1;  // hot slot (0-based) or -1 for memory

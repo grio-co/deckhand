@@ -573,6 +573,74 @@ TEST(queue_pause_cancel_and_callbacks) {
   fs::remove_all(d);
 }
 
+// A held queue (a deck is playing) runs only urgent jobs, and an urgent one pushes a held, running job back.
+TEST(queue_hold_runs_only_urgent) {
+  fs::path d = tmpdir("queue_hold");
+  StemCache cache(CacheConfig{d});
+  struct Gate {
+    std::mutex m;
+    std::condition_variable cv;
+    bool entered = false, release = false;
+  } gate;
+  struct Gated : GainModel {
+    Gate& g;
+    Gated(std::size_t seg, Gate& gt) : GainModel(seg), g(gt) {}
+    bool run(const float* i, float* o, std::string* e) override {
+      {
+        std::unique_lock<std::mutex> lk(g.m);
+        g.entered = true;
+        g.cv.notify_all();
+        g.cv.wait(lk, [&] { return g.release; });
+      }
+      return GainModel::run(i, o, e);
+    }
+  };
+  QueueOptions fast;
+  fast.low_priority = false;
+  StemQueue q(cache, "gain-test", [&](std::string*) { return std::make_unique<Gated>(4096, gate); }, fast);
+  std::mutex m;
+  std::vector<std::uint64_t> finished;
+  q.set_on_change([&](const JobInfo& j) {
+    std::lock_guard<std::mutex> lk(m);
+    if (j.finished()) finished.push_back(j.id);
+  });
+  const auto background = q.enqueue(job_of(noise(30000, 44100, 1), "background"));
+  {
+    std::unique_lock<std::mutex> lk(gate.m);
+    gate.cv.wait(lk, [&] { return gate.entered; });  // the background job is inside its first chunk
+  }
+  q.set_hold(true);
+  JobSpec now = job_of(noise(30000, 44100, 2), "on a deck");
+  now.urgent = true;
+  const auto urgent = q.enqueue(now);
+  {
+    std::lock_guard<std::mutex> lk(gate.m);
+    gate.release = true;
+  }
+  gate.cv.notify_all();
+  CHECK(!q.wait_idle(3000));  // the background job is still held
+  CHECK(q.job(urgent).state == JobState::Done);
+  CHECK(q.job(background).state == JobState::Queued && q.job(background).progress == 0.f && q.pending() == 1);
+  q.set_urgent(background, true);  // its track went onto a deck: it runs although the queue is still held
+  CHECK(q.wait_idle(90000));
+  CHECK(q.job(background).state == JobState::Done);
+  {
+    std::lock_guard<std::mutex> lk(m);
+    CHECK(finished.size() == 2 && finished.front() == urgent);
+  }
+  // the user's pause still stops everything, urgent or not
+  q.pause();
+  JobSpec again = job_of(noise(30000, 44100, 3), "paused");
+  again.urgent = true;
+  const auto paused = q.enqueue(again);
+  CHECK(!q.wait_idle(300));
+  CHECK(q.job(paused).state == JobState::Queued);
+  q.resume();
+  CHECK(q.wait_idle(90000));
+  CHECK(q.job(paused).state == JobState::Done);
+  fs::remove_all(d);
+}
+
 TEST(queue_model_factory_failure) {
   fs::path d = tmpdir("queue3");
   StemCache cache(CacheConfig{d});

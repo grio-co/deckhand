@@ -1,5 +1,5 @@
-// Low-priority background separation queue: one track at a time, pausable (e.g. while decks are playing),
-// with progress and cancel. Results go to the StemCache; the model is created lazily and released when idle.
+// Low-priority background separation queue: one track at a time, pausable, with progress and cancel. While "held" (a deck
+// is playing) only urgent jobs run (a track that is on a deck); they also go ahead of the others. Results go to the StemCache; the model is created lazily and released when idle.
 #pragma once
 #include <condition_variable>
 #include <deque>
@@ -19,6 +19,7 @@ using AudioLoader = std::function<bool(Audio& out, std::string* error)>;  // dec
 struct JobSpec {
   std::string label;  // shown in the UI (track title / path); not used for keying
   AudioLoader load;
+  bool urgent = false;  // runs while the queue is held, and before jobs that are not
 };
 enum class JobState { Queued, Loading, Running, Done, AlreadyCached, Failed, Cancelled };
 const char* job_state_name(JobState s);
@@ -46,8 +47,12 @@ class StemQueue {
   std::uint64_t enqueue(JobSpec job);
   bool cancel(std::uint64_t id);  // queued or running
   void cancel_all();
-  void pause();   // takes effect at the next chunk boundary (and before the next job)
+  void pause();   // everything; takes effect at the next chunk boundary (and before the next job)
   void resume();
+  // Holds the jobs that are not urgent. A held job that is running is put back in the queue (it starts over later) as
+  // soon as an urgent one is waiting.
+  void set_hold(bool hold);
+  void set_urgent(std::uint64_t id, bool urgent);
   bool paused() const { return paused_.load(); }
   JobInfo job(std::uint64_t id) const;
   std::vector<JobInfo> jobs() const;  // all jobs since construction, oldest first
@@ -59,9 +64,14 @@ class StemQueue {
   struct Job {
     JobInfo info;
     JobSpec spec;
-    std::atomic<bool> cancel{false};
+    std::atomic<bool> cancel{false};   // the user's cancel
+    std::atomic<bool> abort{false};    // what the running separation watches: cancel, or making room for an urgent job
+    std::atomic<bool> blocked{false};  // what the running separation waits on: paused, or held and not urgent
   };
   void run();
+  void apply_locked();  // re-derives the running job's flags after any change
+  bool runnable_locked(const Job& j) const;
+  std::deque<std::shared_ptr<Job>>::iterator next_locked();
   void update(Job& j, const std::function<void(JobInfo&)>& f);
 
   StemCache& cache_;
@@ -74,6 +84,7 @@ class StemQueue {
   std::vector<std::shared_ptr<Job>> all_;
   std::shared_ptr<Job> running_;
   std::atomic<bool> paused_{false}, quit_{false};
+  bool held_ = false;
   std::uint64_t next_id_ = 1;
   std::function<void(const JobInfo&)> on_change_;
   std::thread worker_;

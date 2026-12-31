@@ -5,6 +5,25 @@ lets the engine later play four pre-rendered stems. There is no live inference c
 start of the track. This document covers Phase 1 (everything up to a tested offline separator and cache). The real-time
 engine (`src/audio`) is untouched.
 
+## Using stems
+
+1. Once: Settings > Library tools > Stem models, install a model (read its licence first; see "Licence position" below).
+2. Prepare: select tracks in the track list and press STEMS (or `Cmd+Shift+V`). The STEMS column shows Waiting, a
+   percentage, Ready or Failed (click Failed for the reason). Or switch on Settings > "Separate stems automatically
+   when a track is loaded on a deck".
+3. Play: a deck whose track is Ready shows VOC, DRM, BAS and INST buttons. On a DDJ-FLX4 press SAMPLER twice:
+   pads 1-4 mute vocals, drums, bass, inst; pads 5-8 solo them while held; SHIFT + pads 1-5 are reset, acapella,
+   instrumental, drums only, no drums.
+
+A track on a deck is separated even while music plays; the rest of the queue waits until all decks stop. Stems are
+saved (about 170 MB for a 4 minute track) up to 20 GB, after which the least recently used go. The queue is not kept
+when DeckHand quits.
+
+Compared with rekordbox 7.3 (manual, pages 214-216): the same four stems (VOCAL, INST, BASS, DRUMS) with mute and
+solo, effects per stem, and an on/off setting. DeckHand has no 3-stem mode and no STEM ISO (stem volume on the EQ
+knobs). DeckHand saves stems and can separate them ahead of time. rekordbox's pad diagram for the DDJ-FLX4 has no stems
+mode; the SAMPLER second press is DeckHand's own.
+
 ## Status at a glance
 
 | Part | State |
@@ -257,7 +276,8 @@ planning run. An idle machine will be faster; Windows and Linux use the portable
   attach and detach blend over 20 ms without moving the playhead. With every stem at unity the output equals normal playback
   (exactly, in the tests). Controls `deckN.stem.<name>.<mute|solo|isolate|level>`, `deckN.stems.<acapella|instrumental|drums_only|no_drums|reset|enable|detach>`,
   REST `/v1/decks/{deck}/stems`, setting `stems.auto_attach`. Not done: a stems pad mode on controllers (FLX4 uses all eight pad modes).
-- Library: store the cache key per track, queue separation on load when idle, pause the queue while a deck plays.
+- Library: the cache key per track and queueing on load are done (see "Using stems"); while a deck plays only tracks on a deck
+  are separated.
 - The RoFormer skeleton and the combination above (the bag runner for `htdemucs_ft` is done).
 
 ## Third-party notices to ship
