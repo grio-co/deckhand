@@ -985,3 +985,5 @@ pads.cleared = Sampler {slot}: vaciado
 app.pads = Pads
 app.pad_mode = Modo pads
 pads.mode_now = Pads: {mode}
+browser.col.preview = VISTA PREVIA
+settings.cue_order = Numerar los cues detectados del 1 al 8 desde el inicio hasta el final de la pista (desactivado: por importancia)

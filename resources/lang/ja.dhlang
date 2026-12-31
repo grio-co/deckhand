@@ -985,3 +985,5 @@ pads.cleared = サンプラー {slot}: 空にしました
 app.pads = パッド
 app.pad_mode = パッドモード
 pads.mode_now = パッド: {mode}
+browser.col.preview = プレビュー
+settings.cue_order = 検出したキューを曲の先頭から終わりへ 1-8 の順に番号付けする (オフ: 重要度順)

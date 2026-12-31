@@ -181,7 +181,7 @@ void App::open_panel(Panel p) {
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"library.analyse_on_add", "1"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
                                                                           {"sync.allow_unencrypted_audio", "0"}})
@@ -699,6 +699,12 @@ void App::draw_settings(const Rect& m) {
       sv_["library.analyse_on_add"] = analyse_add ? "0" : "1";
       save_setting("library.analyse_on_add", sv_["library.analyse_on_add"]);
       if (!analyse_add && analyser_) analyser_->enqueue_unanalysed();  // switched on: catch up with what was added meanwhile
+    }
+    y += line;
+    const bool cue_in_order = sv_["cue.suggest_order"] != "rank";  // off: by usefulness (load, mix in, first drop, ...)
+    if (ui_toggle({x, y, rw, 24}, T("settings.cue_order"), cue_in_order)) {
+      sv_["cue.suggest_order"] = cue_in_order ? "rank" : "position";
+      save_setting("cue.suggest_order", sv_["cue.suggest_order"]);
     }
     y += line;
     const bool stem_auto = sv_["stems.auto_attach"] != "0";

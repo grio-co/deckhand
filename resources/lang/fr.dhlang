@@ -985,3 +985,5 @@ pads.cleared = Sampler {slot} : vidé
 app.pads = Pads
 app.pad_mode = Mode pads
 pads.mode_now = Pads : {mode}
+browser.col.preview = APERÇU
+settings.cue_order = Numéroter les cues détectés de 1 à 8 du début à la fin du titre (désactivé : par importance)

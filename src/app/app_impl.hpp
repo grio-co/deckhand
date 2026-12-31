@@ -148,7 +148,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -553,6 +553,30 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::uint32_t jog_art_id_[kMaxDecks] = {};
   std::shared_ptr<const gfx::Image> jog_art_src_[kMaxDecks];
   static std::string beats_text(float beats);
+  // ---- waveform previews in the track list (app_preview_col.cpp)
+  struct RowWave {
+    std::vector<std::uint8_t> lmh;  // Library::overview
+    std::vector<Cue> cues;
+    double fetched = 0;
+  };
+  std::unordered_map<std::int64_t, RowWave> row_waves_;  // UI thread (browse_mutex_ held while the list is drawn)
+  int row_wave_fetches_ = 0;                             // this frame
+  std::atomic<double> preview_seek_frac_{-1};            // where the preview being loaded starts (0..1), -1: its start
+  std::atomic<bool> overview_fill_pending_{false};        // the highlighted track is being decoded for its overview
+  std::atomic<std::int64_t> overview_filled_id_{0};      // the track that job just finished with
+  std::int64_t overview_sel_ = 0, overview_asked_ = 0;   // UI thread: the highlighted track, and the one asked for last
+  double overview_sel_since_ = 0;
+  std::vector<std::int64_t> overview_queue_;             // UI thread: the tracks of the open playlist / folder still to look at
+  std::size_t overview_next_ = 0, overview_rows_ = 0;
+  TreeItem::Kind overview_view_ = TreeItem::Collection;  // what the queue was built from
+  std::int64_t overview_playlist_ = 0, overview_first_ = 0, overview_last_ = 0;
+  static std::vector<WavePoint> pool_wave(const TrackAudio& audio, std::size_t columns);
+  static std::vector<std::uint8_t> make_overview(const TrackAudio& audio, std::size_t columns = 480);
+  void store_overview(Library& lib, std::int64_t track_id, const TrackAudio& audio);  // loader thread
+  void overview_fill_job(Library& lib, std::int64_t track_id);                        // loader thread
+  void overview_fill_tick(double now);                                                // UI thread, every frame
+  // Draws the cell; true when a click in it was taken (the preview starts or seeks there).
+  bool draw_row_wave(const Rect& cell, const TrackRow& t, bool pressed);
   void pads_load_config(Library& lib);
   void pads_store_config();
   void pads_poll();

@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
+  pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
+  picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
+  a time) and for the highlighted track. The whole collection is never worked through.
+- Cue detection numbers the hot cues it adds in track order (1-8 from the start to the end, in the free slots). The
+  old order (by importance: load, mix in, first drop, ...) is the setting "Number detected cues ..." switched off
+  (`cue.suggest_order = rank`).
 - Performance pads on screen follow each deck's pad mode: hot cue, pad FX, beat jump and sampler, chosen by the
   controller's mode buttons or "Pad mode" in the top bar (default skin). "Pads" beside it opens the new Pads panel:
   one row for each of the 16 pads in every mode (which hot cue, which effect and how long, how far to jump and which

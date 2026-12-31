@@ -985,3 +985,5 @@ colorfx.sweep = Sweep
 app.pads = Pads
 app.pad_mode = Pad mode
 pads.mode_now = Pads: {mode}
+browser.col.preview = PREVIEW
+settings.cue_order = Number detected cues 1-8 from the start of the track to the end (off: by importance)
