@@ -528,6 +528,16 @@ bool same_file_content(const fs::path& a, const fs::path& b) {
   return tail == 0 || sample(fa, tail) == sample(fb, tail);
 }
 
+// True when the file already holds exactly these bytes.
+bool same_bytes(const fs::path& path, const Bytes& data) {
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) != data.size() || ec) return false;
+  std::ifstream f(path, std::ios::binary);
+  Bytes on_disk(data.size());
+  if (!f || !f.read(reinterpret_cast<char*>(on_disk.data()), static_cast<std::streamsize>(on_disk.size()))) return false;
+  return on_disk == data;
+}
+
 // ---- transaction: stage under temporary names, commit by rename, roll back on failure -----------------------
 
 // Asks the system to put one file's data on the device.
@@ -575,7 +585,7 @@ class Txn {
 
   // Registers `final` and returns the temporary path to write to.
   fs::path stage(const fs::path& final) {
-    entries_.push_back({final, fs::path(final.string() + ".dhtmp"), false, false});
+    entries_.push_back({final, fs::path(final.string() + ".dhtmp"), false, false, false});
     return entries_.back().tmp;
   }
 
@@ -588,6 +598,14 @@ class Txn {
 
   bool write(const fs::path& final, const Bytes& data, std::string& error) {
     if (!mkdirs(final.parent_path(), error)) return false;
+    // A re-export finds most analysis files as they were: reading them back is far quicker than writing them again.
+    // They are still flushed with the rest.
+    if (same_bytes(final, data)) {
+      std::error_code ec;
+      fs::remove(fs::path(final.string() + ".dhtmp"), ec);  // left by an interrupted export
+      entries_.push_back({final, fs::path(), false, false, true});
+      return true;
+    }
     const fs::path tmp = stage(final);
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (f) f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -629,6 +647,10 @@ class Txn {
         error = "export: simulated failure while finishing " + e.final.string();
         return false;
       }
+      if (e.unchanged) {
+        ++done;
+        continue;
+      }
       if (fs::exists(e.final, ec)) {
         fs::rename(e.final, e.final.string() + ".dhold", ec);
         if (ec) {
@@ -658,6 +680,7 @@ class Txn {
   void rollback() {
     std::error_code ec;
     for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+      if (it->unchanged) continue;  // nothing was done to it
       if (it->committed) {
         fs::remove(it->final, ec);
         if (it->had_old) fs::rename(it->final.string() + ".dhold", it->final, ec);
@@ -673,7 +696,7 @@ class Txn {
  private:
   struct Entry {
     fs::path final, tmp;
-    bool committed = false, had_old = false;
+    bool committed = false, had_old = false, unchanged = false;
   };
   std::vector<Entry> entries_;
   std::vector<fs::path> created_dirs_;
@@ -860,7 +883,15 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
               } else if (!convert_this && !t->source_path.empty() && fs::is_regular_file(dest, xe) &&
                   fs::file_size(dest, xe) == r.file_size && same_file_content(src, dest))
                 reuse_existing = true;
-              else
+              else if (convert_this && fs::is_regular_file(dest, xe) && fs::file_size(dest, xe) == r.file_size) {
+                // An earlier export's converted copy: convert again aside and reuse it only if every byte matches.
+                const fs::path again = fs::temp_directory_path(xe) / ("deckhand-convert-" + std::to_string(t->id) + ".wav");
+                std::string convert_error;
+                reuse_existing = convert_to_pcm24_wav(t->source_path, r.fmt, r.plan, again.string(), convert_error) &&
+                                 same_file_content(again, dest);
+                fs::remove(again, xe);
+                clash_on_disk = !reuse_existing;
+              } else
                 clash_on_disk = true;
             }
           }
@@ -1162,9 +1193,11 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
         result->cues_not_exported += extra;
         ++result->tracks_with_cues_not_exported;
       }
+    std::set<int> converted_ids;
+    for (const auto& r : recs)
+      if (r.converted) converted_ids.insert(r.t->id);
     for (auto& t : result->report.tracks) {
-      for (const auto& r : recs)
-        if (r.t->id == t.track_id && r.converted) t.converted = true;
+      if (converted_ids.count(t.track_id)) t.converted = true;
       if (t.converted) ++result->converted;
     }
   }

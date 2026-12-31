@@ -255,7 +255,7 @@ void App::tree_menu(int index) {
                          std::lock_guard<std::mutex> lock(browse_mutex_);
                          ids = folder ? lib_->folder_track_ids(id, "") : lib_->playlist_track_ids(id);
                        }
-                       request_stems(*lib_, ids, true);
+                       post_stems(std::move(ids));
                      }, false, true});
     items.push_back({T("menu.local_list"), [this, id, folder] {
                        std::lock_guard<std::mutex> lock(browse_mutex_);
