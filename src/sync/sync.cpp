@@ -839,7 +839,9 @@ struct SyncEngine::Impl {
       const std::string prefix = fp + "#";
       const auto& cs = st.ent[State::idx('C')];
       for (auto it = cs.lower_bound(prefix); it != cs.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
-        if (!seen.count(it->first.substr(prefix.size())) && st.alive('C', it->first)) put('C', it->first, "_del", Val::integer(1));
+        // A cue whose "kind" has not arrived yet (partial transfer) was never written here: its absence is no removal.
+        if (!seen.count(it->first.substr(prefix.size())) && st.alive('C', it->first) && st.find('C', it->first, "kind"))
+          put('C', it->first, "_del", Val::integer(1));
       }
     }
     // Tracks that were alive in the merged state but are gone from this library.
@@ -884,7 +886,10 @@ struct SyncEngine::Impl {
       }
       put('P', eid, "name", Val::text(r.name), back);
       put('P', eid, "is_folder", Val::integer(r.folder ? 1 : 0), back);
-      put('P', eid, "parent", Val::text(r.parent ? pm.l2e[r.parent] : std::string()), back);
+      // A parent that has not arrived yet (partial transfer) shows as top level here: that is not a move.
+      const std::string known = st.text('P', eid, "parent");
+      if (back || r.parent || known.empty() || st.entity('P', known))
+        put('P', eid, "parent", Val::text(r.parent ? pm.l2e[r.parent] : std::string()), back);
     }
     // Order within each parent.
     Tree tree = build_tree(st);
@@ -1424,7 +1429,8 @@ struct SyncEngine::Impl {
       };
       const auto done = [&](const F& f) {
         const auto k = known.find({device, f.name});
-        return k != known.end() && k->second.first == f.size;
+        // Only a file read completely is done: a sync tool may give a file its full size before all of its content.
+        return k != known.end() && k->second.first == f.size && k->second.second == 1;
       };
       std::uint64_t cover = 0;  // logs older than the newest complete snapshot are covered by it
       for (auto it = files.rbegin(); it != files.rend(); ++it) {
@@ -1513,8 +1519,10 @@ struct SyncEngine::Impl {
         if (st.merge(rec.kind, rec.eid, rec.field, rec.st, rec.v)) ++r.records_applied;
       }
       if (skip) continue;  // not recorded as read, so it is tried again once the passphrase matches
-      if (f.pf.unsupported) r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem);
-      else if (!f.pf.complete) {
+      if (f.pf.unsupported) {
+        ++r.files_skipped;
+        r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem);
+      } else if (!f.pf.complete) {
         ++r.files_corrupt;
         r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem + "; " + std::to_string(f.pf.regs.size()) +
                              " valid records used");
@@ -1559,14 +1567,22 @@ struct SyncEngine::Impl {
         case 'Q': dirty_q.insert(eid); break;
       }
     }
-    if (!dirty_t.empty()) materialize_tracks(dirty_t);
+    std::set<std::string> created_t;
+    if (!dirty_t.empty()) materialize_tracks(dirty_t, created_t);
+    // Cues can arrive before their track (files transferred one by one): write them now that the track exists.
+    const auto& all_cues = st.ent[State::idx('C')];
+    for (const auto& fp : created_t) {
+      const std::string prefix = fp + "#";
+      for (auto it = all_cues.lower_bound(prefix); it != all_cues.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+        dirty_c.insert(it->first);
+    }
     Maps maps = track_maps();
     for (const auto& eid : dirty_c) materialize_cue(eid, maps);
     std::set<std::int64_t> fresh_playlists;
     if (dirty_p) materialize_playlists(fresh_playlists);
     if (dirty_p || !dirty_q.empty()) materialize_smart(dirty_q, dirty_p);
     if (dirty_p || !dirty_e_pl.empty() || !dirty_t.empty()) materialize_entries(dirty_e_pl, dirty_t, fresh_playlists, maps);
-    if (dirty_hs) materialize_history(maps);
+    if (dirty_hs || !dirty_t.empty()) materialize_history(maps);
     materialize_links();
     materialize_analysis();
     for (const auto& key : dirty_g) {
@@ -1575,7 +1591,7 @@ struct SyncEngine::Impl {
     }
   }
 
-  void materialize_tracks(const std::set<std::string>& fps) {
+  void materialize_tracks(const std::set<std::string>& fps, std::set<std::string>& created) {
     EditScope sync_scope("sync");  // field changes arriving from the other device are journalled as sync edits
     Maps maps = track_maps();
     std::unordered_map<std::string, std::vector<std::int64_t>> all_ids;
@@ -1606,6 +1622,7 @@ struct SyncEngine::Impl {
       const bool existed = id != 0;
       if (!id) id = create_track_row(fp, e);
       if (!id) continue;
+      if (!existed) created.insert(fp);
       const Library::FieldValues before = existed ? lib.edit_snapshot(id) : Library::FieldValues();
       std::string sql = "UPDATE tracks SET ";
       std::vector<const Val*> vals;
@@ -1711,15 +1728,25 @@ struct SyncEngine::Impl {
       if (s.step()) row = s.i64(0);
     }
     if (!st.alive('C', eid)) {
+      std::vector<Cue> before = lib.cues(tid);
       if (row) {
         Stmt d(db, "DELETE FROM cues WHERE id = ?1");
         d.bind(1, row);
         d.run();
       }
+      if (kind.t == Val::Text) {  // removed elsewhere before this library ever had it: remember that too
+        Cue gone;
+        gone.slot = key[0] == 's' ? static_cast<int>(std::strtol(key.c_str() + 1, nullptr, 10)) : -1;
+        gone.start_ms = start.t == Val::Real ? start.d : key[0] == 's' ? 0.0 : std::strtod(key.c_str() + 2, nullptr);
+        before.push_back(gone);
+      }
+      lib.note_removed_cues(tid, before);  // so importing the same file again does not bring it back
       return;
     }
-    const std::string k = kind.t == Val::Text ? kind.s : key[0] == 'l' ? "loop" : key[0] == 's' ? "hot" : "memory";
+    if (kind.t != Val::Text) return;  // the rest of this cue has not arrived yet
+    const std::string k = kind.s;
     if (row) {
+      const std::vector<Cue> before = lib.cues(tid);
       Stmt u(db, "UPDATE cues SET kind = ?1, start_ms = ?2, end_ms = ?3, label = ?4, color = ?5 WHERE id = ?6");
       u.bind(1, k);
       bind_opt(u, 2, start.t == Val::Null ? Val::real(0) : start);
@@ -1728,6 +1755,7 @@ struct SyncEngine::Impl {
       bind_opt(u, 5, color);
       u.bind(6, row);
       u.run();
+      lib.note_removed_cues(tid, before);  // a moved cue: the old position stays removed, as for a move made here
     } else {
       Stmt i(db, "INSERT INTO cues(track_id, kind, slot, start_ms, end_ms, label, color) VALUES (?1,?2,?3,?4,?5,?6,?7)");
       i.bind(1, tid).bind(2, k);
@@ -1870,6 +1898,12 @@ struct SyncEngine::Impl {
         Stmt u(db, "UPDATE history SET played_ms = ?1 WHERE id = ?2 AND played_ms != ?1");
         u.bind(1, played).bind(2, have->second);
         u.run();
+        const auto late = maps.fp2id.find(st.text('H', eid, "trk"));  // the play arrived before its track
+        if (late != maps.fp2id.end()) {
+          Stmt t(db, "UPDATE history SET track_id = ?1 WHERE id = ?2 AND track_id IS NULL");
+          t.bind(1, late->second).bind(2, have->second);
+          t.run();
+        }
         continue;
       }
       const auto sess = sm.e2l.find(st.text('H', eid, "sess"));

@@ -73,6 +73,7 @@ int usage() {
                "      [--onelibrary-key FILE]   experimental: also write the OneLibrary database, with the key in FILE\n"
                "         [--stems off|acapella+instrumental|all|LIST] [--stem-bits 16|24] [--stems-inline 1] [--stems-folder NAME]   stems as extra tracks\n"
                "  verify-device DIR [--no-audio 1]   pre-gig check of an exported stick\n"
+               "  check-stick DIR [--profile ID]   experimental: missing files, playlists that lose tracks, formats a player cannot read\n"
                "  compare-export REFERENCE OURS [--validate 1]   field-by-field comparison with another program's export (reads both only)\n"
                "  backup-device DIR BACKUPS [--audio 1]   dated, verified backup of the stick's library (and audio)\n"
                "  restore-device BACKUP DIR [--force 1] [--no-audio 1]   put a backup back (refuses over an existing library)\n"
@@ -83,6 +84,7 @@ int usage() {
                "  import-m3u8 FILE [--name NAME] [--parent ID] [--dry-run 1]\n"
                "  import-traktor COLLECTION.nml [--dry-run 1]\n"
                "  import-serato FOLDER [--dry-run 1]   the _Serato_ folder or the folder that holds it\n"
+               "  import-serato-history PATH [--dry-run 1]   experimental: Serato session files into the play history\n"
                "  duplicates [--mode exact|likely|all] [--same-bpm 1] [--same-key 1] [--no-hash 1]   list duplicate groups (hashes files that share a size first)\n"
                "  relocate FOLDER... [--apply 1] [--name-only 1]   find moved files of missing tracks (dry run unless --apply 1)\n"
                "  merge-duplicates KEEP_ID REMOVE_ID[,ID...] [--copy-cues missing|all|none] [--dry-run 1]   removed tracks go to the trash; files stay\n"
@@ -141,6 +143,12 @@ int main(int argc, char** argv) {
     vo.check_audio = !std::atoi(arg_value(argc, argv, "--no-audio", "0"));
     usbexport::verify_device(argv[2], rep, vo);
     std::printf("%s", rep.text().c_str());
+    return rep.ok ? 0 : 1;
+  }
+  if (cmd == "check-stick" && argc >= 3) {
+    usbexport::DeviceReport rep;
+    usbexport::check_stick(argv[2], arg_value(argc, argv, "--profile", "club"), rep);
+    std::printf("experimental: not checked against player hardware\n%s", rep.text().c_str());
     return rep.ok ? 0 : 1;
   }
   if (cmd == "compare-export" && argc >= 4) {
@@ -279,10 +287,16 @@ int main(int argc, char** argv) {
         return 1;
       }
       std::printf("wrote %d tracks, %d playlists, %d cues, %d files\n", st.tracks, st.playlists, st.cues, st.files);
-    } else if ((cmd == "import-xml" || cmd == "import-m3u8" || cmd == "import-traktor" || cmd == "import-serato") && argc >= 3) {
+    } else if ((cmd == "import-xml" || cmd == "import-m3u8" || cmd == "import-traktor" || cmd == "import-serato" ||
+                cmd == "import-serato-history") && argc >= 3) {
       const bool dry = std::atoi(arg_value(argc, argv, "--dry-run", "0")) != 0;
       InterchangeStats st;
-      if (cmd == "import-traktor" || cmd == "import-serato") {
+      if (cmd == "import-serato-history") {
+        InterchangeImportOptions o;
+        o.dry_run = dry;
+        st = import_serato_history(lib, argv[2], o);
+        std::printf("history entries %d of %d plays\n", st.history_entries, st.tracks_in_file);
+      } else if (cmd == "import-traktor" || cmd == "import-serato") {
         InterchangeImportOptions o;
         o.dry_run = dry;
         st = cmd == "import-traktor" ? import_traktor_nml(lib, argv[2], o) : import_serato(lib, argv[2], o);

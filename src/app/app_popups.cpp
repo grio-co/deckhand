@@ -197,7 +197,12 @@ void App::track_menu(std::int64_t track_id) {
   items.push_back({T("menu.stems"), ui("ui.separate_stems")});
   {  // files that are not on this computer, and copies that can go back to their original
     std::vector<std::int64_t> remote, linked;
-    for (const std::int64_t id : ids) {
+    const bool many = ids.size() > 200;  // not looked at one by one here: the worker sorts them out
+    if (many) {
+      items.push_back({T("menu.local_copy"), [this, ids] { local_post({LocalCmd::CopyIds, 0, ids}); }, false, true});
+      items.push_back({T("menu.local_restore"), [this, ids] { local_post({LocalCmd::Restore, 0, ids}); }});
+    }
+    for (const std::int64_t id : many ? std::vector<std::int64_t>{} : ids) {
       const auto row = lib_->track(id);
       if (!row) continue;
       if (track_remote(*row)) remote.push_back(id);
@@ -205,12 +210,7 @@ void App::track_menu(std::int64_t track_id) {
     }
     if (!remote.empty()) items.push_back({T("menu.local_copy"), [this, remote] { request_local(remote); }, false, true});
     if (!linked.empty())
-      items.push_back({T("menu.local_restore"), [this, linked] {
-                         int back = 0, kept = 0;
-                         for (const std::int64_t id : linked) (local_sync::restore_origin(*lib_, id, true).ok() ? back : kept)++;
-                         rows_dirty_ = true;
-                         set_status(T("status.local_released", {{"count", back}, {"kept", kept}}));
-                       }, false, remote.empty()});
+      items.push_back({T("menu.local_restore"), [this, linked] { local_post({LocalCmd::Restore, 0, linked}); }, false, remote.empty()});
     if (ids.size() == 1) {
       const std::string origin = local_sync::origin_of(*lib_, ids[0]);
       if (!origin.empty()) items.push_back({T("menu.local_from", {{"path", origin}}), nullptr});

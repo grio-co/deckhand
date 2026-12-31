@@ -55,6 +55,8 @@ int main() {
   const fs::path root = fs::temp_directory_path() / ("dh_usb_glue_" + std::to_string(std::hash<std::string>{}(__FILE__ __TIME__)));
   fs::remove_all(root);
   fs::create_directories(root / "music");
+  // The export keeps a waveform cache in the user's cache folder: keep this test's inside its own folder.
+  for (const char* name : {"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"}) dh_test_setenv(name, root.string().c_str());
   Library lib((root / "library.db").string());
   const auto add = [&](const std::string& title, bool on_disk, int rating) {
     NewTrack t;

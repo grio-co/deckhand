@@ -68,6 +68,7 @@ std::unique_ptr<HidIO> create_hid_io(HidIO::Receive receive, HidIO::Changed chan
 // ---- mapping ----------------------------------------------------------------------
 enum class InKind : std::uint8_t {
   Button, Abs, Abs14, Rel, Rel2,
+  Bend,  // MIDI pitch bend: 14 bits in the two data bytes, so it is matched by its status byte alone (data1 = 0)
   // HID report fields: HidButton (also `touch`), HidAbs (normalised 0..1), HidRel (wrapping running
   // position, delta with wrap handling), HidDelta (the field is itself a signed per-report delta)
   HidButton, HidAbs, HidRel, HidDelta,
