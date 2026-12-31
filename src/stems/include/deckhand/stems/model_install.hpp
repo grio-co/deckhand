@@ -19,6 +19,7 @@ struct CatalogueFile {
 struct CatalogueEntry {
   std::string id, name, kind, summary, quality, speed, upstream_url;
   std::vector<std::string> stems;
+  double minutes_per_4min = 0;  // rough separation time of a four-minute track; 0 = not stated
   std::vector<CatalogueFile> files;
   std::vector<std::string> requires_ids;  // models that must be installed first (recipes combine two installed models; they download nothing)
   // licence statement shown to the user before installing (verbatim-short) and where it comes from

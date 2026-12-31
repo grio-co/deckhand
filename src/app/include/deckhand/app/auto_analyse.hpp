@@ -1,6 +1,6 @@
 #pragma once
-// Analysis of tracks that enter the library, off the decks: one worker thread of its own decodes and analyses them one at
-// a time (lowered priority), stores exactly what a deck load stores for an unanalysed track, then fills free hot-cue slots
+// Analysis of tracks that enter the library, off the decks: worker threads of their own (lowered priority) decode and
+// analyse them, several at once on a machine with the cores for it (one while a deck is playing), and each stores exactly what a deck load stores for an unanalysed track, then fills free hot-cue slots
 // with the cue suggestions. `store_analysis` is the one piece of code both this worker and the deck-load path use, so they
 // cannot drift apart. Setting `library.analyse_on_add` (default on) turns the queue off.
 #include <atomic>
@@ -53,20 +53,23 @@ struct AnalysisProgress {
   int failed = 0;           // of `done`: files that could not be read
   int analysed = 0;         // of `done`: tracks whose analysis was stored by the queue
   int queued = 0;           // waiting (not counting the one in flight)
-  std::int64_t current_id = 0;
+  std::int64_t current_id = 0;  // the one started last
   std::string current_title;
 };
 
 class AutoAnalyser {
  public:
   struct Hooks {
-    // Any of them may be empty. All are called on the worker thread.
+    // Any of them may be empty. All are called on a worker thread, one call at a time.
+    std::function<bool()> playing;                                           // true: only one worker takes new tracks
     std::function<void(const AnalysisProgress&)> progress;                  // a track starts, and the run ends (active false)
     std::function<void(std::int64_t id, bool ok, int cues_written)> done;   // a track is finished (ok false: it was skipped)
     std::function<void(std::int64_t id)> cues_written;                       // cues were added: decks that hold the track must learn
   };
-  // `habit` is shared with the cue.suggest action (may be null). The worker opens its own connection to `db_path`.
-  AutoAnalyser(std::string db_path, HabitCache* habit, Hooks hooks);
+  // `habit` is shared with the cue.suggest action (may be null). Each worker opens its own connection to `db_path`.
+  AutoAnalyser(std::string db_path, HabitCache* habit, Hooks hooks, int workers = 1);
+  // How many tracks to analyse at once here: a quarter of the cores, 1 to 3 (each holds a whole decoded track).
+  static int default_workers();
   ~AutoAnalyser();
   AutoAnalyser(const AutoAnalyser&) = delete;
   AutoAnalyser& operator=(const AutoAnalyser&) = delete;
@@ -87,7 +90,7 @@ class AutoAnalyser {
   void stop();  // idempotent; the destructor calls it. Waits for the track in flight (it cannot be interrupted).
 
  private:
-  void run();
+  void run(int worker);
   void process(Library& lib, std::int64_t id, bool& ok);
   void scan(Library& lib);
 
@@ -99,14 +102,17 @@ class AutoAnalyser {
   std::deque<std::int64_t> queue_;
   std::size_t fresh_ = 0;  // the first `fresh_` entries are explicit adds, the rest is the backlog
   std::set<std::int64_t> queued_, seen_, failed_, claimed_;
+  std::set<std::int64_t> active_;  // in flight
   std::int64_t current_ = 0;
   std::string current_title_;
-  bool scan_requested_ = false, busy_ = false;
+  std::mutex store_m_, hooks_m_;  // one worker writes the library, or calls a hook, at a time
+  bool scan_requested_ = false, scanning_ = false, busy_ = false;
+  bool reporting_ = false;  // m_: a worker is telling the end of a run
   std::atomic<bool> quit_{false};
   std::atomic<int> decodes_{0};
   std::map<std::int64_t, int> deferred_;
   int done_ = 0, total_ = 0, failed_count_ = 0, ok_count_ = 0;
-  std::thread worker_;
+  std::vector<std::thread> workers_;
 };
 
 }  // namespace deckhand

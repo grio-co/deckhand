@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Fixed
+- USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
+  selection. The check before exporting now names them, and says when the library there cannot be read or when a
+  OneLibrary from another program is on the stick. (The API and command line export as before.)
+- Exporting from the app now keeps the playlists already on the stick that the selection does not hold, with their tracks
+  and analysis (cover art written by another program is not carried over). The check lists them and has a switch to
+  replace the library instead.
+- A file moved or renamed inside a watched folder (or added again from its new place) now takes over its old entry, with
+  cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
+
 ### Added
 - iOS / iPadOS: touch forms of the desktop menus (hold a list row and lift, or the Menu button then a tap), trackpad
   secondary click and hover tips, a Paste button above the keyboard, and narrow layouts for the track list and Pads
@@ -21,6 +31,14 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   MIDI button in Settings. Multi-touch, pinch and double tap are covered by unit tests only, not tried on a device.
 - iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
 - iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
+- Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
+  Never checked against rekordbox's own output or on a player.
+- Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
+  AIFF, WAV and FLAC files): Settings > Library, or `deckhandctl import-traktor` / `import-serato`. Built from public
+  format descriptions; not yet tried on a real Traktor or Serato library.
+- Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
+- Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
+  Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
 - Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
   "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
   or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that
@@ -76,6 +94,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
   settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
   cannot be used there.
+- Stem models: choose which installed model separates (**Use**), with each one's time and licence shown; STEMS redoes
+  a track made with another model. Source opens a model's web page, **Open models folder** and in-app steps cover adding
+  your own ONNX model, and a refused model says why.
 - Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
   `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
   selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure

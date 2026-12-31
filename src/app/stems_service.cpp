@@ -91,6 +91,63 @@ std::vector<StemModelRow> StemService::models() {
   return rows;
 }
 
+std::string pick_stem_model(const std::vector<std::string>& usable, const std::string& chosen) {
+  if (usable.empty()) return {};
+  if (std::find(usable.begin(), usable.end(), chosen) != usable.end()) return chosen;
+  for (const std::string& id : usable)
+    if (id.find("htdemucs") != std::string::npos && id.find("ft") == std::string::npos) return id;
+  return usable.front();
+}
+
+std::string StemService::picked_locked() const {
+  std::vector<std::string> ids;
+  for (const stems::ModelManifest& m : stems::list_models(stems::models_dir(data_dir_))) ids.push_back(m.id);
+  return pick_stem_model(ids, chosen_model_);
+}
+
+std::filesystem::path StemService::models_folder() const {
+  const fs::path dir = stems::models_dir(data_dir_);
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  return dir;
+}
+
+std::vector<StemLocalModel> StemService::local_models(std::vector<std::string>* problems) {
+  std::vector<std::string> known;
+  for (const stems::CatalogueEntry& e : stems::list_catalogue(fs::path(resource_dir_) / "stem-models")) known.push_back(e.id);
+  std::vector<StemLocalModel> rows;
+  for (const stems::ModelManifest& m : stems::list_models(stems::models_dir(data_dir_), problems)) {
+    if (std::find(known.begin(), known.end(), m.id) != known.end()) continue;
+    std::error_code ec;
+    rows.push_back({m.id, m.name.empty() ? m.id : m.name, m.licence, m.source_url, m.file.empty() || fs::is_regular_file(m.dir / m.file, ec)});
+  }
+  return rows;
+}
+
+void StemService::set_model(const std::string& id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  chosen_model_ = id;
+}
+
+std::string StemService::model_in_use() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return picked_locked();
+}
+
+bool StemService::has_current_stems(std::int64_t id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  const auto k = track_key_.find(id);
+  if (k == track_key_.end() || !cache_.has_stems(k->second)) return false;
+  if (chosen_model_.empty()) return true;
+  const auto m = track_model_.find(id);
+  return m != track_model_.end() && m->second == picked_locked();
+}
+
+bool StemService::model_switch_pending() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return queue_ && !live_.empty() && queue_model_ != picked_locked();
+}
+
 StemService::Result StemService::install(const std::string& model_id, bool accept_licence, std::string& error) {
   std::string why;
   if (!available(&why)) {
@@ -209,10 +266,12 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
     error = "no stem model is installed";
     return false;
   }
-  const auto pick = std::find_if(usable.begin(), usable.end(), [](const stems::ModelManifest& m) { return m.id.find("htdemucs") != std::string::npos && m.id.find("ft") == std::string::npos; });
-  const stems::ModelManifest m = pick != usable.end() ? *pick : usable.front();
+  std::vector<std::string> ids;
+  for (const stems::ModelManifest& u : usable) ids.push_back(u.id);
+  const std::string id = pick_stem_model(ids, chosen_model_);
+  const stems::ModelManifest m = *std::find_if(usable.begin(), usable.end(), [&id](const stems::ModelManifest& u) { return u.id == id; });
   if (queue_ && queue_model_ == m.id) return true;
-  if (queue_ && queue_->pending() > 0) return true;  // keep working with the current model until it is idle
+  if (queue_ && !live_.empty()) return true;  // keep the current model while a track waits or is being separated
   old = std::move(queue_);
   job_track_.clear();
   live_.clear();

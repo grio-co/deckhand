@@ -81,9 +81,11 @@ void ensure_last_sound(Library& lib, std::int64_t track_id, const TrackAudio& au
   if (range.ok) lib.set_last_sound_ms(track_id, range.last_ms);
 }
 
-AutoAnalyser::AutoAnalyser(std::string db_path, HabitCache* habit, Hooks hooks)
+int AutoAnalyser::default_workers() { return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 3); }
+
+AutoAnalyser::AutoAnalyser(std::string db_path, HabitCache* habit, Hooks hooks, int workers)
     : db_path_(std::move(db_path)), habit_(habit), hooks_(std::move(hooks)) {
-  worker_ = std::thread([this] { run(); });
+  for (int i = 0; i < std::max(1, workers); ++i) workers_.emplace_back([this, i] { run(i); });
 }
 
 AutoAnalyser::~AutoAnalyser() { stop(); }
@@ -98,14 +100,15 @@ void AutoAnalyser::stop() {
   }
   cv_.notify_all();
   idle_cv_.notify_all();
-  if (worker_.joinable()) worker_.join();
+  for (std::thread& w : workers_)
+    if (w.joinable()) w.join();
 }
 
 void AutoAnalyser::enqueue(std::int64_t id) {
   if (id <= 0) return;
   {
     std::lock_guard<std::mutex> lock(m_);
-    if (quit_ || current_ == id || queued_.count(id)) return;
+    if (quit_ || active_.count(id) || queued_.count(id)) return;
     failed_.erase(id);  // the user added it again: try again
     queue_.insert(queue_.begin() + static_cast<std::ptrdiff_t>(fresh_), id);
     ++fresh_;
@@ -114,7 +117,7 @@ void AutoAnalyser::enqueue(std::int64_t id) {
     ++total_;
     busy_ = true;
   }
-  cv_.notify_one();
+  cv_.notify_all();
 }
 
 void AutoAnalyser::enqueue_unanalysed() {
@@ -124,13 +127,13 @@ void AutoAnalyser::enqueue_unanalysed() {
     scan_requested_ = true;
     busy_ = true;
   }
-  cv_.notify_one();
+  cv_.notify_all();
 }
 
 bool AutoAnalyser::deck_took(std::int64_t id) {
   std::lock_guard<std::mutex> lock(m_);
-  if (queued_.count(id) || current_ == id) claimed_.insert(id);
-  return current_ == id;
+  if (queued_.count(id) || active_.count(id)) claimed_.insert(id);
+  return active_.count(id) != 0;
 }
 
 AnalysisProgress AutoAnalyser::progress() const {
@@ -167,7 +170,7 @@ void AutoAnalyser::scan(Library& lib) {
   std::lock_guard<std::mutex> lock(m_);
   for (const std::int64_t id : ids) {
     if (quit_) return;
-    if (seen_.count(id) || queued_.count(id) || current_ == id) continue;  // done, failed or waiting already: never a loop
+    if (seen_.count(id) || queued_.count(id) || active_.count(id)) continue;  // done, failed or waiting already: never a loop
     queue_.push_back(id);
     queued_.insert(id);
     seen_.insert(id);
@@ -195,8 +198,11 @@ void AutoAnalyser::process(Library& lib, std::int64_t id, bool& ok) {
     if (quit_) return;
     const TrackAnalysis a = analyse_track(*audio);
     ++decodes_;
-    stored = store_analysis(lib, id, a, true).stored;
-    ensure_last_sound(lib, id, *audio);
+    {
+      std::lock_guard<std::mutex> store(store_m_);
+      stored = store_analysis(lib, id, a, true).stored;
+      ensure_last_sound(lib, id, *audio);
+    }
     audio.reset();  // the decoded copy (hundreds of MB for a long track) goes before the cue rules and the next track
   }
   bool claimed;
@@ -213,16 +219,18 @@ void AutoAnalyser::process(Library& lib, std::int64_t id, bool& ok) {
     o.habit = true;
     ApplyResult r;
     {
+      std::lock_guard<std::mutex> store(store_m_);
       EditScope scope("user");  // the same journalled, undoable edit the cue.suggest action makes
       r = apply_suggestions(lib, id, o, habit_, false);
     }
     cues = static_cast<int>(r.written.size());
   }
+  std::lock_guard<std::mutex> hooks(hooks_m_);
   if (cues > 0 && hooks_.cues_written) hooks_.cues_written(id);
   if (hooks_.done) hooks_.done(id, true, cues);
 }
 
-void AutoAnalyser::run() {
+void AutoAnalyser::run(int worker) {
   lower_thread_priority();
   std::unique_ptr<Library> lib;
   try {
@@ -232,20 +240,31 @@ void AutoAnalyser::run() {
     return;
   }
   for (;;) {
+    bool playing = false;
+    if (worker > 0 && hooks_.playing) {
+      std::lock_guard<std::mutex> hooks(hooks_m_);
+      playing = hooks_.playing();
+    }
     std::int64_t id = 0;
     bool do_scan = false;
     {
       std::unique_lock<std::mutex> lock(m_);
+      if (playing) {  // the decks come first: look again in a while
+        cv_.wait_for(lock, std::chrono::milliseconds(500), [&] { return quit_.load(); });
+        if (quit_) return;
+        continue;
+      }
       cv_.wait(lock, [&] { return quit_ || scan_requested_ || !queue_.empty(); });
       if (quit_) return;
       if (scan_requested_) {
         scan_requested_ = false;
-        do_scan = true;
+        scanning_ = do_scan = true;
       } else {
         id = queue_.front();
         queue_.pop_front();
         if (fresh_ > 0) --fresh_;
         queued_.erase(id);
+        active_.insert(id);
         current_ = id;
       }
       busy_ = true;
@@ -256,6 +275,11 @@ void AutoAnalyser::run() {
       } catch (const std::exception& e) {
         DH_LOG(Warn, "background analysis scan: %s", e.what());
       }
+      {
+        std::lock_guard<std::mutex> lock(m_);
+        scanning_ = false;
+      }
+      cv_.notify_all();  // the backlog is for every worker
     }
     bool ok = false;
     bool ran = false;
@@ -267,8 +291,6 @@ void AutoAnalyser::run() {
           queued_.clear();
           fresh_ = 0;
           total_ = done_ = failed_count_ = ok_count_ = 0;
-          current_ = 0;
-          current_title_.clear();
         } else {
           bool defer = false;
           {
@@ -284,7 +306,7 @@ void AutoAnalyser::run() {
               std::unique_lock<std::mutex> lock(m_);
               queue_.push_back(id);
               queued_.insert(id);
-              current_ = 0;
+              active_.erase(id);
               cv_.wait_for(lock, std::chrono::milliseconds(250), [&] { return quit_.load(); });
             }
             continue;
@@ -303,6 +325,7 @@ void AutoAnalyser::run() {
               p.current_id = id;
               p.current_title = row->title;
             }
+            std::lock_guard<std::mutex> hooks(hooks_m_);
             if (hooks_.progress) hooks_.progress(p);
           }
           ran = true;
@@ -314,7 +337,10 @@ void AutoAnalyser::run() {
         failed_.insert(id);
         ++failed_count_;
       }
-      if (ran && !ok && hooks_.done) hooks_.done(id, false, 0);
+      if (ran && !ok && hooks_.done) {
+        std::lock_guard<std::mutex> hooks(hooks_m_);
+        hooks_.done(id, false, 0);
+      }
     }
     AnalysisProgress end;
     bool finished_run = false;
@@ -324,23 +350,31 @@ void AutoAnalyser::run() {
         ++done_;
         if (ok) ++ok_count_;
       }
-      current_ = 0;
-      current_title_.clear();
-      if (queue_.empty() && !scan_requested_) {
+      active_.erase(id);
+      if (current_ == id) {
+        current_ = 0;
+        current_title_.clear();
+      }
+      if (queue_.empty() && !scan_requested_ && !scanning_ && active_.empty() && busy_) {
         end.done = done_;
         end.total = total_;
         end.failed = failed_count_;
         end.analysed = ok_count_;
         finished_run = done_ > 0;
+        if (finished_run) reporting_ = true;  // not idle until the end of the run has been told
         done_ = total_ = failed_count_ = ok_count_ = 0;
         deferred_.clear();
         claimed_.clear();
       }
     }
-    if (finished_run && hooks_.progress) hooks_.progress(end);
+    if (finished_run && hooks_.progress) {
+      std::lock_guard<std::mutex> hooks(hooks_m_);
+      hooks_.progress(end);
+    }
     {
       std::lock_guard<std::mutex> lock(m_);
-      if (queue_.empty() && !scan_requested_) busy_ = false;
+      if (finished_run) reporting_ = false;
+      if (queue_.empty() && !scan_requested_ && !scanning_ && active_.empty() && !reporting_) busy_ = false;
     }
     idle_cv_.notify_all();
   }

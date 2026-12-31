@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "deckhand/export/export.hpp"
 #include "export_report.hpp"
 
 using namespace deckhand;
@@ -121,6 +122,56 @@ int main() {
     req.playlist_ids.clear();
     req.smart_playlist_ids = {smart};
     CHECK(export_selection_tracks(lib, req).size() == 4);
+
+    // a library already on the stick: what the selection does not hold is named before it disappears
+    const fs::path stick = dir / "stick";
+    fs::create_directories(stick);
+    const auto folder = lib.create_playlist(0, "Nights", true);
+    const auto a = lib.create_playlist(folder, "Friday", false);
+    const auto b = lib.create_playlist(folder, "Saturday", false);
+    lib.add_to_playlist(a, ok);
+    lib.add_to_playlist(b, cued);
+    UsbExportRequest to;
+    to.destination = stick.string();
+    to.playlist_ids = {folder};
+    UsbExportResult res;
+    std::string error;
+    CHECK(export_library_to_usb(lib, to, res, error));
+    CHECK(!check_export(lib, to).stick_warning());  // the same selection again loses nothing
+    to.playlist_ids = {a};
+    const ExportReport less = check_export(lib, to);
+    CHECK(less.other_playlists == std::vector<std::string>{"Nights/Saturday"});
+    CHECK(!less.clean() && !less.unreadable_library && !less.other_library);
+
+    // keeping them: the report says so, and the export carries them over with their tracks
+    to.keep_existing = true;
+    CHECK(check_export(lib, to).keep_playlists && check_export(lib, to).other_playlists.size() == 1);
+    CHECK(export_library_to_usb(lib, to, res, error));
+    usbexport::ReadExport on_stick;
+    CHECK(usbexport::read_export(stick.string(), on_stick, error));
+    CHECK(on_stick.tracks.size() == 2);
+    int folders = 0, lists = 0;
+    for (const usbexport::ExportPlaylist& p : on_stick.playlists) {
+      (p.is_folder ? folders : lists) += 1;
+      if (!p.is_folder) CHECK(p.track_ids.size() == 1 && (p.name == "Friday" || p.name == "Saturday"));
+    }
+    CHECK(folders == 1 && lists == 2);
+    // a track the library no longer has stays on the stick with its analysis and playlist
+    lib.remove_track(cued);
+    CHECK(export_library_to_usb(lib, to, res, error));
+    CHECK(usbexport::read_export(stick.string(), on_stick, error) && on_stick.tracks.size() == 2);
+    to.keep_existing = false;
+    CHECK(export_library_to_usb(lib, to, res, error));
+    CHECK(usbexport::read_export(stick.string(), on_stick, error) && on_stick.tracks.size() == 1);
+    to.keep_existing = true;
+    CHECK(export_library_to_usb(lib, to, res, error));
+
+    std::ofstream(stick / "PIONEER/rekordbox/exportLibrary.db") << "other";
+    CHECK(check_export(lib, to).other_library);
+    std::ofstream(stick / "PIONEER/rekordbox/export.pdb", std::ios::trunc) << "broken";
+    const ExportReport bad = check_export(lib, to);
+    CHECK(bad.unreadable_library && bad.other_playlists.empty() && !bad.clean());
+    CHECK(export_library_to_usb(lib, to, res, error));  // an unreadable library is replaced
   }
   fs::remove_all(dir, ec);
   std::puts("test_export_report: ok");

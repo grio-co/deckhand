@@ -381,7 +381,38 @@ void test_reveal_and_burst() {
 
 }  // namespace
 
+void test_several_workers() {
+  std::printf("  several workers: every track once, one run, and only one worker takes work while a deck plays\n");
+  CHECK(AutoAnalyser::default_workers() >= 1 && AutoAnalyser::default_workers() <= 3);
+  World w("workers");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 5; ++i) ids.push_back(w.add("t" + std::to_string(i), 24));
+  for (const bool playing : {false, true}) {
+    for (const std::int64_t id : ids) {
+      Library lib(w.db());
+      lib.replace_beatgrid(id, {});
+    }
+    HabitCache habit;
+    Recorder rec;
+    AutoAnalyser::Hooks h = rec.hooks();
+    h.playing = [playing] { return playing; };
+    AutoAnalyser an(w.db(), &habit, std::move(h), 3);
+    for (const std::int64_t id : ids) an.enqueue(id);
+    CHECK(an.wait_idle(std::chrono::seconds(300)));
+    std::lock_guard<std::mutex> lock(rec.m);
+    std::vector<std::int64_t> got = rec.order;
+    std::sort(got.begin(), got.end());
+    CHECK(got == ids);
+    if (playing) CHECK(rec.order == ids);  // one at a time: the order given
+    CHECK(rec.run_ends >= 1);
+    Library lib(w.db());
+    for (const std::int64_t id : ids) CHECK(!lib.beatgrid(id).empty());
+    an.stop();
+  }
+}
+
 int main() {
+  test_several_workers();
   test_reveal_and_burst();
   test_added_file_is_analysed();
   test_nothing_replaced();

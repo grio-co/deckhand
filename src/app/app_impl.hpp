@@ -25,6 +25,7 @@
 
 #include "browser_layouts.hpp"
 #include "confirm_dialog.hpp"
+#include "deckhand/library/backup.hpp"
 #include "cue_follow_confirm.hpp"
 #include "export_report.hpp"
 #include "shared_playlist_ui.hpp"
@@ -152,7 +153,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -943,6 +944,14 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_setting(const std::string& key, const std::string& value) { lib_->set_setting(key, value); }
   bool field_key(dh_key key);
   void draw_sync_section(float x, float& y, float rw);
+  void draw_backup_section(float x, float& y, float rw);
+  // ---- libraries of other DJ software (app_foreign.cpp)
+  void draw_foreign_section(float x, float& y, float rw);
+  void foreign_import_job(Library& lib, const Job& j);
+  struct ForeignFound {
+    bool looked = false;
+    std::string traktor, serato;  // the collection file and the folder found in the usual places ("" = none)
+  } foreign_;
   void draw_microphone_section(float x, float& y, float rw);
   void draw_controller_section(float x, float& y, float rw);
   bool choose_folder(const std::string& title, std::string& out);
@@ -1236,6 +1245,17 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<HistRow> hist_cache_;
   bool trash_dirty_ = true;
   std::future<RelocateReport> loc_future_;
+
+  // ---- library backups (app_backup.cpp)
+  struct BackupList {
+    std::vector<LibraryBackup> copies;
+    std::string pending;  // the copy to be restored at the next start
+  };
+  void start_backup_job(bool startup, bool manual);
+  void take_backup_list();
+  std::future<BackupList> backup_future_;  // joins on destruction
+  BackupList backups_;
+  bool backups_loaded_ = false;
   std::atomic<bool> loc_cancel_{false};
 
   // ---- track preparation state
@@ -1335,6 +1355,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   PhrasePoints prep_mix_[2];
   int tools_tab_ = 0, tools_dup_left_ = 0, tools_dup_confirm_ = -1;
   std::vector<StemModelRow> tools_models_;
+  std::vector<StemLocalModel> tools_local_models_;  // added to the models folder by hand
+  std::vector<std::string> tools_model_problems_;   // manifests DeckHand refuses, with the reason
+  std::string tools_model_in_use_;
+  bool tools_stem_help_ = false;                    // the "add your own model" instructions are open
+  void reload_stem_models();
   std::vector<DeletedTrack> tools_trash_;
   std::vector<TrackEditRecord> tools_edits_;
   std::vector<DuplicateGroup> tools_dups_;
