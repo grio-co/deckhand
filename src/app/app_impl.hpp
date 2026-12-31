@@ -148,7 +148,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -537,6 +537,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
   // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
   void attach_stems(Library& lib, int deck, std::int64_t track_id);
+  // Separates the stems of the tracks that have none yet. manual: the user asked (says what happened); otherwise the
+  // automatic setting (stems.auto_separate) did, and only a problem is reported.
+  void request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual);
+  bool auto_separate(Library& lib) { return lib.setting("stems.auto_separate", "0") == "1"; }
   int pad_bank_[kMaxDecks] = {};  // 0: pads 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
   // ---- performance pads (app_pads.cpp). UI thread unless noted.
   PadConfig pad_cfg_;                      // what the hot cue, pad FX and beat jump pads do

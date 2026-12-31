@@ -138,6 +138,18 @@ App::App(const dh_platform& platform, const dh_config& config)
     for (int i = 0; i < kMaxDecks; ++i)
       if (engine_->deck(i).playing) return true;
     return false;
+  }, [this] {
+    std::vector<std::int64_t> ids;
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (const DeckView v = engine_->deck(i); v.loaded && v.track_id > 0) ids.push_back(v.track_id);
+    return ids;
+  });
+  stems_->set_failed_sink([this](std::int64_t track_id, const std::string& error) {
+    Job j;
+    j.kind = Job::StemsFailed;
+    j.track_id = track_id;
+    j.text = error;
+    post(j);
   });
   stems_->set_ready_sink([this](std::int64_t track_id) {
     Job j;
@@ -653,6 +665,9 @@ void App::run_job(Library& lib, const Job& j) {
         if (v.loaded && v.track_id == j.track_id && v.stems_state == 0) attach_stems(lib, d, j.track_id);
       }
       break;
+    case Job::StemsFailed:
+      if (const auto row = lib.track(j.track_id)) set_status(T("status.stems_failed", {{"title", row->title}, {"error", j.text}}));
+      break;
     case Job::AddFile: {
       bool fresh = false;
       const std::int64_t id = add_track_file(lib, j.path, &fresh);
@@ -1159,6 +1174,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     apply_key_sync_settings(*engine_, parse_key_sync_settings(lib.setting("keysync.mode"), lib.setting("keysync.fine"), lib.setting("keysync.limit")), deck);
   }
   attach_stems(lib, deck, track_id);
+  if (auto_separate(lib)) request_stems(lib, {track_id}, false);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
   store_overview(lib, track_id, *audio);  // the track list's preview column
   {
@@ -1179,6 +1195,34 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
   if (file.empty()) return;
   std::string error;
   if (!engine_->stems_attach(deck, track_id, file, error)) DH_LOG(Warn, "deck %d: stems not attached: %s", deck + 1, error.c_str());
+}
+
+void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
+  if (!stems_) return;
+  int queued = 0, ready = 0;
+  for (const std::int64_t id : ids) {
+    const auto row = lib.track(id);
+    if (!row) continue;
+    if (!stems_->stems_file(id).empty()) {
+      ++ready;
+      continue;
+    }
+    std::uint64_t job = 0;
+    std::string error;
+    const std::string label = row->artist.empty() ? row->title : row->artist + " - " + row->title;
+    const StemService::Result res =
+        stems_->enqueue(id, row->path, label, job, error, manual ? StemService::Origin::Manual : StemService::Origin::Auto);
+    if (res != StemService::Result::Ok) {  // the same reason would hold for every other track
+      bool have_model = false;
+      for (const StemModelRow& m : stems_->models()) have_model = have_model || (m.installed && m.usable);
+      set_status(have_model ? T("status.stems_unavailable", {{"why", error}}) : T("status.stems_no_model"));
+      return;
+    }
+    ++queued;
+  }
+  if (!manual) return;
+  if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
+  else if (ready > 0) set_status(T("status.stems_ready_already"));
 }
 
 // Starts or stops recording the master output. Safe from any thread.

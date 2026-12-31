@@ -383,6 +383,7 @@ std::vector<UiActionInfo> list_ui_actions() {
   add("ui.queue_suggestion", "trigger", "none", "Play the top suggestion next (adds it to the play queue)");
   add("ui.prep", "trigger", "none", "Open or close preparation mode: audition two tracks against each other in the headphones");
   add("ui.add_to_prepare", "trigger", "none", "Add the selected tracks to the playlist named Prepare (if there is one)");
+  add("ui.separate_stems", "trigger", "none", "Separate the stems of the selected tracks");
   add("ui.add_to", "trigger", "none", "Open the add-to-playlist menu for the selected tracks");
   add("ui.rate", "value", "0..5 stars", "Rate the selected track");
   add("ui.rate_up", "trigger", "none", "Give the selected track one more star");
