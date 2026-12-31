@@ -60,6 +60,7 @@
 #include "deckhand/library/keys.hpp"
 #include "deckhand/library/library.hpp"
 #include "deckhand/library/palette.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/log/log.hpp"
 #include "deckhand/skin/windows.hpp"
 #include "deckhand/midi/controller.hpp"
@@ -144,7 +145,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -168,6 +169,7 @@ struct TreeItem {
   std::string name;
   int count = 0;
   std::string path{};  // DiskFolder: the directory
+  bool watched = false;  // DiskFolder: a watched music folder (rescanned at start and when opened)
 };
 
 inline std::int64_t wall_ms() {
@@ -516,6 +518,18 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void control_main();
   void run_job(Library& lib, const Job& j);
   void sync_job(Library& lib, bool run);
+  // ---- watched music folders (app_folders.cpp) ----
+  void add_music_folder(const std::string& dir);  // UI thread: watch it, show the Folders source, scan it
+  void choose_music_folder();                     // UI thread: the folder dialog, then add_music_folder
+  void request_scan(const std::string& dir);      // any thread; "" = every watched folder. Runs on the loader thread.
+  void scan_job(Library& lib);
+  std::int64_t add_track_file(Library& lib, const std::string& path, bool* fresh = nullptr);  // loader thread
+  std::mutex scan_mutex_;
+  std::vector<std::string> scan_requests_;  // scan_mutex_
+  bool scan_running_ = false;               // scan_mutex_: a ScanFolder job is queued or running
+  std::deque<std::string> scan_todo_;       // loader thread: new files still to add
+  int scan_added_ = 0;                      // loader thread
+  std::string add_folder_pending_;          // UI thread: "+" was clicked in the tree; the dialog opens after the tree is drawn
   void restore_sampler(Library& lib, bool reload);
   void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
   // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
@@ -951,6 +965,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   TreeItem::Kind view_ = TreeItem::Collection;  // what the track table shows
   std::int64_t playlist_id_ = 0;                // playlist or history session, by view_
   int tree_sel_ = 0;                            // index into tree_
+  // More than one playlist / folder / smart playlist selected in the tree (shift- or command-click), by kind and id so
+  // the set survives a rebuild of the tree. Empty = only tree_sel_.
+  std::set<std::pair<int, std::int64_t>> tree_multi_;
+  int tree_anchor_ = -1;                        // index the shift-click range starts from
+  std::vector<std::string> watch_;              // watched music folders, as of the last tree rebuild
   SortKey sort_ = SortKey::Default;
   bool sort_desc_ = false;
   std::int64_t rename_id_ = 0;  // playlist being renamed in place

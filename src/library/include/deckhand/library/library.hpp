@@ -630,6 +630,14 @@ class Library {
                                              bool descending = false, std::map<std::int64_t, std::string>* sources = nullptr);
   // The library by the directories of its files. Children of `dir` ("" = top: the roots of the paths).
   std::vector<DiskFolder> disk_folders(const std::string& dir = {});
+  // Watched music folders: directories whose audio files are added to the library when they are scanned (at start and
+  // when one is opened). Kept in the setting "library.watch_folders" (one per line), which stays on this machine.
+  std::vector<std::string> watch_folders();
+  bool add_watch_folder(const std::string& dir);     // false when it, or a folder that contains it, is watched already
+  bool remove_watch_folder(const std::string& dir);  // false when it was not watched; the tracks stay in the library
+  bool in_watch_folder(const std::string& dir);      // dir is a watched folder or lies inside one
+  // Audio files in dir and below that the library does not hold yet (hidden files and directories are skipped).
+  std::vector<std::string> new_files_in(const std::string& dir, const std::function<bool()>& cancelled = {});
   std::vector<std::int64_t> disk_folder_track_ids(const std::string& dir, bool recursive, const std::string& search,
                                                   SortKey sort = SortKey::Default, bool descending = false);
 

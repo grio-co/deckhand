@@ -181,6 +181,36 @@ int main() {
     CHECK(lib.disk_folder_track_ids(rock, true, "").size() == 2);
     (void)t4;
   }
+  {  // watched music folders: remembered per machine, scanned for files the library does not hold yet
+    Library lib((dir / "watch.db").string());
+    const fs::path music = dir / "music";
+    put(music / "one.mp3", "1");
+    put(music / "deep" / "two.flac", "2");
+    put(music / "deep" / "notes.txt", "x");
+    put(music / "deep" / "._two.flac", "junk");     // hidden file
+    put(music / ".hidden" / "three.mp3", "3");      // hidden directory
+    const std::string root = music.generic_string();
+    CHECK(lib.watch_folders().empty());
+    CHECK(lib.add_watch_folder(root + "/"));        // trailing slash is dropped
+    CHECK(!lib.add_watch_folder(root));             // already watched
+    CHECK(!lib.add_watch_folder(root + "/deep"));   // inside a watched folder
+    CHECK(lib.watch_folders() == std::vector<std::string>{root});
+    CHECK(lib.in_watch_folder(root + "/deep") && !lib.in_watch_folder(root + "x") && !lib.in_watch_folder(dir.generic_string()));
+    auto fresh = lib.new_files_in(root);
+    CHECK((fresh == std::vector<std::string>{root + "/deep/two.flac", root + "/one.mp3"}));
+    for (const std::string& f : fresh) add(lib, f, "t");
+    CHECK(lib.new_files_in(root).empty());           // nothing twice
+    put(music / "deep" / "later.wav", "4");          // a file that appears afterwards is found by the next scan
+    fresh = lib.new_files_in(root);
+    CHECK(fresh.size() == 1 && fresh[0] == root + "/deep/later.wav");
+    CHECK(lib.new_files_in(root + "/deep").size() == 1);
+    CHECK(lib.new_files_in((dir / "nowhere").string()).empty());
+    // watching the parent replaces the folders inside it; removing forgets the folder and keeps the tracks
+    CHECK(lib.add_watch_folder(dir.generic_string()));
+    CHECK(lib.watch_folders() == std::vector<std::string>{dir.generic_string()});
+    CHECK(lib.remove_watch_folder(dir.generic_string()) && !lib.remove_watch_folder(dir.generic_string()));
+    CHECK(lib.watch_folders().empty() && lib.track_count() == 2);
+  }
   fs::remove_all(dir, ec);
   std::puts("relocate: all checks passed");
   return 0;

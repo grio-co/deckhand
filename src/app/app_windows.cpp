@@ -600,7 +600,8 @@ void App::window_pinch(std::uint32_t id, float magnification) {
 
 void App::window_open_file(std::uint32_t id, const std::string& path, float x, float y) {
   Win* w = find_win(id);
-  if (!w || !w->view) {
+  std::error_code dir_ec;
+  if (!w || !w->view || std::filesystem::is_directory(utf8_path(path), dir_ec)) {  // a folder goes to the library, whatever it lands on
     open_file(path, -1, -1);
     return;
   }

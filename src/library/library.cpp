@@ -10,12 +10,14 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 #include <sqlite3.h>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/library/backup.hpp"
 #include "deckhand/library/keys.hpp"
 #include "deckhand/log/log.hpp"

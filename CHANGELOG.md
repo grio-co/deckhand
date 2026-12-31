@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
+  audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
+  starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it
+  stops watching (the tracks stay). The list is kept per machine and is not synced.
+- Playlist tree: shift-click and command/control-click select several playlists, folders and smart playlists; Delete
+  moves all of them to the playlist trash. Remove takes every selected track out of a playlist, not only one.
 - Track details: edit album, genre, comment and the colour tag, not only title, artist, key and rating.
 - Scrolling waveforms have a glossy, see-through finish: each band is shaded with a highlight and a crisp bright edge,
   and the columns are thinner.

@@ -160,6 +160,7 @@ App::App(const dh_platform& platform, const dh_config& config)
     j.kind = Job::Sync;
     post(j);
   }
+  request_scan({});  // watched music folders: add what appeared since the last run
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
   if (lib_->track_count() == 0 && import_v6_available() && std::filesystem::exists(source_db()) &&
       std::filesystem::exists(data_dir_ + "/source-v6.key")) {
@@ -651,26 +652,17 @@ void App::run_job(Library& lib, const Job& j) {
       }
       break;
     case Job::AddFile: {
-      FileTags tags;
-      read_file_tags(j.path, tags);
-      NewTrack t;
-      t.path = j.path;
-      t.title = tags.title.empty() ? std::filesystem::path(j.path).stem().string() : tags.title;
-      t.artist = tags.artist;
-      t.album = tags.album;
-      t.duration_ms = tags.duration_ms;
-      const auto existing = lib.track_id_for_path(j.path);
-      const std::int64_t id = existing ? *existing : lib.upsert_track(t);
-      rows_dirty_ = true;
-      const int burst = add_burst_.note(now_seconds(), !existing);
+      bool fresh = false;
+      const std::int64_t id = add_track_file(lib, j.path, &fresh);
+      const int burst = add_burst_.note(now_seconds(), fresh);
       if (burst > 1) set_status(T("status.added_many", {{"count", burst}}));
-      else set_status(T("status.added", {{"title", t.title}}));
+      else if (const auto row = lib.track(id)) set_status(T("status.added", {{"title", row->title}}));
       reveal_id_ = id;  // the table shows it at its next refresh (when it can contain it)
       rows_dirty_ = true;
-      if (analyser_) analyser_->enqueue(id);
       if (j.deck >= 0) load_track(lib, j.deck, id);
       break;
     }
+    case Job::ScanFolder: scan_job(lib); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
     case Job::RestoreSamples:
@@ -1276,13 +1268,16 @@ void App::apply_tree_selection() {  // browse_mutex_ held
   if (tree_sel_ < 0 || tree_sel_ >= static_cast<int>(tree_.size())) return;
   const TreeItem& item = tree_[static_cast<std::size_t>(tree_sel_)];
   confirm_delete_ = 0;
+  tree_multi_.clear();  // a click with shift or command puts its selection back (draw_tree)
   if (item.kind == TreeItem::HistoryHeader) return;  // a heading shows nothing
   if (item.kind == TreeItem::DiskHeader) {
     disk_on_ = !disk_on_;
+    if (disk_on_) request_scan({});
     rows_dirty_ = true;
     return;
   }
   if (item.kind == TreeItem::DiskFolder) {
+    request_scan(item.path);  // a watched folder (or one that holds or lies in one) is brought up to date when it is opened
     disk_path_ = item.path;
     if (!disk_open_.erase(item.path)) disk_open_.insert(item.path);  // a second click closes it again
   }
@@ -1421,6 +1416,13 @@ void App::text(const char* utf8) {
 }
 
 void App::open_file(const std::string& path, float x, float y) {
+  {
+    std::error_code ec;
+    if (std::filesystem::is_directory(utf8_path(path), ec)) {  // a folder: watch it and add what is in it
+      add_music_folder(path);
+      return;
+    }
+  }
   const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
   if (panel_ == Panel::Sampler && x >= 0) {  // dropped on a sampler slot
     for (int i = 0; i < kSamplerSlots; ++i) {
@@ -1485,6 +1487,7 @@ void App::refresh_pane_rows() {
   for (const SmartPlaylist& sp : lib_->smart_playlists())  // saved rule sets: live, counted when the tree is built
     tree_.push_back({TreeItem::Smart, sp.id, 0, sp.name, static_cast<int>(lib_->query_ids(sp.rules, sp.match_all).size())});
   {  // the library by the directories of its files (opens and closes like a folder)
+    watch_ = lib_->watch_folders();
     tree_.push_back({TreeItem::DiskHeader, 0, 0, T("browser.disk"), 0});
     if (disk_on_ || view_ == TreeItem::DiskFolder) {
       const auto add_disk = [&](auto&& self, const std::string& dir, int depth) -> void {
@@ -1494,6 +1497,7 @@ void App::refresh_pane_rows() {
           if (++shown > 300) break;
           TreeItem it{TreeItem::DiskFolder, 0, depth, f.name, f.total};
           it.path = f.path;
+          it.watched = std::find(watch_.begin(), watch_.end(), f.path) != watch_.end();
           tree_.push_back(std::move(it));
           if (f.has_children && disk_open_.count(f.path)) self(self, f.path, depth + 1);
         }
@@ -1506,6 +1510,10 @@ void App::refresh_pane_rows() {
     tree_.push_back({TreeItem::HistoryHeader, 0, 0, T("browser.history"), 0});
     for (std::size_t i = 0; i < sessions.size() && i < 30; ++i)
       tree_.push_back({TreeItem::HistorySession, sessions[i].id, 1, date_text(sessions[i].started_at_ms), sessions[i].entries});
+  }
+  for (auto it = tree_multi_.begin(); it != tree_multi_.end();) {  // drop what is no longer in the tree
+    const bool there = std::any_of(tree_.begin(), tree_.end(), [&](const TreeItem& t) { return static_cast<int>(t.kind) == it->first && t.id == it->second; });
+    it = there ? std::next(it) : tree_multi_.erase(it);
   }
   // Keep the tree selection on the item being viewed, even when the tree changed.
   tree_sel_ = 0;
@@ -1586,6 +1594,10 @@ void App::prepare_frame() {
   if (!status_note_.empty()) {
     set_status(status_note_);
     status_note_.clear();
+  }
+  if (!add_folder_pending_.empty()) {  // "+" on the Folders row of the tree
+    add_folder_pending_.clear();
+    choose_music_folder();
   }
   pump_dialogs();
   {  // plug-in rescan: progress while it runs, the outcome when it ends

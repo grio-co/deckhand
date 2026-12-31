@@ -548,6 +548,25 @@ void App::playlist_action(const std::string& which) {
     rows_dirty_ = true;
   } else if (which == "playlist_add_smart") {
     open_smart_editor(0);
+  } else if (which == "playlist_delete" && tree_multi_.size() > 1) {  // several selected in the tree: all of them, to the trash
+    if (confirm_delete_ == -1) {
+      int gone = 0;
+      for (const auto& [kind, id] : tree_multi_)  // a playlist inside a folder that went first is already in the trash with it
+        gone += (kind == static_cast<int>(TreeItem::Smart) ? lib_->delete_smart_playlist(id) : lib_->delete_playlist(id)) != 0;
+      tree_multi_.clear();
+      confirm_delete_ = 0;
+      view_ = TreeItem::Collection;
+      playlist_id_ = 0;
+      rows_dirty_ = true;
+      status_note_ = T("playlist.deleted_many", {{"count", gone}});
+    } else {
+      confirm_delete_ = -1;
+      status_note_ = T("playlist.confirm_delete_many", {{"count", static_cast<int>(tree_multi_.size())}});
+    }
+  } else if (which == "playlist_delete" && cur && cur->kind == TreeItem::DiskFolder && cur->watched) {
+    lib_->remove_watch_folder(cur->path);  // stop watching; its tracks stay
+    status_note_ = T("folder.unwatched", {{"name", cur->name}});
+    rows_dirty_ = true;
   } else if (which == "playlist_rename" && cur && cur->kind == TreeItem::Smart) {
     open_smart_editor(cur->id);
   } else if (which == "playlist_delete" && cur && cur->kind == TreeItem::Smart) {
@@ -568,7 +587,11 @@ void App::playlist_action(const std::string& which) {
       status_note_ = T("playlist.confirm_delete", {{"name", cur->name}});
     }
   } else if (which == "remove" && view_is_editable_playlist() && sel_ >= 0 && sel_ < static_cast<int>(rows_.size())) {
-    lib_->remove_from_playlist(playlist_id_, sel_);
+    std::set<int> rows = multi_;  // every selected row, from the bottom up so the positions above stay valid
+    rows.insert(sel_);
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it)
+      if (*it >= 0 && *it < static_cast<int>(rows_.size())) lib_->remove_from_playlist(playlist_id_, *it);
+    multi_.clear();
     rows_dirty_ = true;
   }
 }
@@ -1112,7 +1135,9 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
     const Rect row{tree.x, y, tree.w, row_h};
     y += row_h;
     if (row.y + row.h < tree.y || row.y > tree.y + tree.h) continue;
+    const bool pickable = item.kind == TreeItem::Playlist || item.kind == TreeItem::Folder || item.kind == TreeItem::Smart;
     if (i == tree_sel_) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, focus_tree_ ? 150 : 70));
+    else if (pickable && tree_multi_.count({static_cast<int>(item.kind), item.id})) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, 50));
     const bool drop_here = rdrag_.active && item.kind == TreeItem::Playlist && row.contains(in_.x, in_.y) && tree.contains(in_.x, in_.y);
     if (drop_here) {  // tracks dragged from the browser: the playlist under the pointer takes them on release
       dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.good, 80));
@@ -1137,13 +1162,57 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
       dl_.text(row.x + indent, ty, skin_->fit(item.name, 12, item.kind == TreeItem::Collection || container ? 1 : 0, tree.w - indent - 44), 12,
                container ? th.dim : th.text, Align::Left, tree.w - indent - 44, item.kind == TreeItem::Collection || container ? 1 : 0);
       if (!container) dl_.text(row.x + tree.w - 10, ty + 1, std::to_string(item.count), 10, th.dim, Align::Right);
+      if (item.watched) dl_.circle(row.x + indent - 7, row.y + row_h / 2, 2.5f, th.good);  // a watched music folder
     }
-    if (clicked(row) && tree.contains(in_.x, in_.y)) {
+    // "+" on the Folders row: watch a music folder (the dialog opens after the tree is drawn, outside the browse lock).
+    const Rect plus{row.x + tree.w - 26, row.y, 22, row_h};
+    const bool add_folder = item.kind == TreeItem::DiskHeader && platform_.choose_folder != nullptr;
+    if (add_folder) dl_.text(plus.x + plus.w / 2, ty - 1, "+", 14, plus.contains(in_.x, in_.y) ? th.text : th.dim, Align::Center);
+    if (add_folder && clicked(plus) && tree.contains(in_.x, in_.y)) {
+      add_folder_pending_ = "+";
+    } else if (clicked(row) && tree.contains(in_.x, in_.y)) {
       if (rename_id_ != 0 && item.id != rename_id_) commit_rename();
-      tree_sel_ = i;
+      // Shift-click selects the range from the last plain click, command / control-click adds or takes away one; only
+      // playlists, folders and smart playlists can be selected together. The track table shows the one clicked last.
+      const bool cmd = (mods_ & (DH_MOD_COMMAND | DH_MOD_CONTROL)) != 0;
+      const auto key_of = [&](int k) { return std::make_pair(static_cast<int>(tree_[static_cast<std::size_t>(k)].kind), tree_[static_cast<std::size_t>(k)].id); };
+      const auto pickable_at = [&](int k) {
+        const TreeItem::Kind kind = tree_[static_cast<std::size_t>(k)].kind;
+        return kind == TreeItem::Playlist || kind == TreeItem::Folder || kind == TreeItem::Smart;
+      };
+      const bool had_anchor = tree_anchor_ >= 0 && tree_anchor_ < static_cast<int>(tree_.size());
+      if (pickable && in_.shift && had_anchor) {
+        tree_multi_.clear();
+        for (int k = std::min(tree_anchor_, i); k <= std::max(tree_anchor_, i); ++k)
+          if (pickable_at(k)) tree_multi_.insert(key_of(k));
+      } else if (pickable && cmd) {
+        if (tree_multi_.empty() && tree_sel_ >= 0 && tree_sel_ < static_cast<int>(tree_.size()) && pickable_at(tree_sel_)) tree_multi_.insert(key_of(tree_sel_));
+        if (!tree_multi_.erase(key_of(i))) tree_multi_.insert(key_of(i));
+        tree_anchor_ = i;
+      } else {
+        tree_multi_.clear();
+        tree_anchor_ = i;
+      }
+      const bool taken_away = pickable && cmd && tree_multi_.count(key_of(i)) == 0;  // un-selected: keep showing what was shown
+      if (taken_away && i == tree_sel_) {  // the one being shown was taken away: show another of the selection
+        for (int k = 0; k < static_cast<int>(tree_.size()); ++k)
+          if (pickable_at(k) && tree_multi_.count(key_of(k))) {
+            tree_sel_ = k;
+            break;
+          }
+      } else if (!taken_away) {
+        tree_sel_ = i;
+      }
       focus_tree_ = false;
-      apply_tree_selection();
-      if (in_.clicks >= 2 && item.kind == TreeItem::Smart) {
+      {
+        auto keep = std::move(tree_multi_);  // apply_tree_selection() drops the multi-selection (keyboard moves want that)
+        if (!taken_away || tree_sel_ != i) apply_tree_selection();
+        tree_multi_ = std::move(keep);
+        confirm_delete_ = 0;
+      }
+      if (in_.shift || cmd) {
+        // no rename or editor on a selecting click
+      } else if (in_.clicks >= 2 && item.kind == TreeItem::Smart) {
         open_smart_editor(item.id);
       } else if (in_.clicks >= 2 && (item.kind == TreeItem::Playlist || item.kind == TreeItem::Folder)) {
         rename_id_ = item.id;
