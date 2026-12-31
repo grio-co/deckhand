@@ -168,7 +168,11 @@ void test_model_choice(const fs::path& data) {
   std::mutex m;
   std::condition_variable cv;
   int ready = 0;
-  svc.set_ready_sink([&](std::int64_t) { std::lock_guard<std::mutex> l(m); ++ready; cv.notify_all(); });
+  svc.set_ready_sink([&](std::int64_t) {
+    { std::lock_guard<std::mutex> l(m); ++ready; cv.notify_all(); }
+    // Stay inside the finished job for a while: the next request arrives before the queue has let go of it.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  });
   const auto wait_for = [&](int n) {
     std::unique_lock<std::mutex> l(m);
     return cv.wait_for(l, std::chrono::seconds(60), [&] { return ready >= n; });
@@ -187,6 +191,7 @@ void test_model_choice(const fs::path& data) {
 
   svc.set_model("second");  // the old stems stay playable but are no longer the chosen model's
   CHECK(svc.model_in_use() == "second" && !svc.has_current_stems(1) && !svc.stems_file(1).empty());
+  CHECK(!svc.model_switch_pending());  // nothing is waiting, so the new choice starts at once
   CHECK(svc.enqueue(1, wav.string(), "a", job, error) == StemService::Result::Ok);
   CHECK(wait_for(2));
   CHECK(svc.has_current_stems(1) && svc.track(1).model == "second");

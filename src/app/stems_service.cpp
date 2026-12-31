@@ -145,7 +145,7 @@ bool StemService::has_current_stems(std::int64_t id) {
 
 bool StemService::model_switch_pending() {
   std::lock_guard<std::mutex> lock(mu_);
-  return queue_ && queue_->pending() > 0 && queue_model_ != picked_locked();
+  return queue_ && !live_.empty() && queue_model_ != picked_locked();
 }
 
 StemService::Result StemService::install(const std::string& model_id, bool accept_licence, std::string& error) {
@@ -271,7 +271,7 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
   const std::string id = pick_stem_model(ids, chosen_model_);
   const stems::ModelManifest m = *std::find_if(usable.begin(), usable.end(), [&id](const stems::ModelManifest& u) { return u.id == id; });
   if (queue_ && queue_model_ == m.id) return true;
-  if (queue_ && queue_->pending() > 0) return true;  // keep working with the current model until it is idle
+  if (queue_ && !live_.empty()) return true;  // keep the current model while a track waits or is being separated
   old = std::move(queue_);
   job_track_.clear();
   live_.clear();
