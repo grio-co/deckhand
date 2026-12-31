@@ -190,6 +190,31 @@ CueFollowProposal propose_cue_follow(const std::vector<Cue>& cues, const std::ve
   return p;
 }
 
+// Cues removed here are remembered (setting "cues.removed.<track>", one "slot\tstart ms" line each) so importing the
+// same file again does not bring them back.
+void Library::note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before) {
+  if (before.empty()) return;
+  const std::vector<Cue> now = cues(track_id);
+  const std::string key = "cues.removed." + std::to_string(track_id);
+  std::string text = setting(key);
+  for (const Cue& c : before) {
+    const bool kept = std::any_of(now.begin(), now.end(), [&](const Cue& n) {
+      return n.slot == c.slot && std::fabs(n.start_ms - c.start_ms) < 2.0;
+    });
+    if (kept || cue_was_removed(track_id, c)) continue;
+    text += std::to_string(c.slot) + "\t" + std::to_string(std::llround(c.start_ms)) + "\n";
+    set_setting(key, text);
+  }
+}
+
+bool Library::cue_was_removed(std::int64_t track_id, const Cue& cue) {
+  for (const std::string& line : split(setting("cues.removed." + std::to_string(track_id)), '\n')) {
+    const auto f = split(line, '\t');
+    if (f.size() == 2 && std::atoi(f[0].c_str()) == cue.slot && std::fabs(std::strtod(f[1].c_str(), nullptr) - cue.start_ms) < 2.0) return true;
+  }
+  return false;
+}
+
 void Library::replace_all_cues(std::int64_t track_id, const std::vector<Cue>& list) {
   EditScope scope("user");
   OptionalTx tx(db_);
@@ -198,6 +223,7 @@ void Library::replace_all_cues(std::int64_t track_id, const std::vector<Cue>& li
   d.bind(1, track_id);
   d.run();
   for (const Cue& c : list) insert_cue(db_, track_id, c);
+  note_removed_cues(track_id, before);
   const std::string a = cues_text(before), b = cues_text(cues(track_id));
   if (a != b) journal_record(track_id, "cues", a, b);
   tx.commit();

@@ -87,6 +87,9 @@ The core is shared, so everything drawn by the core is present on iOS; this list
 ## 2026-12-31: merge of main (pull requests 10, 13 and 14)
 Builds with no warnings; iPhone and iPad simulators launch, and the iPad loads and plays a track. Library backups and the Traktor / Serato import buttons are in Settings > Library; "Import from Traktor" opens the folder picker (no real collection was imported). Gap: the Library tools' "open folder" and "Source" buttons do nothing but report that the target could not be opened (`open_external` returns false on iOS). `DECKHAND_JOBS` limits the parallel jobs of the core build.
 
+## 2026-12-31: merge of main (pull requests 16 and 19 to 21)
+`dh_power` is linked. Gap: keeping the screen awake while a deck plays is not done on iOS (`SleepGuard` leaves it to the shell, which does not set the idle timer yet).
+
 ## 2026-11-27: merge of main (effect chain, plug-ins, stems engine)
 Builds and launches on the iPad Pro 11-inch simulator. New link inputs: `dh_plugins` and the Accelerate framework (stems inference uses BLAS and vForce). Audio Unit plug-in hosting and the plug-in probe helper are desktop only on iOS. Not verified: playback after this merge (the library lists the test tracks; load and play were not repeated).
 

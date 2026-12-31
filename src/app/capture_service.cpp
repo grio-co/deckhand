@@ -162,9 +162,18 @@ bool CaptureService::stop(std::string& error) {
       return false;
     }
   }
-  engine_.input_tap_enable(false);
   stop_pump();
   std::lock_guard<std::mutex> lock(mu_);
+  // What the pump had not collected yet (more when video or stems keep the machine busy) still belongs to the side.
+  // Read before the tap is switched off: the engine helper's ring is discarded then. Bounded, as audio keeps arriving.
+  std::vector<float> rest(2 * 2048);
+  for (int i = 0; i < 64; ++i) {
+    const std::size_t n = engine_.input_tap_read(rest.data(), 2048);
+    if (n == 0) break;
+    session_->push(rest.data(), n);
+  }
+  tap_dropped_ = engine_.input_tap_dropped();
+  engine_.input_tap_enable(false);
   std::string e;
   const bool ok = session_->stop(e);
   if (!ok) error_ = e;

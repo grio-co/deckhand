@@ -455,7 +455,7 @@ void App::do_action(const ui::Target& t) {
       std::lock_guard<std::mutex> lock(browse_mutex_);
       ids = selected_ids();
     }
-    request_stems(*lib_, ids, true);
+    post_stems(std::move(ids));
   } else if (n == "add_to" || n == "edit_track") {
     bool have;
     {

@@ -501,6 +501,8 @@ int main() {
     ExportResult res;
     std::string err;
     CHECK(export_usb(sel, {}, o, err, res));
+    CHECK(export_usb(sel, {}, o, err, res));  // a second export reuses the converted copies instead of adding "(2)" ones
+    CHECK(!fs::exists(stick / "Contents/Artist/Album/float32 (2).wav") && !fs::exists(stick / "Contents/Artist/Album/int32 (2).wav"));
     CHECK(res.converted == 2 && res.remaining_will_not_play() == 1);  // the Opus file cannot be fixed
     CHECK(find(res.report, 1)->converted && find(res.report, 5)->converted && !find(res.report, 4)->converted);
     CHECK(slurp(tracks[0].source_path) == src_float && slurp(tracks[4].source_path) == src_int);  // sources untouched

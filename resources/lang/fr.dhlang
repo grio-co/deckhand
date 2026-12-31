@@ -1226,6 +1226,10 @@ menu.local_restore = Réutiliser le fichier d'origine
 menu.local_from = Depuis {path}
 menu.local_list = Copier ses fichiers sur cet ordinateur
 menu.local_keep = Garder sur cet ordinateur
+audio.output_lost = Sortie audio perdue. Tentative de réouverture.
+audio.output_back = La sortie audio est revenue.
+session.restored = DeckHand ne s'est pas fermé correctement la dernière fois. Les platines sont rechargées.
+menu.stems_list = Séparer les stems de tous les morceaux
 
 # Page tabs of the phone layouts.
 page.decks = Platines
