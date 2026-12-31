@@ -28,6 +28,7 @@ StemService::StemService(std::string data_dir, std::string resource_dir, std::fu
       loaded_tracks_(std::move(loaded_tracks)),
       cache_(cache_config(data_dir_)) {
   load_index();
+  auto_paused_ = deck_playing_ && deck_playing_();  // known from the start: work queued before the watcher's first look waits too
   watcher_ = std::thread([this] { watch(); });
 }
 

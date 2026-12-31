@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Missing files: a built-in list under the Collection in the playlist tree shows every track whose file is not where
+  the library has it, with its count.
 - Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
   redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
   (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad
@@ -59,6 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure
   for the reason). A track that is on a deck goes first and is separated even while a deck plays; the others wait until
   playback stops. Until now only the REST API could start a separation. The fourth stem is now labelled INST.
+- Settings, Library, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
+  problem, and the AcoustID key can be typed in (shown as dots, never shown again once saved).
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
   picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
@@ -77,6 +81,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - DDJ-FLX4: SMART CFX (96 00, SHIFT 96 08) steps the effect the CFX knobs drive on both decks. The mapping had no rule
   for it although the test notes said so. The platter shows the effect's name while it is not the plain filter.
 - The cover stored in a file's ID3v2 tag (MP3) is shown on the platter of the deck the track is loaded on.
+- Automatic metadata fill (off by default, a second opt-in on top of the MusicBrainz lookup): tracks that watched folders
+  bring in are looked up by themselves; matches of 90 % or better fill empty fields as undoable batches, weaker ones wait
+  for review, and so does a sure match whose release is not the album the track already names. Settings, `deckhandctl metadata auto on|off`, `PUT /v1/metadata {"auto": true}`. docs/METADATA.md.
+- Naming tracks without an artist or title by their sound (off by default, a third opt-in): the `fpcalc` helper, when
+  installed, makes a fingerprint and AcoustID names the recording. Needs your own AcoustID application key. Not tried against
+  the real service.
+- `deckhand-tagger`, a background program that looks up the watched folders' files while DeckHand is closed and keeps the
+  answers for DeckHand to apply; it never opens the library, follows DeckHand's opt-ins, and serves the answers on a local,
+  token-protected API (docs/TAGGER.md). `scripts/install-tagger-macos.sh` runs it at login on macOS.
 - Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
   audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
   starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it

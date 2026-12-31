@@ -265,7 +265,7 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     const int step = n == "playlist_next" ? 1 : -1;
     for (int i = tree_sel_ + step; i >= 0 && i < static_cast<int>(tree_.size()); i += step) {
       const TreeItem::Kind k = tree_[static_cast<std::size_t>(i)].kind;
-      if (k == TreeItem::Playlist || k == TreeItem::Smart || k == TreeItem::Collection) {
+      if (k == TreeItem::Playlist || k == TreeItem::Smart || k == TreeItem::Collection || k == TreeItem::Missing) {
         tree_sel_ = i;
         apply_tree_selection();
         break;

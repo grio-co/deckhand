@@ -587,6 +587,7 @@ void App::playlist_action(const std::string& which) {
     }
   } else if (which == "playlist_delete" && cur && cur->kind == TreeItem::DiskFolder && cur->watched) {
     lib_->remove_watch_folder(cur->path);  // stop watching; its tracks stay
+    sync_tagger();
     status_note_ = T("folder.unwatched", {{"name", cur->name}});
     rows_dirty_ = true;
   } else if (which == "playlist_rename" && cur && cur->kind == TreeItem::Smart) {
