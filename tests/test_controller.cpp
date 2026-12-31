@@ -954,18 +954,18 @@ out 94 73 color_fx deck=1 effect=crush
     CHECK(k.browsed == before);
     r.send(0x96, 0x41, 0x7F);
     CHECK(k.presses == 1);
-    std::size_t n = k.commands.size();
+    std::size_t sent_before = k.commands.size();
     r.send(0x97, 0x30, 0x7F);  // sampler pad 1
-    CHECK(k.commands.size() == n + 1 && k.last().i == 0);
+    CHECK(k.commands.size() == sent_before + 1 && k.last().i == 0);
     r.send(0x94, 0x47, 0x7F);  // FX1 ON 1: deck 1's first effect slot; FX2 knob 3: deck 2's third
-    CHECK(k.commands.size() == n + 2 && k.last().deck == 0);
+    CHECK(k.commands.size() == sent_before + 2 && k.last().deck == 0);
     r.send(0xB5, 0x06, 0x7F);
     r.send(0xB5, 0x26, 0x7F);
     CHECK(k.last().deck == 1);
-    n = k.commands.size();
+    sent_before = k.commands.size();
     r.send(0x90, 0x72, 0x7F);  // DECK: the unit's own business
     r.send(0x90, 0x70, 0x7F);  // PAD TRANS: not mapped
-    CHECK(k.commands.size() == n);
+    CHECK(k.commands.size() == sent_before);
   }
 
   std::puts("controller ok");
