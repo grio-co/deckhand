@@ -17,7 +17,7 @@ void App::start_analyser() {
   h.progress = [this](const AnalysisProgress& p) {
     if (p.active) set_status(T("status.analysing", {{"done", p.done + 1}, {"total", p.total}, {"title", p.current_title}}));
     else if (p.again_total > 0)
-      set_status(T("status.reanalysed_many", {{"done", p.again_updated}, {"locked", p.again_locked}, {"playing", p.again_playing}, {"failed", p.again_failed}}));
+      set_status(T("status.reanalysed_many", {{"done", p.again_updated}, {"locked", p.again_locked}, {"playing", p.again_playing}, {"failed", p.again_failed}, {"left", p.again_left}}));
     else if (p.analysed > 0) set_status(T("status.analysed", {{"count", p.analysed}}));
   };
   h.done = [this](std::int64_t id, bool ok, int cues) {
@@ -55,8 +55,8 @@ void App::reanalyse_tracks(const std::vector<std::int64_t>& ids) {
 
 void App::cancel_reanalyse() {
   if (!analyser_) return;
-  analyser_->cancel_reanalyse();
-  set_status(T("status.reanalyse_stopped"));
+  const int left = analyser_->cancel_reanalyse();
+  set_status(T("status.reanalyse_stopped", {{"left", left}}));
 }
 
 std::string App::api_analysis_json() {

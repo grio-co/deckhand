@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Beat grid tempo: Steady, Automatic (the default) or Dynamic, in Settings and per track from the right-click menu.
+  Automatic gives one grid unless more of the track than a chosen percentage (15 %) clearly leaves one tempo. Tracks
+  with more than one tempo are marked "~" in the list and collected under "Dynamic tempo" below the Collection.
 - "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
   playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
   playing deck. Cues, keys and loudness stay.
@@ -37,6 +40,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
   44.1 kHz).
 - The computer and its screen no longer idle-sleep while a deck is playing (macOS and Windows).
+- "Analyse again": quitting during a run dropped the waiting tracks without a word, and the last status line did not add
+  up to what had been asked for. That line now counts every track, with those not analysed (quit, stopped, or gone from
+  the library). A track that was being analysed for the first time when the run was asked for is analysed again too.
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)

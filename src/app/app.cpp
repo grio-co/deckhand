@@ -1205,7 +1205,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   std::optional<double> gain = lib.gain_db(track_id);
   if (grid.empty() || !gain) {  // not analysed yet: do it once and keep the result (the same code the background queue runs)
     if (analyser_) analyser_->deck_took(track_id);  // the queue will not decode it again
-    const TrackAnalysis a = analyse_track(*audio);
+    const TrackAnalysis a = analyse_track(*audio, analysis_options(lib, track_id));
     const AnalysisState st = store_analysis(lib, track_id, a, false);
     grid = st.grid;
     key_text = st.key;
@@ -1708,6 +1708,9 @@ void App::refresh_pane_rows() {
   // Built in, under the Collection: every track whose file is not where the library has it. The files are looked at by
   // the local worker (app_local.cpp), never here: a share that does not answer must not stop the UI.
   tree_.push_back({TreeItem::Missing, 0, 1, T("browser.missing"), static_cast<int>(missing_ids_.size())});
+  const std::vector<std::int64_t> dynamic = lib_->dynamic_tempo_ids();
+  dynamic_ids_ = {dynamic.begin(), dynamic.end()};
+  tree_.push_back({TreeItem::Dynamic, 0, 1, T("browser.dynamic"), static_cast<int>(dynamic_ids_.size())});
   const auto add_children = [&](auto&& self, std::int64_t parent, int depth) -> void {
     if (depth > 16) return;
     for (const PlaylistNode& n : nodes) {
@@ -1766,6 +1769,12 @@ void App::refresh_pane_rows() {
     for (const HistoryEntry& e : lib_->history(playlist_id_)) {
       if (lib_->track(e.track_id)) ids.push_back(e.track_id);
     }
+    rows_.set(lib_.get(), std::move(ids));
+  } else if (view_ == TreeItem::Dynamic) {  // the Collection's order and search, the multi-tempo grids only
+    sources_.clear();
+    std::vector<std::int64_t> ids;
+    for (const std::int64_t id : lib_->track_ids(0, search_, sort_, sort_desc_))
+      if (dynamic_ids_.count(id)) ids.push_back(id);
     rows_.set(lib_.get(), std::move(ids));
   } else {
     sources_.clear();

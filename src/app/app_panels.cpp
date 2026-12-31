@@ -3,6 +3,7 @@
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
 #include "app_impl.hpp"
 #include "deckhand/app/sync_settings.hpp"
+#include "deckhand/services/track_analysis.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 
 #include <cctype>
@@ -183,7 +184,7 @@ void App::open_panel(Panel p) {
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"grid.tempo_mode", "auto"}, {"grid.dynamic_percent", "15"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
                                                                           {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}, {"load_cue_mode", "first_downbeat"}})
@@ -765,6 +766,44 @@ void App::draw_settings(const Rect& m) {
     y += line;
     dl_.text(x, y, skin_->fit(T("settings.load_cue_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
+    {  // beat grid: one tempo, several, or decided from the track; under Automatic, how much change it takes
+      dl_.text(x, y + 5, T("settings.tempo_mode"), 12, th.text);
+      y += 22;
+      const std::string mode = sv_["grid.tempo_mode"];
+      const float bw = (rw - 12) / 3;
+      float bx = x;
+      for (const char* m : {"steady", "auto", "dynamic"}) {
+        if (ui_button({bx, y, bw, 24}, T(std::string("settings.tempo_") + m), mode == m)) {
+          sv_["grid.tempo_mode"] = m;
+          save_setting("grid.tempo_mode", m);
+        }
+        bx += bw + 6;
+      }
+      y += line;
+      if (mode != "steady" && mode != "dynamic") {
+        int percent = std::clamp(std::atoi(sv_["grid.dynamic_percent"].c_str()), kDynamicPercentMin, kDynamicPercentMax);
+        dl_.text(x, y + 5, T("settings.tempo_percent", {{"percent", percent}}), 11, th.dim);
+        const Rect tr{x, y + 26, rw - 16, 6};
+        const float v = static_cast<float>(percent - kDynamicPercentMin) / (kDynamicPercentMax - kDynamicPercentMin);
+        dl_.rrect(tr.x, tr.y, tr.w, tr.h, 3, rgba(10, 11, 14));
+        dl_.rrect(tr.x, tr.y, tr.w * v, tr.h, 3, th.accent);
+        dl_.circle(tr.x + tr.w * v, tr.y + 3, 7, th.text);
+        const Rect hit{tr.x - 8, tr.y - 8, tr.w + 16, tr.h + 16};
+        if (ov_.pressed && hit.contains(ov_.x, ov_.y)) held_ = 991;
+        if (held_ == 991) {
+          if (ov_.down) {
+            percent = kDynamicPercentMin + static_cast<int>(std::lround(std::clamp((ov_.x - tr.x) / tr.w, 0.0f, 1.0f) * (kDynamicPercentMax - kDynamicPercentMin)));
+            sv_["grid.dynamic_percent"] = std::to_string(percent);
+          } else {
+            held_ = 0;
+            save_setting("grid.dynamic_percent", sv_["grid.dynamic_percent"]);
+          }
+        }
+        y += 40;
+      }
+      dl_.text(x, y, skin_->fit(T("settings.tempo_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+      y += 22;
+    }
     const bool cue_in_order = sv_["cue.suggest_order"] != "rank";  // off: by usefulness (load, mix in, first drop, ...)
     if (ui_toggle({x, y, rw, 24}, T("settings.cue_order"), cue_in_order)) {
       sv_["cue.suggest_order"] = cue_in_order ? "rank" : "position";

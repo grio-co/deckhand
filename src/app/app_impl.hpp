@@ -181,7 +181,7 @@ struct Job {
 };
 
 struct TreeItem {
-  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder, Missing } kind = Collection;  // Missing: the built-in list of tracks whose file is gone
+  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder, Missing, Dynamic } kind = Collection;  // Missing: the built-in list of tracks whose file is gone
   std::int64_t id = 0;
   int depth = 0;
   std::string name;
@@ -805,6 +805,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_browser_settings();
   std::vector<std::int64_t> selected_ids();                 // browse_mutex_ held
   bool file_missing(const TrackRow& t);                     // cached per refresh
+  std::set<std::int64_t> dynamic_ids_;                      // grids with more than one tempo; cached per refresh
+  void tempo_menu_items(std::vector<MenuItem>& items, std::int64_t track_id);  // the per-track tempo override
+  void set_tempo_override(std::int64_t track_id, const char* mode);
   // Files that are not on this computer (app_local.cpp).
   std::string local_folder(Library& lib);  // setting local.folder, else Music/DeckHand/Local in the home folder
   void local_start();

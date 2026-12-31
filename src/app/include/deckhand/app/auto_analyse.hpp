@@ -59,6 +59,7 @@ struct AnalysisProgress {
   // The part of the run asked for with reanalyse().
   int again_total = 0, again_done = 0;
   int again_updated = 0, again_locked = 0, again_playing = 0, again_failed = 0;  // of again_done
+  int again_left = 0;  // at the end of a run: asked for, and not analysed (quit, stopped, or gone from the library)
 };
 
 class AutoAnalyser {
@@ -86,10 +87,11 @@ class AutoAnalyser {
   void enqueue_unanalysed();
   // Analyse these tracks again, whatever they hold, behind the explicit adds already waiting; the setting that switches
   // the queue off does not apply. A locked grid and a track on a playing deck are skipped; cues, a key and a loudness
-  // that are stored stay. Any thread.
+  // that are stored stay. A track that is being analysed for the first time right now is done again afterwards. Any thread.
   void reanalyse(const std::vector<std::int64_t>& track_ids);
-  // Drops what reanalyse() queued; a track in flight is not stored. What is finished stays. Any thread.
-  void cancel_reanalyse();
+  // Drops what reanalyse() queued; a track in flight is not stored. What is finished stays. Returns how many waiting
+  // tracks were dropped. Any thread.
+  int cancel_reanalyse();
   // The deck-load path is analysing this track itself: the queue will not decode it, it only adds the cue suggestions
   // afterwards. Never waits. Returns true when the worker has the track in flight right now.
   bool deck_took(std::int64_t track_id);
@@ -99,7 +101,9 @@ class AutoAnalyser {
   bool idle() const;  // nothing queued, nothing in flight, no scan pending
   // Waits (steady clock) until idle; false on timeout. For tests and shutdown.
   bool wait_idle(std::chrono::milliseconds timeout) const;
-  void stop();  // idempotent; the destructor calls it. Waits for the track in flight (it cannot be interrupted).
+  // Idempotent; the destructor calls it. Waits for the track in flight (it cannot be interrupted), and reports the end
+  // of an analyse-again run that it cuts short.
+  void stop();
 
  private:
   void run(int worker);
@@ -128,6 +132,8 @@ class AutoAnalyser {
   std::atomic<int> decodes_{0};
   std::map<std::int64_t, int> deferred_;
   std::map<std::int64_t, bool> again_;  // asked for with reanalyse(); true: the queue entry exists only for that
+  std::set<std::int64_t> again_later_;  // asked for while its first analysis was in flight: queued again after it
+  int again_dropped_ = 0;               // dropped by cancel_reanalyse() in this run
   std::uint64_t cancel_gen_ = 0;
   int again_total_ = 0, again_done_ = 0, again_updated_ = 0, again_locked_ = 0, again_playing_ = 0, again_failed_ = 0;
   int done_ = 0, total_ = 0, failed_count_ = 0, ok_count_ = 0;

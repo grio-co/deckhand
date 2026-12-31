@@ -645,7 +645,7 @@ void App::reanalyse(Library& lib, int deck, std::int64_t track_id) {
     set_status(T("grid.locked_note"));
     return;
   }
-  const TrackAnalysis an = analyse_track(*audio);
+  const TrackAnalysis an = analyse_track(*audio, analysis_options(lib, track_id));
   const AnalysisState st = store_analysis(lib, track_id, an, false, true);
   if (!an.has_grid) {
     show_stored_grid(lib, deck, track_id);  // the phrases may be new

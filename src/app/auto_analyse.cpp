@@ -97,12 +97,22 @@ void AutoAnalyser::stop() {
     queue_.clear();
     queued_.clear();
     again_.clear();
+    again_later_.clear();
     fresh_ = 0;
   }
   cv_.notify_all();
   idle_cv_.notify_all();
   for (std::thread& w : workers_)
     if (w.joinable()) w.join();
+  AnalysisProgress end;  // the workers may have left without telling the end of an analyse-again run
+  {
+    std::lock_guard<std::mutex> lock(m_);
+    if (again_total_ == 0) return;
+    counts(end);
+    reset_counts();
+    busy_ = false;
+  }
+  if (hooks_.progress) hooks_.progress(end);
 }
 
 void AutoAnalyser::enqueue(std::int64_t id) {
@@ -125,8 +135,15 @@ void AutoAnalyser::reanalyse(const std::vector<std::int64_t>& ids) {
   {
     std::lock_guard<std::mutex> lock(m_);
     if (quit_) return;
+    again_dropped_ = 0;
     for (const std::int64_t id : ids) {
-      if (id <= 0 || active_.count(id) || again_.count(id)) continue;
+      if (id <= 0 || again_.count(id)) continue;
+      if (active_.count(id)) {  // its first analysis is in flight
+        again_later_.insert(id);
+        again_.emplace(id, true);
+        ++again_total_;
+        continue;
+      }
       const bool own = queued_.count(id) == 0;
       failed_.erase(id);
       again_.emplace(id, own);
@@ -143,17 +160,19 @@ void AutoAnalyser::reanalyse(const std::vector<std::int64_t>& ids) {
   cv_.notify_all();
 }
 
-void AutoAnalyser::cancel_reanalyse() {
+int AutoAnalyser::cancel_reanalyse() {
+  int dropped = 0;
   {
     std::lock_guard<std::mutex> lock(m_);
     ++cancel_gen_;
     for (auto it = again_.begin(); it != again_.end();) {
       const std::int64_t id = it->first;
-      if (active_.count(id)) {  // in flight: the worker sees the generation and stores nothing
+      const bool later = again_later_.count(id) != 0;  // what is queued or in flight is the first analysis: it stays
+      if (!later && active_.count(id)) {  // in flight: the worker sees the generation and stores nothing
         ++it;
         continue;
       }
-      if (it->second) {
+      if (!later && it->second) {
         const auto at = std::find(queue_.begin(), queue_.end(), id);
         if (at != queue_.end()) {
           if (static_cast<std::size_t>(at - queue_.begin()) < fresh_) --fresh_;
@@ -163,8 +182,11 @@ void AutoAnalyser::cancel_reanalyse() {
         }
       }
       --again_total_;
+      ++again_dropped_;
+      ++dropped;
       it = again_.erase(it);
     }
+    again_later_.clear();
     if (queue_.empty() && active_.empty() && !scan_requested_ && !scanning_ && !reporting_) {  // no worker is left to end the run
       reset_counts();
       busy_ = false;
@@ -172,6 +194,7 @@ void AutoAnalyser::cancel_reanalyse() {
   }
   cv_.notify_all();
   idle_cv_.notify_all();
+  return dropped;
 }
 
 void AutoAnalyser::counts(AnalysisProgress& p) const {
@@ -186,11 +209,12 @@ void AutoAnalyser::counts(AnalysisProgress& p) const {
   p.again_locked = again_locked_;
   p.again_playing = again_playing_;
   p.again_failed = again_failed_;
+  p.again_left = again_total_ - again_updated_ - again_locked_ - again_playing_ - again_failed_ + again_dropped_;
 }
 
 void AutoAnalyser::reset_counts() {
   total_ = done_ = failed_count_ = ok_count_ = 0;
-  again_total_ = again_done_ = again_updated_ = again_locked_ = again_playing_ = again_failed_ = 0;
+  again_total_ = again_done_ = again_updated_ = again_locked_ = again_playing_ = again_failed_ = again_dropped_ = 0;
 }
 
 bool AutoAnalyser::playing_holds(std::int64_t id) {
@@ -222,7 +246,7 @@ void AutoAnalyser::process_again(Library& lib, std::int64_t id, bool& ok, bool& 
   TrackAnalysis a;
   if (audio) {
     if (quit_) return;
-    a = analyse_track(*audio);
+    a = analyse_track(*audio, analysis_options(lib, id));
     ++decodes_;
     if (!a.has_grid) error = "no beat grid found";
   }
@@ -326,7 +350,7 @@ void AutoAnalyser::process(Library& lib, std::int64_t id, bool& ok) {
       return;
     }
     if (quit_) return;
-    const TrackAnalysis a = analyse_track(*audio);
+    const TrackAnalysis a = analyse_track(*audio, analysis_options(lib, id));
     ++decodes_;
     {
       std::lock_guard<std::mutex> store(store_m_);
@@ -414,12 +438,12 @@ void AutoAnalyser::run(int worker) {
     bool ok = false;
     bool ran = false;
     bool skipped = false;
+    bool again = false;
     if (id != 0) {
       try {
-        bool again;
         {
           std::lock_guard<std::mutex> lock(m_);
-          again = again_.count(id) != 0;
+          again = again_.count(id) != 0 && again_later_.count(id) == 0;
         }
         if (!again && lib->setting(kSetting, "1") == "0") {  // switched off: forget the queue, but not what reanalyse() asked for
           std::lock_guard<std::mutex> lock(m_);
@@ -473,6 +497,7 @@ void AutoAnalyser::run(int worker) {
         std::lock_guard<std::mutex> lock(m_);
         failed_.insert(id);
         ++failed_count_;
+        if (again) ++again_failed_;
       }
       if (ran && !ok && !skipped && hooks_.done) {
         std::lock_guard<std::mutex> hooks(hooks_m_);
@@ -486,7 +511,15 @@ void AutoAnalyser::run(int worker) {
       if (id != 0 && ran) {
         ++done_;
         if (ok) ++ok_count_;
-        if (again_.erase(id)) ++again_done_;
+      }
+      if (id != 0 && again_later_.erase(id)) {  // asked for during its first analysis: now do it again
+        if (!quit_) {
+          queue_.push_back(id);
+          queued_.insert(id);
+          ++total_;
+        }
+      } else if (id != 0 && ran && again_.erase(id)) {
+        ++again_done_;
       }
       active_.erase(id);
       if (current_ == id) {
