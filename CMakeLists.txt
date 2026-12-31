@@ -103,8 +103,8 @@ if(NOT DECKHAND_SYSTEM_SQLITE)
     if(APPLE)
       # CommonCrypto (part of the OS): the database needs no OpenSSL, on iOS as well as macOS.
       target_compile_definitions(dh_sqlcipher PRIVATE SQLCIPHER_CRYPTO_CC)
-      target_link_libraries(dh_sqlcipher PUBLIC "-framework Security")
-      set(_dh_sqlite_link " -framework Security")
+      target_link_libraries(dh_sqlcipher PUBLIC "-framework Security" "-framework CoreFoundation")
+      set(_dh_sqlite_link " -framework Security -framework CoreFoundation")
     else()
       # OpenSSL's libcrypto, the library the API server and sync encryption already use.
       if(WIN32)
@@ -210,7 +210,7 @@ dh_lib(i18n      DEPS core log)
 dh_lib(library   DEPS core log sqlite)
 target_include_directories(dh_library PRIVATE ${CMAKE_BINARY_DIR}/gen)
 dh_lib(import    DEPS core log library)
-dh_lib(export    DEPS core log)
+dh_lib(export    DEPS core log sqlite)
 dh_lib(analysis  DEPS core log)
 dh_lib(capture   DEPS core log analysis)
 # Video decks (src/video, docs/VIDEO.md): decode video files and stills, mix them on the CPU, follow the audio decks. macOS decodes with
@@ -657,6 +657,10 @@ if(TARGET test_seq_app)
 endif()
 if(TARGET test_keymap)
   target_link_libraries(test_keymap dh_app)
+endif()
+if(TARGET test_local_sync)  # needs only the library and this one application source
+  target_sources(test_local_sync PRIVATE src/app/local_sync.cpp)
+  target_include_directories(test_local_sync PRIVATE src/app/include)
 endif()
 # The queue and automix tests compile the application-layer sources directly (they need only library + audio), so they do
 # not depend on the whole dh_app (stems, UI).

@@ -59,7 +59,21 @@ App::App(const dh_platform& platform, const dh_config& config)
   log::set_file(data_dir_ + "/deckhand.log");
   DH_LOG(Info, "DeckHand starting; data in %s", data_dir_.c_str());
 
-  lib_ = std::make_unique<Library>(data_dir_ + "/library.db");
+  const std::string db_path = data_dir_ + "/library.db";
+  std::string restore_status;  // the key of the line to show once the language is loaded
+  try {
+    if (!apply_pending_restore(db_path).empty()) restore_status = "backup.restored";
+  } catch (const std::exception& e) {
+    DH_LOG(Error, "the library was not restored: %s", e.what());
+    restore_status = "backup.restore_failed";
+  }
+  try {
+    lib_ = std::make_unique<Library>(db_path);
+  } catch (const std::exception& e) {
+    const std::vector<LibraryBackup> copies = library_backups(db_path);
+    if (copies.empty()) throw;
+    throw std::runtime_error(std::string(e.what()) + " (to restore the newest copy, run: deckhandctl restore \"" + copies.front().path + "\")");
+  }
 
   if (!resource_dir_.empty()) {
     i18n_.load_builtin(resource_dir_ + "/lang/en.dhlang");
@@ -110,6 +124,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   sync_tagger();
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
+  local_start();
   control_ = std::thread([this] { control_main(); });
   vocals_thread_ = std::thread([this] { vocals_main(); });
   if (remote_ && remote_->attached_existing()) {
@@ -180,6 +195,8 @@ App::App(const dh_platform& platform, const dh_config& config)
     post(j);
   }
   request_scan({});  // watched music folders: add what appeared since the last run
+  if (!restore_status.empty()) set_status(T(restore_status));
+  start_backup_job(true, false);  // check the library and take the day's copy, off the UI thread
   pads_load_config(*lib_);
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
   if (lib_->track_count() == 0 && import_v6_available() && std::filesystem::exists(source_db()) &&
@@ -203,6 +220,7 @@ App::~App() {
   vocals_cv_.notify_all();
   if (vocals_thread_.joinable()) vocals_thread_.join();
   if (loader_.joinable()) loader_.join();
+  local_stop();
   if (control_.joinable()) control_.join();
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
@@ -691,6 +709,7 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     }
     case Job::ScanFolder: scan_job(lib); break;
+    case Job::ImportForeign: foreign_import_job(lib, j); break;
     case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
@@ -772,6 +791,8 @@ void App::run_job(Library& lib, const Job& j) {
       UsbExportRequest req;
       req.destination = j.path;
       const ApiExportRequest* ar = j.export_req.get();
+      req.keep_existing = !ar && lib.setting("export.keep_existing", "1") == "1";  // the API and CLI replace, as before
+      if (!ar) req.onelibrary_key_file = onelibrary_key_file(data_dir_);
       req.convert_incompatible = j.flag || (ar && ar->convert_incompatible) || lib.setting("export.convert_incompatible") == "1";
       const std::string profile = ar && !ar->player_profile.empty() ? ar->player_profile : j.text;
       req.player_profile = profile.empty() ? lib.setting("export.player_profile") : profile;
@@ -1665,6 +1686,7 @@ void App::refresh_pane_rows() {
     rows_.set(lib_.get(), std::move(ids));
   }
   exists_.clear();
+  local_refresh_marks();
   sel_ = rows_.empty() ? 0 : std::clamp(sel_, 0, static_cast<int>(rows_.size()) - 1);
   {
     std::set<int> keep;  // the selection survives a refresh as far as it still fits

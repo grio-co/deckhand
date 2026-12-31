@@ -5,6 +5,7 @@
 #include "app_impl.hpp"
 
 #include "deckhand/app/cue_suggest.hpp"
+#include "deckhand/app/local_sync.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -194,6 +195,27 @@ void App::track_menu(std::int64_t track_id) {
   items.push_back({T("menu.detect_cues"), cues(false), false, true});
   items.push_back({T("menu.redo_cues"), cues(true)});
   items.push_back({T("menu.stems"), ui("ui.separate_stems")});
+  {  // files that are not on this computer, and copies that can go back to their original
+    std::vector<std::int64_t> remote, linked;
+    for (const std::int64_t id : ids) {
+      const auto row = lib_->track(id);
+      if (!row) continue;
+      if (track_remote(*row)) remote.push_back(id);
+      else if (local_sync::is_linked(*lib_, id)) linked.push_back(id);
+    }
+    if (!remote.empty()) items.push_back({T("menu.local_copy"), [this, remote] { request_local(remote); }, false, true});
+    if (!linked.empty())
+      items.push_back({T("menu.local_restore"), [this, linked] {
+                         int back = 0, kept = 0;
+                         for (const std::int64_t id : linked) (local_sync::restore_origin(*lib_, id, true).ok() ? back : kept)++;
+                         rows_dirty_ = true;
+                         set_status(T("status.local_released", {{"count", back}, {"kept", kept}}));
+                       }, false, remote.empty()});
+    if (ids.size() == 1) {
+      const std::string origin = local_sync::origin_of(*lib_, ids[0]);
+      if (!origin.empty()) items.push_back({T("menu.local_from", {{"path", origin}}), nullptr});
+    }
+  }
   for (int d = 0; d < kMaxDecks; ++d) {
     if (!views_[d].loaded || views_[d].track_id != track_id) continue;
     items.push_back({T("menu.analyse"), [this, d] {
@@ -221,6 +243,23 @@ void App::tree_menu(int index) {
   if (editable) {
     items.push_back({T("menu.rename"), act("playlist_rename"), false, true});
     items.push_back({T("menu.delete"), act("playlist_delete")});
+  }
+  if (kind == TreeItem::Playlist || kind == TreeItem::Folder) {  // its files that are not on this computer
+    const std::int64_t id = tree_[static_cast<std::size_t>(index)].id;
+    const bool folder = kind == TreeItem::Folder;
+    const std::vector<std::int64_t> kept = local_sync::kept_playlists(*lib_);
+    const bool keep = std::find(kept.begin(), kept.end(), id) != kept.end();
+    items.push_back({T("menu.local_list"), [this, id, folder] {
+                       std::lock_guard<std::mutex> lock(browse_mutex_);
+                       request_local_list(id, folder);
+                     }, false, true});
+    items.push_back({T("menu.local_keep"), [this, id, folder, keep] {
+                       local_sync::set_kept(*lib_, id, !keep);
+                       if (!keep) {
+                         std::lock_guard<std::mutex> lock(browse_mutex_);
+                         request_local_list(id, folder);
+                       }
+                     }, keep});
   }
   open_menu(std::move(items));
 }

@@ -577,11 +577,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     self.shell = shell
-    // The "DeckHand" menu holds what the row of buttons at the top of the window used to: the core leaves the row out.
+    // The "Controls" menu holds what the row of buttons at the top of the window used to: the core leaves the row out.
+    // (Inside a host application the same menu is called "DeckHand"; here the application menu already has that name.)
     if let core = shell.core, let main = NSApp.mainMenu {
       let menu = DeckHandMenu(core: core)
       deckHandMenu = menu
-      main.insertItem(menu.makeItem(), at: min(1, main.items.count))
+      main.insertItem(menu.makeItem(title: "Controls"), at: min(1, main.items.count))
     }
     // Optional: DeckHand --deck-a <file> --deck-b <file> loads tracks at launch (once the first frame is up).
     let args = CommandLine.arguments

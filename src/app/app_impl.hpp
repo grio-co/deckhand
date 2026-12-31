@@ -25,6 +25,7 @@
 
 #include "browser_layouts.hpp"
 #include "confirm_dialog.hpp"
+#include "deckhand/library/backup.hpp"
 #include "cue_follow_confirm.hpp"
 #include "export_report.hpp"
 #include "shared_playlist_ui.hpp"
@@ -151,7 +152,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -781,6 +782,27 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_browser_settings();
   std::vector<std::int64_t> selected_ids();                 // browse_mutex_ held
   bool file_missing(const TrackRow& t);                     // cached per refresh
+  // Files that are not on this computer (app_local.cpp).
+  std::string local_folder(Library& lib);  // setting local.folder, else Music/DeckHand/Local in the home folder
+  void local_start();
+  void local_stop();
+  void local_main();                                         // the worker
+  std::vector<TrackRow> local_candidates(Library& lib);
+  void request_local(const std::vector<std::int64_t>& ids);  // any thread
+  void request_local_list(std::int64_t id, bool folder);
+  bool track_remote(const TrackRow& t);                      // cached per refresh
+  void local_refresh_marks();
+  void draw_remote_mark(float x, float y, Color c);
+  void draw_local_settings(float x, float& y, float rw);
+  std::thread local_thread_;
+  std::mutex local_mu_;
+  std::condition_variable local_cv_;
+  std::deque<std::int64_t> local_queue_;     // local_mu_
+  std::set<std::int64_t> local_failed_;      // local_mu_: not retried by the automatic step
+  bool local_manual_ = false;                // local_mu_: the queue holds something asked for by hand
+  std::atomic<int> local_left_{0};
+  std::map<std::string, bool> remote_dir_;   // per directory, cleared on refresh
+  std::set<std::int64_t> remote_lists_;      // playlists that hold a file that is not here
   bool compat_reference(double& bpm, std::string& key);     // the track the compatible filter is about
   void drop_rows_on_playlist(std::int64_t playlist_id);     // browse_mutex_ held
   void playlist_action(const std::string& which);
@@ -909,6 +931,14 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_setting(const std::string& key, const std::string& value) { lib_->set_setting(key, value); }
   bool field_key(dh_key key);
   void draw_sync_section(float x, float& y, float rw);
+  void draw_backup_section(float x, float& y, float rw);
+  // ---- libraries of other DJ software (app_foreign.cpp)
+  void draw_foreign_section(float x, float& y, float rw);
+  void foreign_import_job(Library& lib, const Job& j);
+  struct ForeignFound {
+    bool looked = false;
+    std::string traktor, serato;  // the collection file and the folder found in the usual places ("" = none)
+  } foreign_;
   void draw_microphone_section(float x, float& y, float rw);
   void draw_controller_section(float x, float& y, float rw);
   bool choose_folder(const std::string& title, std::string& out);
@@ -1202,6 +1232,17 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<HistRow> hist_cache_;
   bool trash_dirty_ = true;
   std::future<RelocateReport> loc_future_;
+
+  // ---- library backups (app_backup.cpp)
+  struct BackupList {
+    std::vector<LibraryBackup> copies;
+    std::string pending;  // the copy to be restored at the next start
+  };
+  void start_backup_job(bool startup, bool manual);
+  void take_backup_list();
+  std::future<BackupList> backup_future_;  // joins on destruction
+  BackupList backups_;
+  bool backups_loaded_ = false;
   std::atomic<bool> loc_cancel_{false};
 
   // ---- track preparation state
