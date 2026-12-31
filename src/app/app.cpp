@@ -110,6 +110,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   sync_tagger();
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
+  local_start();
   control_ = std::thread([this] { control_main(); });
   vocals_thread_ = std::thread([this] { vocals_main(); });
   if (remote_ && remote_->attached_existing()) {
@@ -202,6 +203,7 @@ App::~App() {
   vocals_cv_.notify_all();
   if (vocals_thread_.joinable()) vocals_thread_.join();
   if (loader_.joinable()) loader_.join();
+  local_stop();
   if (control_.joinable()) control_.join();
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
@@ -1655,6 +1657,7 @@ void App::refresh_pane_rows() {
     rows_.set(lib_.get(), std::move(ids));
   }
   exists_.clear();
+  local_refresh_marks();
   sel_ = rows_.empty() ? 0 : std::clamp(sel_, 0, static_cast<int>(rows_.size()) - 1);
   {
     std::set<int> keep;  // the selection survives a refresh as far as it still fits

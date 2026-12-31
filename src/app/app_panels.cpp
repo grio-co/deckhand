@@ -186,7 +186,7 @@ void App::open_panel(Panel p) {
                                                                           {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
-                                                                          {"sync.allow_unencrypted_audio", "0"}})
+                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}})
         sv_[kv.first] = lib_->setting(kv.first, kv.second);
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
@@ -705,6 +705,7 @@ void App::draw_settings(const Rect& m) {
   if (settings_tab_ == 2) draw_metadata_section(x, y, rw);
   if (settings_tab_ == 4) draw_video_section(x, y, rw);
   if (settings_tab_ == 2) draw_sync_section(x, y, rw);
+  if (settings_tab_ == 2) draw_local_settings(x, y, rw);
   if (settings_tab_ == 5) draw_ai_section(x, y, rw);
 
   if (settings_tab_ == 2) {

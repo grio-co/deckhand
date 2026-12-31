@@ -781,6 +781,27 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void save_browser_settings();
   std::vector<std::int64_t> selected_ids();                 // browse_mutex_ held
   bool file_missing(const TrackRow& t);                     // cached per refresh
+  // Files that are not on this computer (app_local.cpp).
+  std::string local_folder(Library& lib);  // setting local.folder, else Music/DeckHand/Local in the home folder
+  void local_start();
+  void local_stop();
+  void local_main();                                         // the worker
+  std::vector<TrackRow> local_candidates(Library& lib);
+  void request_local(const std::vector<std::int64_t>& ids);  // any thread
+  void request_local_list(std::int64_t id, bool folder);
+  bool track_remote(const TrackRow& t);                      // cached per refresh
+  void local_refresh_marks();
+  void draw_remote_mark(float x, float y, Color c);
+  void draw_local_settings(float x, float& y, float rw);
+  std::thread local_thread_;
+  std::mutex local_mu_;
+  std::condition_variable local_cv_;
+  std::deque<std::int64_t> local_queue_;     // local_mu_
+  std::set<std::int64_t> local_failed_;      // local_mu_: not retried by the automatic step
+  bool local_manual_ = false;                // local_mu_: the queue holds something asked for by hand
+  std::atomic<int> local_left_{0};
+  std::map<std::string, bool> remote_dir_;   // per directory, cleared on refresh
+  std::set<std::int64_t> remote_lists_;      // playlists that hold a file that is not here
   bool compat_reference(double& bpm, std::string& key);     // the track the compatible filter is about
   void drop_rows_on_playlist(std::int64_t playlist_id);     // browse_mutex_ held
   void playlist_action(const std::string& which);

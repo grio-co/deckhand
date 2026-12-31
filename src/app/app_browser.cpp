@@ -298,6 +298,10 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
         dl_.text(row.x + 6 + 9.0f * static_cast<float>(di), ty + 1, deck_letter(di), 10, deck_color(di), Align::Left, 0, 1);
     }
     if (missing) dl_.text(row.x + badge - 12, ty, "!", 12, th.warn, Align::Left, 0, 1);
+    else if (track_remote(t)) {  // plays from a share or an external drive
+      draw_remote_mark(row.x + badge - 14, ty, th.accent);
+      tip({row.x + badge - 16, row.y, 16, row.h}, T("local.tip_remote"));
+    }
     bool cell_click = false;  // a click that belongs to a cell (rating, colour) does not select the row
     for (std::size_t c = 0; c < cols.size(); ++c) {
       const std::string id = cols[c].def->id;

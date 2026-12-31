@@ -658,6 +658,10 @@ endif()
 if(TARGET test_keymap)
   target_link_libraries(test_keymap dh_app)
 endif()
+if(TARGET test_local_sync)  # needs only the library and this one application source
+  target_sources(test_local_sync PRIVATE src/app/local_sync.cpp)
+  target_include_directories(test_local_sync PRIVATE src/app/include)
+endif()
 # The queue and automix tests compile the application-layer sources directly (they need only library + audio), so they do
 # not depend on the whole dh_app (stems, UI).
 foreach(t test_queue test_automix test_cue_suggest test_prep_mode test_suggest test_auto_analyse test_autodj)
