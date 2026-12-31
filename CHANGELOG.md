@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
 - Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
 - Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
+- Re-exporting skips unchanged analysis files and no longer adds duplicate converted files.
+- Separating stems for a whole folder no longer freezes the screen.
 - A pulled export drive is named in the error; damaged video and stem files are handled; recording keeps its last moment.
 
 ### Added
