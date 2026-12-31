@@ -5,7 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
+  playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
+  playing deck. Cues, keys and loudness stay.
+
 ### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
+- Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
+  memory sticks and cards, and discs do.
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
 - Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
 - Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
@@ -35,6 +43,19 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
+- Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
+  pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
+  the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
+- The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
+  turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
+- Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
+  the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
+  MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;
+  the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
+  "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
+  a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
@@ -157,6 +178,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- Beat grid on steady-tempo tracks: in breakdowns and syncopated parts the detector moved onto off-beat hits (up to
+  half a beat away) and read that as tempo changes, so one track could come out as a dozen sections at made-up tempos
+  and the grid on the deck waveform did not sit on the beats. When one tempo holds from start to end, the whole track
+  now gets one grid at that tempo, placed on the attack of the beats. Drifting tempo, tempo changes and half-beat
+  edits are followed as before. Tracks analysed earlier keep their stored grid: load the track on a deck, right-click
+  its waveform and choose "Analyse again" (the grid must not be locked).
 - The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
 - The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
 - The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.

@@ -28,7 +28,8 @@ struct Head {
 bool parse_head(const std::string& raw, Head* out);
 // Decodes a complete chunked body. False when malformed or longer than `cap`; *complete tells whether the last chunk was seen.
 bool decode_chunked(const std::string& in, std::string* out, std::size_t cap, bool* complete);
-// Absolute https URL on the same host that `location` points to, or "" (other host, other scheme, malformed).
-std::string resolve_redirect(const Url& base, const std::string& location);
+// Absolute https URL that `location` points to, or "" (other scheme, malformed, or a host that is neither the same one nor
+// one of `also` or a sub-domain of one).
+std::string resolve_redirect(const Url& base, const std::string& location, const std::vector<std::string>& also = {});
 
 }  // namespace deckhand::metadata::http

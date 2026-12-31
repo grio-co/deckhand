@@ -230,10 +230,10 @@ void App::draw_tools(const Rect& m) {
         }
         cy += row_h;
       }
-      for (const StemLocalModel& m : tools_local_models_) {
-        two_lines(m.name, m.file_present ? T("tools.own_model", {{"licence", m.licence}}) : T("tools.own_model_no_file"));
-        source_button(m.source_url);
-        if (m.file_present) use_button(m.id);
+      for (const StemLocalModel& own : tools_local_models_) {
+        two_lines(own.name, own.file_present ? T("tools.own_model", {{"licence", own.licence}}) : T("tools.own_model_no_file"));
+        source_button(own.source_url);
+        if (own.file_present) use_button(own.id);
         cy += row_h;
       }
       for (const std::string& problem : tools_model_problems_) {

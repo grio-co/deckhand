@@ -7,6 +7,9 @@
 // looked up on the same worker, a few at a time, whenever no lookup the user asked for is waiting. A match of at least
 // metadata::kAutoApplyConfidence fills the track's empty fields at once (a journal batch per slice, source "metadata"); a weaker
 // one is kept in the review list. Answers the background tagger already stored (docs/TAGGER.md) are used before any request.
+//
+// Covers (metadata/cover.hpp): a track whose proposals were applied, by hand or by the automatic fill, is queued for the front
+// cover of its release. The same worker fetches it when nothing else waits, and writes it into an MP3 that has no picture.
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -18,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "deckhand/metadata/cover.hpp"
 #include "deckhand/metadata/metadata.hpp"
 
 namespace deckhand {
@@ -38,6 +42,10 @@ class MetadataJob {
     bool acoustid_key = false;  // ... and an application key is set
     std::size_t auto_waiting = 0;  // tracks queued for the automatic fill
     std::size_t auto_filled = 0;   // fields the automatic fill wrote since the start
+    bool covers_on = false;        // covers are fetched for matched tracks (and the lookup itself is on)
+    bool covers_embed = false;     // ... and written into MP3s that have no picture
+    std::size_t covers_waiting = 0;
+    std::size_t covers_written = 0;  // covers written into files since the start
     std::uint64_t changes = 0;     // moves whenever the automatic fill changed the library: the browser reloads then
   };
   struct Row {                  // one proposal with the review state
@@ -50,6 +58,7 @@ class MetadataJob {
     metadata::Status status = metadata::Status::Skipped;
     std::string message, matched;
     double confidence = 0;
+    std::string release_id;     // of the matched release ("" = none): what its cover is asked by
     std::vector<Row> rows;
   };
 
@@ -67,6 +76,10 @@ class MetadataJob {
   void set_acoustid_key(const std::string& key);
   // <data>/tagger: where the background tagger keeps its answers. "" (the default) = none are used.
   void set_tagger_dir(const std::string& dir);
+  void set_covers_enabled(bool on);
+  void set_covers_embed(bool on);
+  // <data>/covers: where covers are kept. "" (the default) = none are fetched or written.
+  void set_covers_dir(const std::string& dir);
   // Queues tracks for the automatic fill. Dropped by the worker when the opt-ins are off.
   void enqueue_auto(const std::vector<std::int64_t>& track_ids);
   std::uint64_t changes() const { return changes_; }            // see Status::changes; cheap enough for every frame
@@ -96,6 +109,11 @@ class MetadataJob {
   void work();
   void run(std::vector<std::int64_t> ids, metadata::FillOptions o);
   void auto_slice(const std::vector<std::int64_t>& ids);
+  struct CoverWork {
+    std::int64_t track_id = 0;
+    std::string release_id;
+  };
+  void cover_one(const CoverWork& w);
   metadata::Service service();  // lib_m_ held
   void read_flags();            // lib_m_ held
   std::string db_path_;
@@ -111,7 +129,12 @@ class MetadataJob {
   bool working_ = false;                              // the worker thread is alive (guarded by m_)
   std::optional<Request> request_;                    // guarded by m_
   std::vector<std::int64_t> auto_queue_;              // guarded by m_
+  std::vector<CoverWork> cover_queue_;                // guarded by m_
   std::size_t auto_filled_ = 0;
+  std::atomic<std::size_t> covers_written_{0};
+  std::atomic<bool> covers_on_{false}, covers_embed_{false};
+  std::string covers_dir_;                            // guarded by m_
+  std::shared_ptr<metadata::RateLimitedClient> cover_http_;  // the worker's
   std::atomic<std::uint64_t> changes_{0}, settings_{0};
   std::atomic<bool> auto_on_{false}, acoustid_on_{false}, acoustid_key_{false};  // last read values, for status()
   std::string tagger_dir_, fpcalc_;

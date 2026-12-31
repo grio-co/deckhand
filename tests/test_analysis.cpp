@@ -493,6 +493,36 @@ Pcm render_beats(const std::vector<double>& beats, double seconds, bool groove, 
   return p;
 }
 
+// A produced track at one tempo whose middle and late parts have no four-on-the-floor kick to follow: stabs on the
+// off-beat and between the beats are the loudest hits there. The tracker moves onto them; the grid must not.
+void test_steady_through_syncopation() {
+  const double bpm = 128.0, T = 60.0 / bpm, offset = 0.248, seconds = 240.0;
+  Pcm p(seconds);
+  for (int k = 0; offset + k * T < seconds - 0.5; ++k) {
+    const double t = offset + k * T;
+    const int section = (k / 32) % 4;
+    if (section == 0 || section == 2) {
+      add_kick(p, t, 1.0f);
+      add_hat(p, t + T / 2, 0.5f);
+    } else if (section == 1) {  // off-beat bass stabs, no kick
+      add_click(p, t + T / 2, 0.8f);
+      add_note(p, t + T / 2, 0.15, 55.0, 0.6f, 3);
+    } else {  // syncopated stabs ahead of the beat over a quiet kick
+      add_kick(p, t, 0.25f);
+      add_click(p, t + T * 0.68, 0.9f);
+      add_snare(p, t + T * 0.68, 0.6f);
+    }
+  }
+  const BeatGrid g = analyse_beats(p.d.data(), p.frames, kRate);
+  CHECK(g.ok);
+  double worst = 0;
+  for (double b : g.beats_ms) worst = std::max(worst, phase_err_ms(b, T * 1000.0, offset * 1000.0));
+  std::printf("  syncopated 128: sections=%zu bpm=%.3f worst=%.1f ms\n", g.sections.size(), g.bpm, worst);
+  CHECK(g.sections.size() == 1);
+  CHECK(std::fabs(g.bpm - bpm) < 0.005);
+  CHECK(worst < 8.0);
+}
+
 void run_fluid(const char* name, const std::vector<double>& beats, double seconds, bool fluid_opt, bool expect_steady,
                double max_bound, std::size_t min_sections, std::size_t max_sections, bool check) {
   Pcm p = render_beats(beats, seconds, true, 4242);
@@ -1234,6 +1264,8 @@ int main() {
   test_fluid(true);
   std::printf("tempo change\n");
   test_tempo_change();
+  std::printf("steady through syncopation\n");
+  test_steady_through_syncopation();
   std::printf("key\n");
   for (int tonic : {0, 6, 8, 10}) test_key_progression(tonic, false);
   for (int tonic : {9, 4, 1, 3}) test_key_progression(tonic, true);

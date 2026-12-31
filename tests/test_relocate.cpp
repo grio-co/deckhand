@@ -244,6 +244,16 @@ int main() {
     lib.upsert_track(away);
     put(to / "x.mp3", "X");
     CHECK(!lib.adopt_moved_file((to / "x.mp3").string(), 1000));
+    // a file changed where it lies (a cover written into its tags) gets a new fingerprint the next time it is seen,
+    // so it is still recognised after a later move
+    put(from / "grown.mp3", "GROWN");
+    const auto grown = add(lib, from / "grown.mp3", "Grown");
+    lib.record_fingerprint(grown);
+    put(from / "grown.mp3", "GROWN-with-a-cover");
+    lib.record_fingerprint(grown);
+    put(to / "grown-moved.mp3", "GROWN-with-a-cover");
+    fs::remove(from / "grown.mp3");
+    CHECK(lib.adopt_moved_file((to / "grown-moved.mp3").string(), 0) == grown);
   }
   {  // track overviews for the track list: stored, replaced, per track
     Library lib((dir / "ov.db").string());

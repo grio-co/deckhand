@@ -91,6 +91,10 @@ App::App(const dh_platform& platform, const dh_config& config)
   talk_depth_ = std::clamp(static_cast<float>(std::atof(lib_->setting("audio.mic_depth", "-12").c_str())), -24.0f, 0.0f);
   show_phrases_ = lib_->setting("ui.show_phrases", "1") != "0";
   tips_on_ = lib_->setting("ui.tips", "1") != "0";
+  {
+    const std::string art = lib_->setting("jog.art", "rotate");
+    jog_art_mode_ = art == "off" ? 0 : art == "static" ? 1 : 2;
+  }
   variant_ = lib_->setting("ui.layout", "main") == "four" ? "four" : "main";
   load_prep_settings();
   load_keymap();
@@ -122,6 +126,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
   meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  meta_->set_covers_dir(metadata::covers_dir(data_dir_));
   sync_tagger();
   apply_mixer_settings();
   // read before the control thread starts writing this run's record
@@ -825,6 +830,10 @@ void App::run_job(Library& lib, const Job& j) {
     case Job::Reanalyse: reanalyse(lib, j.deck, j.track_id); break;
     case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag, j.slot == 1); break;  // slot 1: redo
     case Job::SyncCues: sync_deck_cues(lib, j.track_id); break;
+    case Job::SyncGrid:
+      for (int d = 0; d < kMaxDecks; ++d)
+        if (!engine_->deck(d).playing) show_stored_grid(lib, d, j.track_id);
+      break;
     case Job::PreviewLoad: load_preview(lib, j.track_id, j.flag); break;
     case Job::Export: {
       {
@@ -1251,6 +1260,10 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   attach_stems(lib, deck, track_id);
   if (auto_separate(lib)) request_stems(lib, {track_id}, false);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  if (!info.art) {  // ... or the cover the metadata fill keeps for a file it could not, or may not, write one into
+    const std::string kept = metadata::Covers(metadata::covers_dir(data_dir_), nullptr).file_for_track(row->path);
+    if (!kept.empty()) info.art = load_picture_disc(kept);
+  }
   store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
