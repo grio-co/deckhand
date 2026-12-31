@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
+  playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
+  playing deck. Cues, keys and loudness stay.
+
 ### Fixed
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
@@ -141,6 +146,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- Beat grid on steady-tempo tracks: in breakdowns and syncopated parts the detector moved onto off-beat hits (up to
+  half a beat away) and read that as tempo changes, so one track could come out as a dozen sections at made-up tempos
+  and the grid on the deck waveform did not sit on the beats. When one tempo holds from start to end, the whole track
+  now gets one grid at that tempo, placed on the attack of the beats. Drifting tempo, tempo changes and half-beat
+  edits are followed as before. Tracks analysed earlier keep their stored grid: load the track on a deck, right-click
+  its waveform and choose "Analyse again" (the grid must not be locked).
 - The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
 - The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
 - The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.

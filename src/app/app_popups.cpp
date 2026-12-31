@@ -216,16 +216,17 @@ void App::track_menu(std::int64_t track_id) {
       if (!origin.empty()) items.push_back({T("menu.local_from", {{"path", origin}}), nullptr});
     }
   }
-  for (int d = 0; d < kMaxDecks; ++d) {
-    if (!views_[d].loaded || views_[d].track_id != track_id) continue;
-    items.push_back({T("menu.analyse"), [this, d] {
-                       PrepArgs a;
-                       std::string error;
-                       if (!prep(d, "grid.reanalyse", a, error) && !error.empty()) set_status(error);
-                     }});
-    break;
-  }
+  items.push_back({T("menu.analyse"), [this, ids] { reanalyse_tracks(ids); }});
+  add_analyse_stop(items);
   open_menu(std::move(items));
+}
+
+// While an "Analyse again" run is in progress, the menus that start one offer to stop it.
+void App::add_analyse_stop(std::vector<MenuItem>& items) {
+  if (!analyser_) return;
+  const AnalysisProgress p = analyser_->progress();
+  if (!p.active || p.again_done >= p.again_total) return;
+  items.push_back({T("menu.analyse_stop", {{"done", p.again_done}, {"total", p.again_total}}), [this] { cancel_reanalyse(); }});
 }
 
 // A row of the playlist tree (browse_mutex_ held by the caller; the row is the selected one by now).
@@ -260,6 +261,22 @@ void App::tree_menu(int index) {
                          request_local_list(id, folder);
                        }
                      }, keep});
+  }
+  if (editable || kind == TreeItem::Collection) {
+    const std::int64_t id = tree_[static_cast<std::size_t>(index)].id;
+    items.push_back({T("menu.analyse"), [this, kind, id] {
+                       std::vector<std::int64_t> ids;
+                       {
+                         std::lock_guard<std::mutex> lock(browse_mutex_);
+                         if (kind == TreeItem::Playlist) ids = lib_->playlist_track_ids(id);
+                         else if (kind == TreeItem::Folder) ids = lib_->folder_track_ids(id, "");
+                         else if (kind == TreeItem::Smart) ids = lib_->smart_track_ids(id);
+                         else
+                           for (const TrackRow& t : lib_->tracks(0, "")) ids.push_back(t.id);
+                       }
+                       reanalyse_tracks(ids);
+                     }, false, true});
+    add_analyse_stop(items);
   }
   open_menu(std::move(items));
 }

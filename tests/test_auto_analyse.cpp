@@ -3,6 +3,7 @@
 // catch-up, quitting while a track is in flight, the setting, and the reveal / burst logic of the browser.
 // No sound, no device: the audio is synthesised into WAV files here.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -379,6 +380,86 @@ void test_reveal_and_burst() {
   CHECK(b.note(110.0, true) == 1);  // a later drop starts a new count
 }
 
+// A track that looks analysed by an older version: a grid and a BPM that are wrong, loudness, a key and a hot cue.
+std::int64_t add_old(World& w, const std::string& title) {
+  const std::int64_t id = w.add(title, 24);
+  w.lib->replace_beatgrid(id, {{10.0, 99.0, 1}});
+  w.lib->set_bpm(id, 99.0);
+  w.lib->set_gain_db(id, -1.25);
+  w.lib->set_key(id, "7A");
+  w.lib->set_hot_cue(id, 2, 1234.0);
+  w.lib->set_hot_cue_style(id, 2, "mine", -1);
+  return id;
+}
+
+bool old_grid(Library& lib, std::int64_t id) {
+  const auto g = lib.beatgrid(id);
+  return g.size() == 1 && g[0].bpm == 99.0;
+}
+
+void test_reanalyse() {
+  std::printf("  analyse again: the grid is replaced; locked and playing tracks, cues, key and loudness are left alone\n");
+  World w("again");
+  const std::int64_t plain = add_old(w, "plain"), locked = add_old(w, "locked"), playing = add_old(w, "playing");
+  const std::int64_t gone = w.add("gone", 16, false);
+  w.lib->set_grid_locked(locked, true);
+  w.lib->set_setting("library.analyse_on_add", "0");  // does not apply to what the user asks for
+  HabitCache habit;
+  Recorder rec;
+  std::vector<std::int64_t> refreshed;
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.on_playing_deck = [playing](std::int64_t id) { return id == playing; };
+  h.reanalysed = [&refreshed](std::int64_t id) { refreshed.push_back(id); };
+  h.progress = [&end](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse({plain, locked, playing, gone, plain});
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  an.stop();
+  CHECK(end.again_total == 4 && end.again_done == 4);
+  CHECK(end.again_updated == 1 && end.again_locked == 1 && end.again_playing == 1 && end.again_failed == 1);
+  CHECK(refreshed == std::vector<std::int64_t>{plain});
+  Library lib(w.db());
+  CHECK(!old_grid(lib, plain));
+  CHECK(std::fabs(lib.track(plain)->bpm - 128.0) < 0.5);
+  CHECK(old_grid(lib, locked) && old_grid(lib, playing));
+  CHECK(lib.track(plain)->key == "7A");
+  CHECK(lib.gain_db(plain).value_or(0) == -1.25);
+  CHECK(lib.cues(plain).size() == 1 && lib.cues(plain)[0].label == "mine" && lib.cues(plain)[0].start_ms == 1234.0);
+}
+
+void test_cancel_reanalyse() {
+  std::printf("  stopping an analyse-again run: nothing more is stored, and the queue ends idle\n");
+  World w("again_stop");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 3; ++i) ids.push_back(add_old(w, "c" + std::to_string(i)));
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.on_playing_deck = [&](std::int64_t) {  // holds the worker on the first track until the run is stopped
+    in_hook = true;
+    while (!release) std::this_thread::yield();
+    return false;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse(ids);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  an.cancel_reanalyse();
+  release = true;
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  CHECK(!an.progress().active);
+  Library lib(w.db());
+  for (const std::int64_t id : ids) CHECK(old_grid(lib, id));
+  an.cancel_reanalyse();  // with nothing running
+  CHECK(an.idle());
+  an.stop();
+}
+
 }  // namespace
 
 void test_several_workers() {
@@ -414,6 +495,8 @@ void test_several_workers() {
 int main() {
   test_several_workers();
   test_reveal_and_burst();
+  test_reanalyse();
+  test_cancel_reanalyse();
   test_added_file_is_analysed();
   test_nothing_replaced();
   test_deck_load_during_queue();

@@ -782,6 +782,10 @@ void App::run_job(Library& lib, const Job& j) {
     case Job::Reanalyse: reanalyse(lib, j.deck, j.track_id); break;
     case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag, j.slot == 1); break;  // slot 1: redo
     case Job::SyncCues: sync_deck_cues(lib, j.track_id); break;
+    case Job::SyncGrid:
+      for (int d = 0; d < kMaxDecks; ++d)
+        if (!engine_->deck(d).playing) show_stored_grid(lib, d, j.track_id);
+      break;
     case Job::PreviewLoad: load_preview(lib, j.track_id, j.flag); break;
     case Job::Export: {
       {

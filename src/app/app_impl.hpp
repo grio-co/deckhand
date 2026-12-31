@@ -152,7 +152,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign, SyncGrid } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -711,6 +711,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void commit_mem(int deck, std::int64_t track_id, std::vector<MemCue> mem);
   void send_meta(int deck, std::int64_t track_id, const std::vector<GridSection>& grid, const std::vector<MemCue>& mem, double bpm);
   void reanalyse(Library& lib, int deck, std::int64_t track_id);
+  // The stored grid and phrases of `track_id` onto a deck that holds it (loader thread); the grid it had is undoable.
+  void show_stored_grid(Library& lib, int deck, std::int64_t track_id);
+  // "Analyse again" for many tracks, in the background queue (app_analyse.cpp). Any thread.
+  void reanalyse_tracks(const std::vector<std::int64_t>& ids);
+  void cancel_reanalyse();
   // Cue suggestions for the loaded track (loader thread): free hot slots only, one journalled batch; then the deck is synced.
   void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory, bool redo = false);
   // Brings the engine and the display of every deck holding `track_id` in step with the library's cues (adds only).
@@ -740,6 +745,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void skin_popups(ui::SkinView& view);  // after a skin view's frame: its hovered widget's tip and right-click menu
   void track_menu(std::int64_t track_id);
   void tree_menu(int index);
+  void add_analyse_stop(std::vector<MenuItem>& items);
   void deck_menu(int deck);
   void hotcue_menu(int deck, int slot);
   std::vector<MenuItem> wave_menu_items(int deck);
