@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- Right-click a playlist or folder: separate the stems of all its tracks.
+
 ### Fixed
 - A playing synced deck keeps its tempo when the other deck is stopped; loading a track on the stopped deck no longer
   changes it.

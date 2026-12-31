@@ -91,6 +91,24 @@ int main() {
   CHECK(usbexport::export_usb({t}, {}, opt, error));
   CHECK(fs::exists(dir / "stick" / "PIONEER" / "rekordbox" / "export.pdb"));
 
+#if !defined(_WIN32)
+  // Decoding must give back every file it opens: a long analysis run would otherwise run out of handles.
+  const auto open_files = [] {
+    std::size_t n = 0;
+    for (auto it = fs::directory_iterator("/dev/fd"); it != fs::directory_iterator(); ++it) ++n;
+    return n;
+  };
+  const std::string good = put(dir / "good.wav", wav(4000, 16000)), bad = put(dir / "bad.mp3", std::string(3000, 'y'));
+  decode(good);
+  decode(bad);
+  const std::size_t before = open_files();
+  for (int i = 0; i < 100; ++i) {
+    decode(good);
+    decode(bad);
+  }
+  CHECK(open_files() <= before + 2);
+#endif
+
   fs::remove_all(dir, ec);
   std::puts("test_decode_robust: ok");
   return 0;

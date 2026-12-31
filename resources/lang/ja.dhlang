@@ -1228,3 +1228,4 @@ menu.local_keep = このコンピュータに保持
 audio.output_lost = オーディオ出力が失われました。再接続しています。
 audio.output_back = オーディオ出力が復帰しました。
 session.restored = 前回DeckHandは正しく終了しませんでした。デッキを再読み込みします。
+menu.stems_list = すべての曲のステムを分離
