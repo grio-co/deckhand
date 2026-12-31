@@ -51,6 +51,14 @@ void App::controller_sync(double now) {
   ctl_last_sync_ = now;
   if (ctl_resync_.exchange(false)) ctl_synced_.clear();
   const std::vector<std::string> names = hub_->connected();
+  if (pad_cfg_push_.exchange(false) || names != ctl_synced_) {  // what the pads do: at the start and to a restarted engine
+    std::string text;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      text = pad_cfg_text_;
+    }
+    hub_->set_pad_config(PadConfig::from_text(text));
+  }
   if (names == ctl_synced_) return;  // a restarted engine process clears ctl_synced_ and gets everything again
   ctl_synced_ = names;
   for (const std::string& n : names) note_seen_controller(*lib_, n);

@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Performance pads on screen follow each deck's pad mode: hot cue, pad FX, beat jump and sampler, chosen by the
+  controller's mode buttons or "Pad mode" in the top bar (default skin). "Pads" beside it opens the new Pads panel:
+  one row for each of the 16 pads in every mode (which hot cue, which effect and how long, how far to jump and which
+  way), and for the sampler what every slot holds at a glance, with loop / one-shot, load (drop a file on the row or
+  take the selected track) and clear. The set-up is kept per machine and the controller's pads follow it.
+- DDJ-FLX4: SHIFT + pad now does what the unit's own diagram shows: hot cue = delete the cue, pad FX = pads 9-16,
+  beat jump pads 7 / 8 = every jump size halves / doubles, sampler = load the selected track into an empty slot or stop
+  the slot (a loop only: a one-shot plays on).
+- DDJ-FLX4: SMART CFX (96 00, SHIFT 96 08) steps the effect the CFX knobs drive on both decks. The mapping had no rule
+  for it although the test notes said so. The platter shows the effect's name while it is not the plain filter.
+- The cover stored in a file's ID3v2 tag (MP3) is shown on the platter of the deck the track is loaded on.
 - Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
   audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
   starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it

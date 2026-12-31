@@ -346,6 +346,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Columns: m = {0, 0, std::min(400.0f, w - 24), std::min(496.0f, h - 24)}; title = T("browser.columns_title"); break;
     case Panel::Chain: m = {0, 0, std::min(780.0f, w - 24), std::min(600.0f, h - 24)}; title = T("chain.title"); break;
     case Panel::Trash: m = {0, 0, std::min(700.0f, w - 24), std::min(520.0f, h - 24)}; title = T("trash.title"); break;
+    case Panel::Pads: m = {0, 0, std::min(660.0f, w - 24), std::min(580.0f, h - 24)}; title = T("pads.title"); break;
     case Panel::Layouts: m = {0, 0, std::min(420.0f, w - 24), std::min(440.0f, h - 24)}; title = T("layouts.title"); break;
     case Panel::Locate: m = {0, 0, std::min(700.0f, w - 24), std::min(500.0f, h - 24)}; title = T("locate.title"); break;
     case Panel::Capture: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("capture.title"); break;
@@ -402,6 +403,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Trash) draw_trash_panel(m);
   else if (panel_ == Panel::Chain) draw_chain_panel(m);
   else if (panel_ == Panel::Layouts) draw_layouts_panel(m);
+  else if (panel_ == Panel::Pads) draw_pads_panel(m);
   else if (panel_ == Panel::Locate) draw_locate_panel(m);
   else if (panel_ == Panel::Capture) draw_capture_panel(m);
   else if (panel_ == Panel::Smart) draw_smart_editor(m);

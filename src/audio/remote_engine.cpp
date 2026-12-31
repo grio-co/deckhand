@@ -666,7 +666,17 @@ void RemoteEngine::set_track_meta(int deck, std::int64_t track_id, const TrackMe
 
 void RemoteEngine::sampler_load(int slot, std::unique_ptr<LoadedSample> sample) {
   const auto l = link();
-  if (!l || !sample || !sample->audio || slot < 0 || slot >= kSamplerSlots) return;
+  if (!l || slot < 0 || slot >= kSamplerSlots) return;
+  if (!sample) {  // empty the slot: no block to share (block -1)
+    Wr w;
+    w.i32(slot);
+    w.i32(-1);
+    w.u64(0);
+    std::vector<std::uint8_t> r;
+    rpc(*l, kReqSamplerLoad, w.bytes(), r, 10000);
+    return;
+  }
+  if (!sample->audio) return;
   std::string error;
   int block = -1;
   std::uint64_t gen = 0;
@@ -1062,6 +1072,29 @@ bool RemoteEngine::hub_switch_decks(const std::string& mapping, int layer, int* 
   const int l = rd.i32();
   if (now && rd.ok()) *now = l;
   return ok;
+}
+bool RemoteEngine::hub_set_pad_config(const std::string& text) {
+  Wr w;
+  w.u8(5);
+  w.str(text);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  return rd.u8() != 0;
+}
+bool RemoteEngine::hub_set_pad_mode(int deck, int mode) {
+  Wr w;
+  w.u8(6);
+  w.i32(deck);
+  w.i32(mode);
+  std::vector<std::uint8_t> r;
+  if (!rpc(kReqHubDevice, w.bytes(), r, 3000)) return false;
+  Rd rd(r.data(), r.size());
+  return rd.u8() != 0;
+}
+unsigned RemoteEngine::hub_pad_state() const {
+  const auto l = link();
+  return l ? l->sh->hub.read().pad_state : 0u;
 }
 double RemoteEngine::hub_jog_ticks(const std::string& mapping) {
   Wr w;

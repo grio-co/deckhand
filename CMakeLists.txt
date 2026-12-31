@@ -635,7 +635,7 @@ if(TARGET test_instance_lock)
 endif()
 # The controller panel test uses the application layer (preferences, mapping inventory, skin bindings).
 # Panels' headless parts: the confirmation dialog, the recording indicators and quit guard, the export report, the shared-playlist glue.
-foreach(t test_app_video test_metadata_job test_mixer_prefs test_confirm_dialog test_status_indicators test_export_report test_shared_playlist_ui test_cue_follow_confirm)
+foreach(t test_cover_art test_app_video test_metadata_job test_mixer_prefs test_confirm_dialog test_status_indicators test_export_report test_shared_playlist_ui test_cue_follow_confirm)
   if(TARGET ${t})
     target_link_libraries(${t} dh_app)
     target_include_directories(${t} PRIVATE src/app)

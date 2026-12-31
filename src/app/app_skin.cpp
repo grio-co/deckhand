@@ -289,6 +289,7 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "export") return panel_ == Panel::Export;
     if (n == "settings") return panel_ == Panel::Settings;
     if (n == "sampler") return panel_ == Panel::Sampler;
+    if (n == "pads") return panel_ == Panel::Pads;
     if (n == "learn") return panel_ == Panel::Learn;
     if (n == "layout") return variant_ == "four";
     if (n == "columns") return panel_ == Panel::Columns;
@@ -409,6 +410,19 @@ void App::do_action(const ui::Target& t) {
   } else if (n == "controller_open") {
     if (panel_ == Panel::Controller) close_panel();
     else open_panel(Panel::Controller);
+  } else if (n == "pads") {  // the pads' set-up, opened on the mode the pads are in
+    if (panel_ == Panel::Pads) {
+      close_panel();
+    } else {
+      pads_tab_ = pad_mode_[0] >= 0 && pad_mode_[0] < 4 ? pad_mode_[0] : 0;
+      open_panel(Panel::Pads);
+    }
+  } else if (n == "pad_mode") {  // the next pad mode, on every deck
+    static const char* const kNames[] = {"pads.mode.hotcue", "pads.mode.fx", "pads.mode.jump", "pads.mode.sampler"};
+    pads_poll();
+    const int next = pad_mode_[0] >= 0 && pad_mode_[0] < 3 ? pad_mode_[0] + 1 : 0;
+    for (int d = 0; d < kMaxDecks; ++d) set_pad_mode(d, next);
+    status_note_ = T("pads.mode_now", {{"mode", T(kNames[next])}});
   } else if (n == "settings" || n == "sampler" || n == "learn") {
     const Panel p = n == "settings" ? Panel::Settings : n == "sampler" ? Panel::Sampler : Panel::Learn;
     if (panel_ == p) close_panel();
@@ -1012,7 +1026,28 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
     const float frac = static_cast<float>(std::clamp(v.position / v.length, 0.0, 1.0));
     dl_.arc(cx, cy, rad - 5, -0.5f * kPi, -0.5f * kPi + 2 * kPi * frac, 4, with_alpha(base, 200));
   }
-  dl_.circle(cx, cy, rad * 0.62f, mix(disc, theme_.bg, 0.35f));
+  {  // the cover from the file's tags fills the platter inside the ring
+    const std::shared_ptr<const gfx::Image>& art = info_[di].art;
+    if (jog_art_src_[di] != art) {
+      if (jog_art_id_[di]) dl_.remove_image(jog_art_id_[di]);
+      jog_art_id_[di] = art ? dl_.add_image(art->width, art->height, art->rgba) : 0;
+      jog_art_src_[di] = art;
+    }
+  }
+  if (jog_art_id_[di] && v.loaded) {
+    const float ra = rad - 9;
+    dl_.image(jog_art_id_[di], cx - ra, cy - ra, 2 * ra, 2 * ra, 0, 0, 1, 1);
+    dl_.circle(cx, cy, rad * 0.07f, mix(disc, theme_.bg, 0.35f));  // spindle
+  } else {
+    dl_.circle(cx, cy, rad * 0.62f, mix(disc, theme_.bg, 0.35f));
+  }
+  if (v.color_fx > 0 && v.color_fx < 7 && rad >= 40) {  // the effect the filter knob drives, when it is not the plain filter
+    static const char* const kNames[] = {"", "colorfx.noise", "colorfx.dub_echo", "colorfx.crush", "colorfx.pitch", "colorfx.space", "colorfx.sweep"};
+    const std::string name = T(kNames[v.color_fx]);
+    const float fs = 9, tw = dl_.text_width(name, fs, 1) + 10;
+    dl_.rrect(cx - tw / 2, cy + rad * 0.42f, tw, fs * 1.25f + 4, 4, with_alpha(theme_.bg, 210));
+    dl_.text(cx, cy + rad * 0.42f + 2, name, fs, theme_.accent, Align::Center, tw, 1);
+  }
   const float ang = static_cast<float>(sec * 0.5556 * 2 * kPi) - 0.5f * kPi;  // 33 1/3 rpm
   dl_.line(cx + std::cos(ang) * rad * 0.2f, cy + std::sin(ang) * rad * 0.2f, cx + std::cos(ang) * rad * 0.6f, cy + std::sin(ang) * rad * 0.6f, 3, v.playing ? base : theme_.dim);
   if (v.loaded && v.at_cue) dl_.circle(cx, cy, 3, theme_.warn);
@@ -1085,39 +1120,102 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
   }
   const int di = t.deck;
   if (di < 0 || di >= kMaxDecks) return;
+  pads_poll();
   const DeckView& v = views_[di];
   const DeckInfo& pinfo = info_[di];
-  const float gap = 3, cw = (r.w - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols),
-              ch = (r.h - gap * static_cast<float>(rows + 1)) / static_cast<float>(rows);
+  const std::string dn = "deck" + std::to_string(di + 1);
+  const int mode = pad_mode_[di];  // 0 hot cue, 1 pad FX, 2 beat jump, 3 sampler; the controller's other modes show the hot cues
+  const float radius = std::min(st.radius, 5.0f);
+
+  const Rect& g = r;  // the mode and the set-up are in the top bar (app.pad_mode, app.pads)
+  const float gap = 3, cw = (g.w - gap * static_cast<float>(cols + 1)) / static_cast<float>(cols),
+              ch = (g.h - gap * static_cast<float>(rows + 1)) / static_cast<float>(rows);
   const int id_base = (di + 1) * 100;
-  const int cap = cols * rows;  // a grid smaller than the 16 slots shows one bank of them; the skin's "pad_bank" button switches
-  const int base = cap < kHotCues ? std::clamp(pad_bank_[di], 0, (kHotCues - 1) / cap) * cap : 0;
-  for (int pos = 0; pos < cap && base + pos < kHotCues; ++pos) {
-    const int k = base + pos;
-    const Rect pr{r.x + gap + static_cast<float>(pos % cols) * (cw + gap), r.y + gap + static_cast<float>(pos / cols) * (ch + gap), cw, ch};
-    const bool set = v.hot_cue[k] >= 0;
+  const int cap = std::min(cols * rows, kUserPads);  // a grid smaller than the 16 pads shows one bank of them; the skin's "pad_bank" button switches
+  const int banks = (kUserPads + cap - 1) / cap;
+  int bank = std::clamp(pad_bank_[di], 0, banks - 1);
+  const bool shift = raw_.shift || pad_shift_[di];
+  if (mode == 1 && banks == 2 && pad_shift_[di]) bank ^= 1;      // pad FX: SHIFT on the controller shows the pads it then plays
+  if (mode == 3 && banks == 2 && (di & 1)) bank ^= 1;            // sampler: the right deck's pads are slots 9-16
+  std::string names[kSamplerSlots];
+  if (mode == 3) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    for (int i = 0; i < kSamplerSlots; ++i) names[i] = sampler_names_[i];
+  }
+  const Color deck_c = deck_color(di);
+  for (int pos = 0; pos < cap && bank * cap + pos < kUserPads; ++pos) {
+    const int k = bank * cap + pos;
+    const Rect pr{g.x + gap + static_cast<float>(pos % cols) * (cw + gap), g.y + gap + static_cast<float>(pos / cols) * (ch + gap), cw, ch};
     const bool hover = pr.contains(in_.x, in_.y);
-    const Color slot_color = pinfo.hot_color[k] >= 0 ? rgb_of(pinfo.hot_color[k]) : kHot[k];
-    Color fill = set ? slot_color : mix(theme_.panel2, rgba(255, 255, 255), 0.07f);
-    if (hover) fill = mix(fill, rgba(255, 255, 255), 0.18f);
-    dl_.rrect(pr.x, pr.y, pr.w, pr.h, std::min(st.radius, 5.0f), fill);
     const float fs = std::min(12.0f, std::max(8.0f, pr.h * 0.5f));
-    const std::string pad_text = set && !pinfo.hot_label[k].empty() ? std::to_string(k + 1) + " " + pinfo.hot_label[k] : std::to_string(k + 1);
-    if (const float lit = used_glow("deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1)); lit > 0.01f)
-      dl_.rrect_outline(pr.x - 1, pr.y - 1, pr.w + 2, pr.h + 2, std::min(st.radius, 5.0f) + 1, mix(fill, rgba(255, 255, 255), lit), 2.0f);
-    dl_.text(pr.x + pr.w / 2, pr.y + (pr.h - fs * 1.25f) / 2, skin_->fit(pad_text, fs, 1, pr.w - 4), fs, set ? theme_.bg : theme_.dim, Align::Center, pr.w - 4, 1);
-    if (clicked(pr) && set && raw_.shift) {  // shift-click on a set pad: name, colour, loop
-      open_cue_editor(di, k, -1);
-    } else if (clicked(pr)) {
-      std::string error;
-      apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(k + 1), true, 1, error);
-      held_ = id_base + 10 + k;
+    bool set = false;       // drawn filled
+    Color fill = mix(theme_.panel2, rgba(255, 255, 255), 0.07f);
+    std::string pad_text, glow;
+    float progress = -1;
+    if (mode == 1) {
+      const EffectInfo* info = effect_info(static_cast<EffectKind>(pad_cfg_.fx[k]));
+      pad_text = info ? fx_name(*info) : std::to_string(k + 1);
+      set = pad_fx_held_ == id_base + k;
+      fill = set ? deck_c : mix(theme_.panel2, deck_c, 0.3f);
+    } else if (mode == 2) {
+      const float beats = pad_cfg_.jump[k] * pad_jump_scale(pad_jump_page_);
+      pad_text = (beats < 0 ? "-" : "+") + beats_text(beats);
+      fill = mix(theme_.panel2, deck_c, beats < 0 ? 0.2f : 0.38f);
+      glow = dn + ".beatjump";
+    } else if (mode == 3) {
+      const SamplerView& sv = samplers_[k];
+      pad_text = sv.loaded && !names[k].empty() ? names[k] : std::to_string(k + 1);
+      set = sv.playing;
+      fill = sv.playing ? theme_.accent : sv.loaded ? mix(theme_.panel2, theme_.accent, 0.3f) : fill;
+      if (sv.loaded && sv.length > 0) progress = static_cast<float>(std::clamp(sv.position / sv.length, 0.0, 1.0));
+      glow = "sampler." + std::to_string(k + 1) + ".trigger";
+    } else {
+      const int slot = std::clamp(pad_cfg_.hotcue[k], 0, kHotCues - 1);
+      set = v.hot_cue[slot] >= 0;
+      const Color slot_color = pinfo.hot_color[slot] >= 0 ? rgb_of(pinfo.hot_color[slot]) : kHot[slot];
+      if (set) fill = slot_color;
+      pad_text = set && !pinfo.hot_label[slot].empty() ? std::to_string(slot + 1) + " " + pinfo.hot_label[slot] : std::to_string(slot + 1);
+      glow = dn + ".hotcue." + std::to_string(slot + 1);
+    }
+    if (hover) fill = mix(fill, rgba(255, 255, 255), 0.18f);
+    dl_.rrect(pr.x, pr.y, pr.w, pr.h, radius, fill);
+    if (const float lit = glow.empty() ? 0.0f : used_glow(glow); lit > 0.01f)
+      dl_.rrect_outline(pr.x - 1, pr.y - 1, pr.w + 2, pr.h + 2, radius + 1, mix(fill, rgba(255, 255, 255), lit), 2.0f);
+    const bool dark_text = set;
+    dl_.text(pr.x + pr.w / 2, pr.y + (pr.h - fs * 1.25f) / 2, skin_->fit(pad_text, fs, 1, pr.w - 4), fs,
+             dark_text ? theme_.bg : (mode == 0 || mode > 3) ? theme_.dim : theme_.text, Align::Center, pr.w - 4, 1);
+    if (progress >= 0) dl_.rect(pr.x + 2, pr.bottom() - 3, (pr.w - 4) * progress, 2, theme_.text);
+    if (!clicked(pr)) continue;
+    std::string error;
+    if (mode == 1) {
+      pad_fx(di, k, true);
+      pad_fx_held_ = id_base + k;
+    } else if (mode == 2) {
+      apply_control(*engine_, dn + ".beatjump", true, static_cast<double>(pad_cfg_.jump[k] * pad_jump_scale(pad_jump_page_)), error);
+    } else if (mode == 3) {
+      const SamplerView& sv = samplers_[k];
+      const std::string base = "sampler." + std::to_string(k + 1) + ".";
+      if (shift && !sv.loaded) load_sample_from_selection(k);              // SHIFT + an empty pad: the selected track
+      else if (shift && sv.loop) apply_control(*engine_, base + "stop", false, 0, error);  // SHIFT stops a loop; a one-shot plays on
+      else if (!shift && sv.loaded) apply_control(*engine_, base + "trigger", false, 0, error);
+    } else {
+      const int slot = std::clamp(pad_cfg_.hotcue[k], 0, kHotCues - 1);
+      if (v.hot_cue[slot] >= 0 && raw_.shift) {  // shift-click on a set pad: name, colour, loop
+        open_cue_editor(di, slot, -1);
+      } else {
+        apply_control(*engine_, dn + ".hotcue." + std::to_string(slot + 1), true, 1, error);
+        held_ = id_base + 10 + slot;
+      }
     }
   }
   if (in_.released && held_ / 100 == di + 1 && held_ % 100 >= 10 && held_ % 100 < 30) {
     std::string error;
-    apply_control(*engine_, "deck" + std::to_string(di + 1) + ".hotcue." + std::to_string(held_ % 100 - 10 + 1), true, 0, error);
+    apply_control(*engine_, dn + ".hotcue." + std::to_string(held_ % 100 - 10 + 1), true, 0, error);
     held_ = 0;
+  }
+  if (pad_fx_held_ / 100 == di + 1 && !in_.down) {  // the held pad FX pad was let go
+    pad_fx(di, pad_fx_held_ % 100, false);
+    pad_fx_held_ = 0;
   }
 }
 

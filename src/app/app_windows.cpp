@@ -61,6 +61,7 @@ const char* App::panel_role(Panel p) {
     case Panel::Suggest: return "suggest";
     case Panel::PrepMode: return "prep";
     case Panel::Controller: return "controller";
+    case Panel::Pads: return "pads";
     case Panel::None: break;
   }
   return "";
