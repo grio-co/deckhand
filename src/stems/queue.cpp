@@ -31,7 +31,7 @@ const char* job_state_name(JobState s) {
 namespace {
 void lower_thread_priority() {
 #if defined(__APPLE__)
-  pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // not BACKGROUND: that stalls entirely on a busy Mac
 #elif defined(_WIN32)
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #elif defined(__linux__)

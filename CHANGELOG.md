@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)
