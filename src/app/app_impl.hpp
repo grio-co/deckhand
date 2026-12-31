@@ -1339,6 +1339,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   PhrasePoints prep_mix_[2];
   int tools_tab_ = 0, tools_dup_left_ = 0, tools_dup_confirm_ = -1;
   std::vector<StemModelRow> tools_models_;
+  std::vector<StemLocalModel> tools_local_models_;  // added to the models folder by hand
+  std::vector<std::string> tools_model_problems_;   // manifests DeckHand refuses, with the reason
+  std::string tools_model_in_use_;
+  bool tools_stem_help_ = false;                    // the "add your own model" instructions are open
+  void reload_stem_models();
   std::vector<DeletedTrack> tools_trash_;
   std::vector<TrackEditRecord> tools_edits_;
   std::vector<DuplicateGroup> tools_dups_;

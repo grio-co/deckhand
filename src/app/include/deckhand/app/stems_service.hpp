@@ -26,6 +26,15 @@ struct StemModelRow {
   std::string licence_accepted_at;
 };
 
+// A model the user put into the models folder by hand (not in the catalogue).
+struct StemLocalModel {
+  std::string id, name, licence, source_url;
+  bool file_present = false;
+};
+
+// The model the queue will use: the user's choice when it is installed, otherwise the faster Demucs, otherwise the first one.
+std::string pick_stem_model(const std::vector<std::string>& usable, const std::string& chosen);
+
 struct StemInstallState {
   std::string id;
   std::string state = "idle";  // idle | running | done | failed | cancelled
@@ -81,6 +90,14 @@ class StemService {
   bool available(std::string* why = nullptr) const;
   StemStatus status();
   std::vector<StemModelRow> models();
+  // Hand-added models; `problems` receives one line for every manifest DeckHand refuses, with the reason.
+  std::vector<StemLocalModel> local_models(std::vector<std::string>* problems = nullptr);
+  std::filesystem::path models_folder() const;  // created when missing
+  void set_model(const std::string& id);        // the user's choice ("" = automatic); a busy queue finishes on its model first
+  std::string model_in_use();                   // "" when none is installed
+  // Cached stems of this track that the chosen model made (any model's, when nothing is chosen).
+  bool has_current_stems(std::int64_t track_id);
+  bool model_switch_pending();                  // the choice differs from the model the busy queue still uses
 
   enum class Result { Ok, NotFound, NeedLicence, Unavailable, Busy, Refused };
   // Starts the download + conversion on a worker thread. `error` carries the reason unless Ok.
@@ -119,6 +136,7 @@ class StemService {
   void job_changed(const stems::JobInfo& j);
   void apply_loaded(const std::vector<std::int64_t>& ids);
   void load_index();
+  std::string picked_locked() const;
   void save_index();
 
   std::string data_dir_, resource_dir_;
@@ -129,6 +147,7 @@ class StemService {
   std::mutex mu_;
   std::unique_ptr<stems::StemQueue> queue_;
   std::string queue_model_;
+  std::string chosen_model_;
   std::map<std::uint64_t, std::int64_t> job_track_;      // job -> track id
   std::map<std::int64_t, std::string> track_key_;        // track id -> cache key (persisted)
   std::map<std::int64_t, std::string> track_model_;
