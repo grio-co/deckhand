@@ -83,20 +83,26 @@ int main() {
   fs::create_directories(dir);
   {  // Traktor
     put(dir / "traktor" / "a b.mp3", "x");
-    const std::string folder = (dir / "traktor").generic_string();
+    std::string folder = (dir / "traktor").generic_string();
+    // Traktor keeps the disk apart from the folders: the start-up disk's name on a Mac, the drive ("C:") on Windows.
+    std::string volume = "Macintosh HD";
+    if (folder.size() >= 2 && folder[1] == ':') {
+      volume = folder.substr(0, 2);
+      folder.erase(0, 2);
+    }
     std::string traktor_dir;
     for (const char c : folder) traktor_dir += c == '/' ? std::string("/:") : std::string(1, c);
     traktor_dir += "/:";
     const std::string nml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?><NML VERSION=\"19\"><COLLECTION ENTRIES=\"1\">"
-        "<ENTRY TITLE=\"Song &amp; Dance\" ARTIST=\"Someone\"><LOCATION DIR=\"" + traktor_dir + "\" FILE=\"a b.mp3\" VOLUME=\"Macintosh HD\"/>"
+        "<ENTRY TITLE=\"Song &amp; Dance\" ARTIST=\"Someone\"><LOCATION DIR=\"" + traktor_dir + "\" FILE=\"a b.mp3\" VOLUME=\"" + volume + "\"/>"
         "<ALBUM TITLE=\"LP\"/><INFO GENRE=\"House\" PLAYTIME=\"200\" RANKING=\"204\"/><TEMPO BPM=\"124.000000\"/><MUSICAL_KEY VALUE=\"21\"/>"
         "<CUE_V2 NAME=\"AutoGrid\" TYPE=\"4\" START=\"150.5\" LEN=\"0\" HOTCUE=\"-1\"/>"
         "<CUE_V2 NAME=\"Drop\" TYPE=\"0\" START=\"16000\" LEN=\"0\" HOTCUE=\"1\"/>"
         "<CUE_V2 NAME=\"n.n.\" TYPE=\"5\" START=\"32000\" LEN=\"4000\" HOTCUE=\"-1\"/>"
         "<CUE_V2 NAME=\"fade\" TYPE=\"1\" START=\"1\" LEN=\"0\" HOTCUE=\"-1\"/></ENTRY></COLLECTION>"
         "<PLAYLISTS><NODE TYPE=\"FOLDER\" NAME=\"$ROOT\"><SUBNODES COUNT=\"1\"><NODE TYPE=\"FOLDER\" NAME=\"Gigs\"><SUBNODES COUNT=\"1\">"
-        "<NODE TYPE=\"PLAYLIST\" NAME=\"Friday\"><PLAYLIST ENTRIES=\"1\"><ENTRY><PRIMARYKEY TYPE=\"TRACK\" KEY=\"Macintosh HD" + traktor_dir +
+        "<NODE TYPE=\"PLAYLIST\" NAME=\"Friday\"><PLAYLIST ENTRIES=\"1\"><ENTRY><PRIMARYKEY TYPE=\"TRACK\" KEY=\"" + volume + traktor_dir +
         "a b.mp3\"/></ENTRY></PLAYLIST></NODE></SUBNODES></NODE></SUBNODES></NODE></PLAYLISTS></NML>";
     put(dir / "traktor" / "collection.nml", nml);
     Library lib((dir / "t.db").string());

@@ -1225,3 +1225,6 @@ menu.local_restore = 元のファイルを再び使う
 menu.local_from = 元: {path}
 menu.local_list = ファイルをこのコンピュータにコピー
 menu.local_keep = このコンピュータに保持
+audio.output_lost = オーディオ出力が失われました。再接続しています。
+audio.output_back = オーディオ出力が復帰しました。
+session.restored = 前回DeckHandは正しく終了しませんでした。デッキを再読み込みします。

@@ -208,6 +208,7 @@ struct Deck {
   float tempo_fader = 0;      // -1..1
   float tempo_range = 0.06f;
   bool sync = false;
+  mutable double sync_hold = 0;  // the tempo last followed; kept while there is no deck to follow (0 = none)
   bool touching = false;
   double scratch_target = 0;
   double speed = 0;
@@ -335,6 +336,7 @@ struct Engine::Impl {
   bool dev_ok = false;
   std::string dev_name;
   bool fallback = false;  // running on miniaudio's null device because no real output could be opened
+  std::atomic<bool> out_stopped{false};  // the device stopped by itself (unplugged): running() is false until reopened
 
   std::uint32_t sr = 44100;
   int channels = 2;
@@ -641,6 +643,8 @@ struct Engine::Impl {
         if (!od.trk || bpm_at(od) <= 0) continue;
         if (od.sync && o > di) continue;          // two synced decks: the lower index leads
         if (pass == 0 && !od.playing) continue;   // prefer a playing deck
+        // a deck that is on air never takes its tempo from a stopped one: loading a track there would change it
+        if (pass == 1 && decks[di].playing) continue;
         best = o;
         break;
       }
@@ -698,7 +702,8 @@ struct Engine::Impl {
     const double mine = bpm_at(d);
     if (d.sync && mine > 0) {
       const int o = sync_master(di);
-      if (o >= 0) return bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      if (o >= 0) return d.sync_hold = bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      if (d.playing && d.sync_hold > 0) return d.sync_hold;  // the other deck stopped: hold the tempo
     }
     return own_tempo(d);
   }
@@ -878,6 +883,7 @@ struct Engine::Impl {
         if (d.trk) garbage.push(d.trk);  // freed later, off the audio thread
         stems_reset(d, di);
         d.trk = c.track;
+        d.sync_hold = 0;
         d.key_index = c.track ? c.track->key_index : -1;
         d.ks_cand = d.ks_target = -1;
         d.ks_result = 0;
@@ -931,6 +937,7 @@ struct Engine::Impl {
       case Op::TempoRange: d.tempo_range = std::clamp(c.f, 0.0f, 1.0f); return;
       case Op::SyncToggle:
         d.sync = !d.sync;
+        d.sync_hold = 0;
         if (d.sync && d.trk) phase_align(d, di);
         return;
       default: break;
@@ -3301,6 +3308,9 @@ struct Engine::Impl {
     }
     cap_pushes.fetch_add(1, std::memory_order_relaxed);
   }
+  static void output_notification(const ma_device_notification* n) {
+    if (n->type == ma_device_notification_type_stopped) static_cast<Impl*>(n->pDevice->pUserData)->out_stopped.store(true);
+  }
   static void capture_callback(ma_device* device, void*, const void* input, ma_uint32 frames) {
     if (input) static_cast<Impl*>(device->pUserData)->capture(static_cast<const float*>(input), frames);
   }
@@ -3554,6 +3564,7 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
   cfg.periodSizeInFrames = config.period_frames;
   cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = &Impl::data_callback;
+  cfg.notificationCallback = &Impl::output_notification;
   cfg.pUserData = &s;
   if (ma_device_init(&s.ctx, &cfg, &s.dev) != MA_SUCCESS) {
     error = "could not open audio device: " + s.dev_name;
@@ -3583,6 +3594,7 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
     stop();
     return false;
   }
+  s.out_stopped.store(false);  // closing the device before this one stopped it too
   DH_LOG(Info, "audio: %s, %d ch, %u Hz, period %u, headphones %s, direct %s", s.dev_name.c_str(), s.channels,
          s.sr, s.dev.playback.internalPeriodSizeInFrames, s.phones_ch >= 0 ? "on" : "off (stereo device)",
          s.dev.playback.converter.isPassthrough ? "yes" : "no (converted)");
@@ -3625,7 +3637,10 @@ void Engine::stop() {
   s.fallback = false;
 }
 
-bool Engine::running() const { return impl_->dev_ok && !impl_->fallback; }  // false on the null fallback: callers retry
+void Engine::test_drop_output() {
+  if (impl_->dev_ok) ma_device_stop(&impl_->dev);
+}
+bool Engine::running() const { return impl_->dev_ok && !impl_->fallback && !impl_->out_stopped.load(); }  // false on the null fallback: callers retry
 std::string Engine::device_name() const { return impl_->dev_name; }
 int Engine::output_channels() const { return impl_->channels; }
 std::uint32_t Engine::sample_rate() const { return impl_->sr; }

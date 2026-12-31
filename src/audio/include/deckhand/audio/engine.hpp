@@ -872,6 +872,7 @@ class Engine final : public IEngine {
   // Tests: busy-wait `us` microseconds inside every `every`-th device callback (0 = off), to provoke late callbacks
   // and dropouts on purpose. Never set in the application.
   void test_slow_callbacks(std::uint32_t us, std::uint32_t every);
+  void test_drop_output();  // tests only: the output device stops as an unplugged one does
 
   // ---- engine clock and sample-accurate scheduling ----
   // Output frames rendered so far (monotonic, any thread; advances once per callback).
