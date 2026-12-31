@@ -246,6 +246,7 @@ bind mod+equals ui.rate_up
 bind mod+minus ui.rate_down
 bind mod+p ui.add_to_prepare
 bind mod+shift+p ui.add_to
+bind mod+shift+v ui.separate_stems desc="Separate the stems of the selected tracks"
 bind mod+i ui.edit_track
 bind mod+z ui.undo_edit context=browser
 

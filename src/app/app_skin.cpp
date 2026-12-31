@@ -435,6 +435,13 @@ void App::do_action(const ui::Target& t) {
       if (sel_ >= 0 && sel_ < static_cast<int>(rows_.size())) id = rows_.id(static_cast<std::size_t>(sel_));
     }
     if (id) request_load(t.deck, id);
+  } else if (n == "separate_stems") {
+    std::vector<std::int64_t> ids;
+    {
+      std::lock_guard<std::mutex> lock(browse_mutex_);
+      ids = selected_ids();
+    }
+    request_stems(*lib_, ids, true);
   } else if (n == "add_to" || n == "edit_track") {
     bool have;
     {

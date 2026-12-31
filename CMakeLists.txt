@@ -683,7 +683,7 @@ add_test(NAME test_stems COMMAND test_stems WORKING_DIRECTORY ${CMAKE_SOURCE_DIR
 add_executable(test_stems_service tests/test_stems_service.cpp src/app/stems_service.cpp ${DH_CONSOLE_RC})
 target_link_libraries(test_stems_service dh_stems dh_audio dh_platform dh_log)
 target_include_directories(test_stems_service PRIVATE src/app/include)
-target_compile_definitions(test_stems_service PRIVATE DH_STEMS_MODELS_DIR="${CMAKE_SOURCE_DIR}/third_party/models" DH_RESOURCE_DIR="${CMAKE_SOURCE_DIR}/resources")
+target_compile_definitions(test_stems_service PRIVATE DH_STEMS_TEST_DIR="${CMAKE_SOURCE_DIR}/tools/stems_test_models" DH_STEMS_MODELS_DIR="${CMAKE_SOURCE_DIR}/third_party/models" DH_RESOURCE_DIR="${CMAKE_SOURCE_DIR}/resources")
 add_test(NAME test_stems_service COMMAND test_stems_service WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_executable(test_stems_graph tests/test_stems_graph.cpp ${DH_CONSOLE_RC})
 target_link_libraries(test_stems_graph dh_stems)

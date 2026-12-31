@@ -26,6 +26,7 @@ const ColDef kCols[] = {
     {"color", 44, false, false, SortKey::Color},     {"format", 54, false, false, SortKey::Format},
     {"bitrate", 62, false, true, SortKey::Bitrate},
     {"preview", 230, false, false, SortKey::Default},  // the whole track's waveform with its cues; a click plays from there
+    {"stems", 62, false, false, SortKey::Default},    // waiting, progress, ready or failed (click: why)
     {"source", 1.0f, true, false, SortKey::Default},  // folder view: the playlist a track came from
 };
 constexpr int kColCount = static_cast<int>(sizeof kCols / sizeof kCols[0]);
@@ -87,6 +88,13 @@ void App::load_browser_settings(const std::string& skin_default) {
     lib_->set_setting("browser.preview_offered", "1");
     if (std::find(bcols_.begin(), bcols_.end(), "preview") == bcols_.end()) {
       bcols_.insert(bcols_.begin(), "preview");
+      save_browser_settings();
+    }
+  }
+  if (lib_->setting("browser.stems_offered", "") != "1") {  // once: the stems column joins an existing layout
+    lib_->set_setting("browser.stems_offered", "1");
+    if (std::find(bcols_.begin(), bcols_.end(), "stems") == bcols_.end()) {
+      bcols_.insert(std::find(bcols_.begin(), bcols_.end(), "bpm"), "stems");
       save_browser_settings();
     }
   }
@@ -313,6 +321,18 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
       else if (id == "bitrate" && t.bitrate > 0) dl_.text(x1[c] - 8, ty, std::to_string(t.bitrate), 12, soft, Align::Right);
       else if (id == "preview") {
         if (draw_row_wave({x0[c] + 2, row.y + 2, cw - 8, row_h - 4}, t, in_.pressed && body.contains(in_.x, in_.y))) cell_click = true;
+      } else if (id == "stems" && stems_) {
+        const StemRowState s = stems_->row_state(t.id);
+        using Kind = StemRowState::Kind;
+        const std::string text = s.kind == Kind::Queued    ? T("stems.col_queued")
+                                 : s.kind == Kind::Running ? fmt("%.0f%%", s.progress * 100.0)
+                                 : s.kind == Kind::Ready   ? T("stems.col_ready")
+                                 : s.kind == Kind::Failed  ? T("stems.col_failed")
+                                                           : std::string();
+        dl_.text(x0[c] + 4, ty, skin_->fit(text, 12, 0, cw - 6), 12, s.kind == Kind::Failed ? th.warn : soft, Align::Left, cw - 6);
+        const Rect cell{x0[c], row.y, cw, row_h};
+        if (s.kind == Kind::Failed && in_.pressed && cell.contains(in_.x, in_.y) && body.contains(in_.x, in_.y))
+          set_status(T("status.stems_failed", {{"title", t.title}, {"error", s.error}}));  // the click still selects the row
       } else if (id == "rating") {  // five dots: click one to set the rating, click the last lit one again to clear
         const float dw = std::min(15.0f, (cw - 8) / 5.0f), cy = row.y + row_h / 2;
         for (int k = 1; k <= 5; ++k) {

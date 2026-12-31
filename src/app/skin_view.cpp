@@ -277,6 +277,7 @@ Target map_binding(std::string_view n) {
     const std::string k = rest(1);
     if (k == "tree" || k == "tracks" || k == "search" || k == "count") return info(k);
     if (k == "add_to") return action("add_to");
+    if (k == "stems") return action("separate_stems");
     if (k == "remove") return action("remove");
     if (k == "can_remove") return info("can_remove");
     if (k == "playlist.add_list") return action("playlist_add_list");

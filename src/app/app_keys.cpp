@@ -317,6 +317,8 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     }
   } else if (n == "add_to") {
     action("add_to");
+  } else if (n == "separate_stems") {
+    action("separate_stems");
   } else if (n == "rate" || n == "rate_up" || n == "rate_down") {
     std::vector<std::int64_t> ids;
     int current = 0;

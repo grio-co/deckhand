@@ -51,6 +51,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
   settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
   cannot be used there.
+- Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
+  `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
+  selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure
+  for the reason). A track that is on a deck goes first and is separated even while a deck plays; the others wait until
+  playback stops. Until now only the REST API could start a separation. The fourth stem is now labelled INST.
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
   picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
