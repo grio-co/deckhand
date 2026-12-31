@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
+  playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
+  playing deck. Cues, keys and loudness stay.
+
 ### Fixed
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
