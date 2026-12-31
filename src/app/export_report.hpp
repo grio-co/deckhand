@@ -37,8 +37,9 @@ struct ExportReport {
   bool keep_playlists = false;                 // they are kept (request.keep_existing), otherwise removed
   bool extras_dropped = false;                 // keeping, but cover art another program wrote is not carried over
   bool unreadable_library = false;             // there is an export.pdb, but it cannot be read
-  bool other_library = false;                  // a OneLibrary database is there; DeckHand does not update it
-  bool stick_warning() const { return !other_playlists.empty() || unreadable_library || other_library; }
+  bool other_library = false;                  // a OneLibrary database is there and this export does not update it
+  bool onelibrary_replaced = false;            // a OneLibrary database is there and this export writes over it
+  bool stick_warning() const { return !other_playlists.empty() || unreadable_library || other_library || onelibrary_replaced; }
   bool clean() const { return rows.empty() && !stick_warning(); }  // nothing to tell: the export just starts
 };
 
@@ -50,7 +51,10 @@ ExportReport build_export_report(const usbexport::PreflightReport& rep, const st
 // with the fields the check needs. No audio is decoded.
 std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const UsbExportRequest& request);
 
-// Fills the three "library already there" fields of `report` for an export of `request` to request.destination.
+// The key file in the data folder that switches the experimental OneLibrary export on; "" when there is none.
+std::string onelibrary_key_file(const std::string& data_dir);
+
+// Fills the "library already there" fields of `report` for an export of `request` to request.destination.
 void check_destination_library(Library& lib, const UsbExportRequest& request, ExportReport& report);
 
 // Selection, check and report in one go (what the loader thread runs before a panel export).

@@ -1055,3 +1055,4 @@ foreign.choose = フォルダを選択...
 foreign.no_collection = このフォルダにTraktorのcollection.nmlがありません。
 foreign.done = 読み込み完了: 追加{added}、既存{matched}、プレイリスト{playlists}、見つからないファイル{missing}。
 foreign.failed = 読み込みに失敗しました: {message}
+export.report_onelibrary_replaced = USB内のOneLibraryデータベースは上書きされます（試験機能。履歴とタグは引き継がれません）。

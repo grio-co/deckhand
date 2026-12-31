@@ -16,6 +16,7 @@
 
 #include "anlz_writer.hpp"
 #include "bytes.hpp"
+#include "onelibrary.hpp"
 #include "deckhand/export/export_check.hpp"
 #include "deckhand/export/export_preflight.hpp"
 #include "deckhand/export/export_stems.hpp"
@@ -685,6 +686,8 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
   }
   if (result) result->stems.bytes = 0, result->stems.reused = 0;
   if (!validate_input(tracks_in, lists_in, error)) return false;
+  std::string onelibrary_key;  // read before anything is written, so a bad key file changes nothing
+  if (!opt.onelibrary_key_file.empty() && !detail::read_onelibrary_key(opt.onelibrary_key_file, onelibrary_key, error)) return false;
   std::vector<ExportPlaylist> lists = lists_in;
   std::vector<const ExportTrack*> tracks;
   for (const auto& t : tracks_in) tracks.push_back(&t);
@@ -1064,6 +1067,7 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
   // Free space: audio plus an upper estimate of the database and analysis files.
   {
     std::uint64_t need = audio_bytes + 4u * kPage * kNumTables;
+    if (!onelibrary_key.empty()) need += (1u << 20) + 2048ull * recs.size();
     for (const Table& t : tables) {
       std::uint64_t b = 0;
       for (const Row& r : t.rows) b += r.data.size() + 4;
@@ -1143,7 +1147,18 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
       if (!stream_pdb(txn.stage(root / "PIONEER/rekordbox/exportExt.pdb"), ext_tables, ext_total, error)) return false;
     }
   }
+  if (!onelibrary_key.empty()) {
+    std::vector<detail::OneLibraryTrack> one;
+    one.reserve(recs.size());
+    for (const TrackRec& r : recs)
+      one.push_back({r.t, r.file_path, r.file_name, r.analyze_path, r.date, r.file_size, r.file_type,
+                     r.bitrate_kbps ? r.bitrate_kbps : r.t->bitrate, r.sample_rate ? r.sample_rate : r.t->sample_rate, r.depth});
+    const std::u8string staged = txn.stage(root / "PIONEER/rekordbox/exportLibrary.db").u8string();
+    if (!detail::write_onelibrary(std::string(staged.begin(), staged.end()), onelibrary_key, one, lists, date, error)) return false;
+  }
   if (!txn.commit(opt.fail_after_commits, error)) return false;
+  if (!onelibrary_key.empty())  // journals left beside the database this one replaced do not belong to it
+    for (const char* side : {"-wal", "-shm", "-journal"}) fs::remove(root / (std::string("PIONEER/rekordbox/exportLibrary.db") + side), ec);
   DH_LOG(Info, "export: wrote %zu tracks, %zu playlists, %u pages to %s", recs.size(), lists.size(), total,
          opt.destination.c_str());
   return true;

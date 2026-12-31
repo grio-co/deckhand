@@ -1055,3 +1055,4 @@ foreign.choose = Choose folder...
 foreign.no_collection = No Traktor collection.nml in that folder.
 foreign.done = Imported: {added} added, {matched} already there, {playlists} playlists, {missing} files not found.
 foreign.failed = Import failed: {message}
+export.report_onelibrary_replaced = The OneLibrary database on it is written over (experimental; its history and tags are not kept).

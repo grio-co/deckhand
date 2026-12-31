@@ -18,6 +18,7 @@ struct UsbExportRequest {
   std::vector<std::int64_t> smart_playlist_ids;
   bool copy_audio = true;
   bool keep_existing = false;          // keep the playlists on the destination that the selection does not hold
+  std::string onelibrary_key_file;    // experimental: "" = do not write OneLibrary (see EXPORT.md)
   bool convert_incompatible = false;  // write 32-bit / float WAV and AIFF as 24-bit WAV on the stick (see EXPORT.md)
   std::string player_profile;         // rule table of the compatibility check; empty = "club"
   // Stems as ordinary tracks on the stick (see EXPORT.md, "Stems on the stick"). stem_mixes is a bit set of

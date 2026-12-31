@@ -1055,3 +1055,4 @@ foreign.choose = Choisir un dossier...
 foreign.no_collection = Aucun collection.nml de Traktor dans ce dossier.
 foreign.done = Importé : {added} ajoutés, {matched} déjà présents, {playlists} playlists, {missing} fichiers introuvables.
 foreign.failed = Échec de l'import : {message}
+export.report_onelibrary_replaced = La base OneLibrary qui s'y trouve est écrasée (expérimental ; son historique et ses tags sont perdus).

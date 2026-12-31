@@ -57,10 +57,12 @@ void check_destination_library(Library& lib, const UsbExportRequest& request, Ex
   report.other_playlists.clear();
   report.keep_playlists = request.keep_existing;
   report.extras_dropped = false;
-  report.unreadable_library = report.other_library = false;
+  report.unreadable_library = report.other_library = report.onelibrary_replaced = false;
   const fs::path dir = fs::path(utf8_path(request.destination)) / "PIONEER" / "rekordbox";
   std::error_code ec;
-  report.other_library = fs::exists(dir / "exportLibrary.db", ec);
+  const bool one = fs::exists(dir / "exportLibrary.db", ec);
+  report.other_library = one && request.onelibrary_key_file.empty();
+  report.onelibrary_replaced = one && !request.onelibrary_key_file.empty();
   if (!fs::exists(dir / "export.pdb", ec)) return;
   ReadExport stick;
   std::string error;
@@ -91,6 +93,12 @@ void check_destination_library(Library& lib, const UsbExportRequest& request, Ex
   constexpr std::size_t kArtworkTable = 13;
   report.extras_dropped = report.keep_playlists && !report.other_playlists.empty() && stick.table_rows.size() > kArtworkTable &&
                           stick.table_rows[kArtworkTable] > 0;
+}
+
+std::string onelibrary_key_file(const std::string& data_dir) {
+  const std::string path = data_dir + "/onelibrary.key";
+  std::error_code ec;
+  return std::filesystem::exists(utf8_path(path), ec) ? path : std::string();
 }
 
 std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const UsbExportRequest& request) {

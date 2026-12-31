@@ -16,6 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
+  Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
   AIFF, WAV and FLAC files): Settings > Library, or `deckhandctl import-traktor` / `import-serato`. Built from public
   format descriptions; not yet tried on a real Traktor or Serato library.

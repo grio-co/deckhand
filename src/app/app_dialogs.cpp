@@ -155,6 +155,7 @@ void App::export_check_job(Library& lib, const Job& j) {
   req.convert_incompatible = lib.setting("export.convert_incompatible") == "1";
   req.player_profile = lib.setting("export.player_profile");
   req.keep_existing = lib.setting("export.keep_existing", "1") == "1";
+  req.onelibrary_key_file = onelibrary_key_file(data_dir_);
   if (lib.setting("export.stems", "0") != "0") req.stem_mixes = 1;  // the stem folder on the stick is written again
   if (j.track_id > 0) req.playlist_ids.push_back(j.track_id);
   else if (j.track_id < 0) req.smart_playlist_ids.push_back(-j.track_id);
@@ -237,6 +238,7 @@ void App::draw_export_report(const Rect& m) {
     }
     if (rep.extras_dropped) add(T("export.report_extras"), 2, 0);
     if (rep.other_library) add(T("export.report_other_library"), 2, 0);
+    if (rep.onelibrary_replaced) add(T("export.report_onelibrary_replaced"), 2, 0);
     total += 15.0f * static_cast<float>(lines.size()) + 10.0f;
     rows.push_back(std::move(lines));
   }
@@ -300,7 +302,7 @@ void App::draw_export_report(const Rect& m) {
     post(j);
   }
   const float by = m.y + m.h - 44, bw = 170;
-  const bool risky = rep.unreadable_library || rep.other_library || (can_keep && !rep.keep_playlists) || (rep.will_not_play > 0 && (!rep.convert || rep.fixable < rep.will_not_play));
+  const bool risky = rep.unreadable_library || rep.other_library || rep.onelibrary_replaced || (can_keep && !rep.keep_playlists) || (rep.will_not_play > 0 && (!rep.convert || rep.fixable < rep.will_not_play));
   if (ui_button({m.x + m.w - 20 - bw, by, bw, 30}, T(risky ? "export.report_go_anyway" : "export.report_go"), true, risky ? th.warn : th.good)) {
     Job j;
     j.kind = Job::Export;

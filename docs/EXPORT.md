@@ -419,3 +419,18 @@ playlist paths (21 s, 2 GB) and long-path parent walks (3 s, 1.6 GB); ANLZ tag h
 Bounds: files are read whole only when regular and at most 1 GiB (databases) / 64 MiB (analysis files); what a
 reader keeps from a database is at most twice its size plus 64 MiB; rows and their strings are read inside their
 page, tag fields inside their tag.
+
+## OneLibrary (`exportLibrary.db`), experimental
+
+Written beside `export.pdb` only when switched on: put the database key, on one line, in `onelibrary.key` in DeckHand's
+data folder, or pass `deckhandctl export DEST --onelibrary-key FILE`. DeckHand ships no key. The key in circulation was
+taken out of the vendor's software; whether you may use it is between you and their licence.
+
+The tables follow the community description (pyrekordbox, "OneLibrary format"). **Nothing has been compared with a file
+written by rekordbox, or loaded on a player.** A player may prefer this file over `export.pdb`: do not rely on a stick
+that has it until that stick has loaded on the player. Delete `exportLibrary.db` to go back.
+
+Guesses: cue `kind` (0 memory, A-C 1-3, D-H 5-9), playlist `attribute` (1 = folder), `dbVersion` "1000", the search
+strings (copies of the names), the cipher settings (SQLCipher's defaults). Left empty: the menu, category and sort
+tables, artwork, history, tags, and the MPEG seek fields of cues. Tracks kept from the stick have no cue rows here (their
+cues stay in the analysis files).

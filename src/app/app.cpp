@@ -765,6 +765,7 @@ void App::run_job(Library& lib, const Job& j) {
       req.destination = j.path;
       const ApiExportRequest* ar = j.export_req.get();
       req.keep_existing = !ar && lib.setting("export.keep_existing", "1") == "1";  // the API and CLI replace, as before
+      if (!ar) req.onelibrary_key_file = onelibrary_key_file(data_dir_);
       req.convert_incompatible = j.flag || (ar && ar->convert_incompatible) || lib.setting("export.convert_incompatible") == "1";
       const std::string profile = ar && !ar->player_profile.empty() ? ar->player_profile : j.text;
       req.player_profile = profile.empty() ? lib.setting("export.player_profile") : profile;

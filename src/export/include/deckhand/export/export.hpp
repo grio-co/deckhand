@@ -138,6 +138,9 @@ struct ExportOptions {
   // their tracks keep their audio and analysis files. Cover art and play history written by another program are not carried
   // over. Default off: the library on the stick is replaced.
   bool keep_existing = false;
+  // EXPERIMENTAL: also write PIONEER/rekordbox/exportLibrary.db ("OneLibrary"), encrypted with the key in this file.
+  // "" = off. See docs/EXPORT.md: unverified against the vendor's software and on players.
+  std::string onelibrary_key_file;
   // Test hooks. available_bytes_override >= 0 replaces the free-space query of the destination volume;
   // fail_after_commits >= 0 makes the commit phase fail after that many files were moved into place.
   std::int64_t available_bytes_override = -1;

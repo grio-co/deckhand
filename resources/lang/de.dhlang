@@ -1055,3 +1055,4 @@ foreign.choose = Ordner wählen...
 foreign.no_collection = In diesem Ordner gibt es keine Traktor-collection.nml.
 foreign.done = Importiert: {added} neu, {matched} schon vorhanden, {playlists} Playlists, {missing} Dateien nicht gefunden.
 foreign.failed = Import fehlgeschlagen: {message}
+export.report_onelibrary_replaced = Die OneLibrary-Datenbank darauf wird überschrieben (experimentell; Verlauf und Tags bleiben nicht erhalten).

@@ -70,6 +70,7 @@ int usage() {
                "  purge-playlist-trash [--id TRASH_ID] [--days N]   drop one entry, or those older than N days (default 0 = all)   [--data DIR]\n"
                "  list       [--playlist ID] [--search TEXT] [--data DIR]\n"
                "  export DIR [--playlist ID] [--no-copy 1] [--convert 1] [--profile ID] [--data DIR]   write a club-player USB export\n"
+               "      [--onelibrary-key FILE]   experimental: also write the OneLibrary database, with the key in FILE\n"
                "         [--stems off|acapella+instrumental|all|LIST] [--stem-bits 16|24] [--stems-inline 1] [--stems-folder NAME]   stems as extra tracks\n"
                "  verify-device DIR [--no-audio 1]   pre-gig check of an exported stick\n"
                "  compare-export REFERENCE OURS [--validate 1]   field-by-field comparison with another program's export (reads both only)\n"
@@ -349,6 +350,7 @@ int main(int argc, char** argv) {
       req.copy_audio = !std::atoi(arg_value(argc, argv, "--no-copy", "0"));
       req.convert_incompatible = std::atoi(arg_value(argc, argv, "--convert", "0")) != 0;
       req.player_profile = arg_value(argc, argv, "--profile", "");
+      req.onelibrary_key_file = arg_value(argc, argv, "--onelibrary-key", "");
       {
         std::string stem_error;
         if (!usbexport::parse_stem_mixes(arg_value(argc, argv, "--stems", "off"), req.stem_mixes, stem_error)) {
