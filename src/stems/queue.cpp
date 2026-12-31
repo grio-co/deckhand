@@ -215,7 +215,7 @@ void StemQueue::run() {
     if (j->abort) { requeue(); continue; }
     std::string key = content_key(audio, model_id_);
     update(*j, [&](JobInfo& i) { i.key = key; });
-    if (cache_.has_stems(key)) { cache_.open(key); finish(JobState::AlreadyCached); continue; }
+    if (cache_.has_stems(key) && cache_.open(key)) { finish(JobState::AlreadyCached); continue; }  // a damaged file is made again
     if (!model) {
       model = factory_ ? factory_(&err) : nullptr;
       if (!model) { finish(JobState::Failed, err.empty() ? "no model available" : err); continue; }

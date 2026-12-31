@@ -568,6 +568,11 @@ class Txn {
     return true;
   }
 
+  // True when this run had to create the folder.
+  bool created(const fs::path& dir) const {
+    return std::find(created_dirs_.begin(), created_dirs_.end(), dir) != created_dirs_.end();
+  }
+
   // Registers `final` and returns the temporary path to write to.
   fs::path stage(const fs::path& final) {
     entries_.push_back({final, fs::path(final.string() + ".dhtmp"), false, false});
@@ -1205,6 +1210,8 @@ static bool export_usb_impl(const std::vector<ExportTrack>& tracks, const std::v
                             const ExportOptions& options, std::string& error, ExportResult* result) {
   error.clear();
   Txn txn;
+  std::error_code start_ec;
+  const bool had_destination = !options.destination.empty() && fs::is_directory(fs::path(options.destination), start_ec);
   try {
     std::vector<ExportTrack> all;
     std::vector<ExportPlaylist> lists;
@@ -1229,6 +1236,11 @@ static bool export_usb_impl(const std::vector<ExportTrack>& tracks, const std::v
   } catch (...) {
     error = "export: unknown failure";
   }
+  // A stick pulled mid-export shows up as whatever write failed next: say what happened instead. Asked before the
+  // rollback; a destination this run had to create again was gone too.
+  std::error_code end_ec;
+  if (had_destination && (!fs::is_directory(fs::path(options.destination), end_ec) || txn.created(fs::path(options.destination))))
+    error = "export: the destination " + options.destination + " is gone (was the USB stick removed?) - " + error;
   try {
     txn.rollback();
   } catch (...) {
