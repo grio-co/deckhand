@@ -540,6 +540,31 @@ void test_late_tempo_change(double bpm) {
   CHECK(std::fabs(g.sections.back().bpm - bpm) < 0.2);
 }
 
+// The same track in each mode, and the Automatic threshold either side of how much of it runs at the second tempo.
+void test_tempo_modes() {
+  const auto late = [](double from) {
+    const auto beats = make_beats(0.248, 240.0, [from](double t) { return t < from ? 128.0 : 140.0; }, 0.0, 7);
+    return render_beats(beats, 240.0, true, 4242);
+  };
+  const auto run = [](const Pcm& p, TempoMode mode, double share) {
+    AnalysisOptions o;
+    o.tempo_mode = mode;
+    o.dynamic_share = share;
+    const BeatGrid g = analyse_beats(p.d.data(), p.frames, kRate, o);
+    CHECK(g.ok);
+    std::printf("  mode %d threshold %.2f: sections=%zu off=%.2f bpm=%.3f\n", int(mode), share, g.sections.size(), g.off_share, g.bpm);
+    return g;
+  };
+  const Pcm quarter = late(180.0);
+  CHECK(run(quarter, TempoMode::Automatic, 0.15).sections.size() >= 2);
+  CHECK(run(quarter, TempoMode::Automatic, 0.50).sections.size() == 1);
+  const BeatGrid forced = run(quarter, TempoMode::Steady, 0.15);
+  CHECK(forced.sections.size() == 1);
+  CHECK(std::fabs(forced.bpm - 128.0) < 0.05);
+  CHECK(run(quarter, TempoMode::Dynamic, 0.50).sections.size() >= 2);
+  CHECK(run(late(220.0), TempoMode::Automatic, 0.15).sections.size() == 1);  // under a tenth of the track
+}
+
 void run_fluid(const char* name, const std::vector<double>& beats, double seconds, bool fluid_opt, bool expect_steady,
                double max_bound, std::size_t min_sections, std::size_t max_sections, bool check) {
   Pcm p = render_beats(beats, seconds, true, 4242);
@@ -1288,6 +1313,7 @@ int main() {
   test_steady_through_syncopation(0.0, 0.0, 45.0, 420.0);  // only the first breakdown is low
   test_late_tempo_change(131.0);
   test_late_tempo_change(140.0);
+  test_tempo_modes();
   std::printf("key\n");
   for (int tonic : {0, 6, 8, 10}) test_key_progression(tonic, false);
   for (int tonic : {9, 4, 1, 3}) test_key_progression(tonic, true);

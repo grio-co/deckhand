@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Beat grid tempo: Steady, Automatic (the default) or Dynamic, in Settings and per track from the right-click menu.
+  Automatic gives one grid unless more of the track than a chosen percentage (15 %) clearly leaves one tempo. Tracks
+  with more than one tempo are marked "~" in the list and collected under "Dynamic tempo" below the Collection.
 - Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
   "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
   or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that

@@ -16,6 +16,9 @@ struct TempoSection {
   int bar_beat = 1;          // 1..4: position in the bar of that first beat (1 = downbeat)
 };
 
+// How the beat grid treats tempo. Automatic gives one grid unless the track clearly runs at more than one tempo.
+enum class TempoMode { Automatic, Steady, Dynamic };
+
 struct AnalysisOptions {
   bool beats = true;
   bool key = true;
@@ -25,6 +28,8 @@ struct AnalysisOptions {
   double preferred_min_bpm = 78.0;   // octave errors are resolved towards this range
   double preferred_max_bpm = 176.0;
   bool fluid_grid = true;            // follow tempo drift/changes with extra sections (off: coarse segmentation as before)
+  TempoMode tempo_mode = TempoMode::Automatic;
+  double dynamic_share = 0.15;       // Automatic goes dynamic above this BeatGrid::off_share
   bool phrases = true;               // phrase segmentation (analyse() only; needs ~30 s of audible audio)
 };
 
@@ -38,6 +43,7 @@ struct BeatGrid {
   int downbeat_phase = 0;            // beats_ms[i] is a downbeat when i % 4 == downbeat_phase
   double downbeat_confidence = 0;    // 0..1
   bool steady = true;                // judged one steady tempo (a single section); false = fluid (several sections)
+  double off_share = 0;              // of the stretches with a clear beat, the share that one steady grid does not fit
   double stability = 1.0;            // 0..1: 1 = metronomic, lower = the tempo wanders / the grid needed many sections
 };
 

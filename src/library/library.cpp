@@ -415,6 +415,13 @@ void Library::migrate() {
   }
 }
 
+std::vector<std::int64_t> Library::dynamic_tempo_ids() {
+  std::vector<std::int64_t> ids;
+  Stmt s(db_, "SELECT track_id FROM beatgrids GROUP BY track_id HAVING count(*) > 1");
+  while (s.step()) ids.push_back(s.i64(0));
+  return ids;
+}
+
 std::int64_t Library::track_count() {
   Stmt s(db_, "SELECT count(*) FROM tracks");
   return s.step() ? s.i64(0) : 0;

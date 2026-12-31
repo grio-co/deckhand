@@ -6,6 +6,7 @@
 
 #include "deckhand/app/cue_suggest.hpp"
 #include "deckhand/app/local_sync.hpp"
+#include "deckhand/services/track_analysis.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -93,6 +94,30 @@ void App::skin_popups(ui::SkinView& view) {
 
 // ---- what the menus offer --------------------------------------------------------------------------------------------
 
+// "Tempo: ..." for one track, the one in force ticked.
+void App::tempo_menu_items(std::vector<MenuItem>& items, std::int64_t track_id) {
+  std::string now = lib_->setting(tempo_override_key(track_id));
+  if (now.empty()) now = lib_->setting("grid.tempo_mode", "auto");
+  bool first = true;
+  for (const char* mode : {"auto", "steady", "dynamic"}) {
+    items.push_back({T(std::string("menu.tempo_") + mode), [this, track_id, mode] { set_tempo_override(track_id, mode); }, now == mode, first});
+    first = false;
+  }
+}
+
+// Kept for the track whatever the setting says, and applied by analysing it again (a locked grid is left alone).
+void App::set_tempo_override(std::int64_t track_id, const char* mode) {
+  lib_->set_setting(tempo_override_key(track_id), mode);
+  for (int d = 0; d < kMaxDecks; ++d) {
+    if (!views_[d].loaded || views_[d].track_id != track_id) continue;
+    PrepArgs a;
+    std::string error;
+    if (!prep(d, "grid.reanalyse", a, error) && !error.empty()) set_status(error);
+    return;
+  }
+  set_status(T("status.tempo_on_next_analysis"));
+}
+
 // A deck: its track's analysis and cues.
 void App::deck_menu(int deck) {
   if (deck < 0 || deck >= kMaxDecks) return;
@@ -123,6 +148,7 @@ void App::deck_menu(int deck) {
                      post(std::move(j));
                    }});
   items.push_back({T("menu.analyse"), run("grid.reanalyse")});
+  if (track > 0) tempo_menu_items(items, track);
   items.push_back({T("menu.grid_edit"), run("grid.edit"), grid_edit_[deck].load(), true});
   open_menu(std::move(items));
 }
@@ -225,6 +251,7 @@ void App::track_menu(std::int64_t track_id) {
                      }});
     break;
   }
+  if (ids.size() == 1) tempo_menu_items(items, track_id);
   open_menu(std::move(items));
 }
 

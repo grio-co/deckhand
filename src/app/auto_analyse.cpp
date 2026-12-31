@@ -193,7 +193,7 @@ void AutoAnalyser::process(Library& lib, std::int64_t id, bool& ok) {
       return;
     }
     if (quit_) return;
-    const TrackAnalysis a = analyse_track(*audio);
+    const TrackAnalysis a = analyse_track(*audio, analysis_options(lib, id));
     ++decodes_;
     stored = store_analysis(lib, id, a, true).stored;
     ensure_last_sound(lib, id, *audio);

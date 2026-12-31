@@ -297,6 +297,10 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
       if (views_[di].loaded && views_[di].track_id == t.id)
         dl_.text(row.x + 6 + 9.0f * static_cast<float>(di), ty + 1, deck_letter(di), 10, deck_color(di), Align::Left, 0, 1);
     }
+    if (dynamic_ids_.count(t.id)) {  // the grid has more than one tempo: worth a look
+      dl_.text(row.x + badge - 24, ty, "~", 12, th.accent, Align::Left, 0, 1);
+      tip({row.x + badge - 26, row.y, 12, row.h}, T("browser.dynamic_tip"));
+    }
     if (missing) dl_.text(row.x + badge - 12, ty, "!", 12, th.warn, Align::Left, 0, 1);
     else if (track_remote(t)) {  // plays from a share or an external drive
       draw_remote_mark(row.x + badge - 14, ty, th.accent);
