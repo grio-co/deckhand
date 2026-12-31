@@ -150,6 +150,10 @@ Gaps in the incumbent that DeckHand should close (owner's list, 2026-11-26)
 - [x] Remove analysis selectively across many tracks (API and CLI)
 - [~] Automix and play queue with per-track points and "play next" (simulation-tested; never heard;
       untested with the separate engine process)
+- [~] AutoDJ: playlists generated from the analysis, a transition chosen per pair of tracks (incl. the new filter
+      transition), on-screen controls lit as automix operates them, an action log, and an optional AI agent per deck
+      (Claude, OpenAI, Gemini, OpenAI-compatible; keys in the Keychain). Simulation-tested with fake agents; never heard,
+      no real AI service called, panel and settings unseen
 - [x] Duplicate finder with merge (panel, API, CLI)
 - [~] Opt-in metadata fill from an open music database (album, year, genre; never tried against the real
       service; that database has no key data, so key stays with local analysis)

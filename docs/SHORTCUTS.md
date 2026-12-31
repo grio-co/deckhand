@@ -85,6 +85,7 @@ Besides the engine's control table the keymap can call these application actions
 | `Mod+Shift+B` | Link the playhead of deck 2 to the playhead of deck 1 | `ui.link.2.1` |
 | `F9` | What goes well after the track on air | `ui.suggestions` |
 | `Mod+Shift+Y` | Play the top suggestion next | `ui.queue_suggestion` |
+| `Mod+Alt+G` | AutoDJ: generated playlists, unattended mixing and its log | `ui.autodj` |
 | `F10` | Preparation mode: two headphone players on decks 3 and 4 | `ui.prep` |
 | `Mod+,` | Open or close the settings | `ui.settings` |
 | `F1` | Open or close the keyboard shortcuts | `ui.shortcuts` |

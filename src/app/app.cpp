@@ -3,6 +3,7 @@
 // code-drawn fallback in app_legacy.cpp.
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
+#include "cover_art.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
@@ -101,6 +102,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
   apply_input(false);
   setup_automix();
+  setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
@@ -160,6 +162,8 @@ App::App(const dh_platform& platform, const dh_config& config)
     j.kind = Job::Sync;
     post(j);
   }
+  request_scan({});  // watched music folders: add what appeared since the last run
+  pads_load_config(*lib_);
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
   if (lib_->track_count() == 0 && import_v6_available() && std::filesystem::exists(source_db()) &&
       std::filesystem::exists(data_dir_ + "/source-v6.key")) {
@@ -519,6 +523,11 @@ void App::control_main() {
       }
     }
     if (automix_) automix_->tick();
+    if (adj_) {
+      adj_->tick();
+      adj_on_ = adj_->status().running;
+      autodj_glow_tick();
+    }
     if (prep_) prep_->tick();
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
@@ -651,26 +660,18 @@ void App::run_job(Library& lib, const Job& j) {
       }
       break;
     case Job::AddFile: {
-      FileTags tags;
-      read_file_tags(j.path, tags);
-      NewTrack t;
-      t.path = j.path;
-      t.title = tags.title.empty() ? std::filesystem::path(j.path).stem().string() : tags.title;
-      t.artist = tags.artist;
-      t.album = tags.album;
-      t.duration_ms = tags.duration_ms;
-      const auto existing = lib.track_id_for_path(j.path);
-      const std::int64_t id = existing ? *existing : lib.upsert_track(t);
-      rows_dirty_ = true;
-      const int burst = add_burst_.note(now_seconds(), !existing);
+      bool fresh = false;
+      const std::int64_t id = add_track_file(lib, j.path, &fresh);
+      const int burst = add_burst_.note(now_seconds(), fresh);
       if (burst > 1) set_status(T("status.added_many", {{"count", burst}}));
-      else set_status(T("status.added", {{"title", t.title}}));
+      else if (const auto row = lib.track(id)) set_status(T("status.added", {{"title", row->title}}));
       reveal_id_ = id;  // the table shows it at its next refresh (when it can contain it)
       rows_dirty_ = true;
-      if (analyser_) analyser_->enqueue(id);
       if (j.deck >= 0) load_track(lib, j.deck, id);
       break;
     }
+    case Job::ScanFolder: scan_job(lib); break;
+    case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
     case Job::RestoreSamples:
@@ -841,7 +842,22 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     case Job::LoadSample: {
       std::string error;
-      const std::shared_ptr<TrackAudio> audio = decode_file(j.path, error);
+      std::string sample_path = j.path;
+      if (sample_path.empty() && j.track_id > 0) {  // the track selected in the browser
+        if (const auto row = lib.track(j.track_id)) sample_path = row->path;
+      }
+      if (sample_path.empty()) {  // nothing to load: the slot is emptied
+        if (j.slot < 0 || j.slot >= kSamplerSlots) break;
+        engine_->sampler_load(j.slot, nullptr);
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          sampler_names_[j.slot].clear();
+        }
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), "");
+        set_status(T("pads.cleared", {{"slot", j.slot + 1}}));
+        break;
+      }
+      const std::shared_ptr<TrackAudio> audio = decode_file(sample_path, error);
       if (!audio) {
         set_status(T("status.error", {{"message", error}}));
         break;
@@ -852,11 +868,11 @@ void App::run_job(Library& lib, const Job& j) {
       if (j.slot >= 0 && j.slot < kSamplerSlots) {
         {
           std::lock_guard<std::mutex> lock(state_mutex_);
-          sampler_names_[j.slot] = std::filesystem::path(j.path).stem().string();
+          sampler_names_[j.slot] = std::filesystem::path(sample_path).stem().string();
         }
-        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), j.path);  // restored at the next start
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), sample_path);  // restored at the next start
       }
-      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(j.path).stem().string()}}));
+      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(sample_path).stem().string()}}));
       break;
     }
     case Job::HistoryStart:
@@ -1109,18 +1125,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 800);
+  info.overview.resize(800);  // a track without a waveform: flat
   if (attach_only) {  // the engine already holds this track: only rebuild what the UI shows
     if (engine_->deck(deck).track_id != track_id) return;
   } else {
@@ -1159,6 +1165,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     apply_key_sync_settings(*engine_, parse_key_sync_settings(lib.setting("keysync.mode"), lib.setting("keysync.fine"), lib.setting("keysync.limit")), deck);
   }
   attach_stems(lib, deck, track_id);
+  info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck] = std::move(info);
@@ -1250,6 +1258,10 @@ void App::browse_press() {
 }
 
 void App::load_selected(int deck) {
+  if (deck >= kLoadToSamplerSlot) {  // SHIFT + an empty sampler pad on the controller
+    load_sample_from_selection(deck - kLoadToSamplerSlot);
+    return;
+  }
   std::int64_t id = 0;
   {
     std::lock_guard<std::mutex> lock(browse_mutex_);
@@ -1276,13 +1288,16 @@ void App::apply_tree_selection() {  // browse_mutex_ held
   if (tree_sel_ < 0 || tree_sel_ >= static_cast<int>(tree_.size())) return;
   const TreeItem& item = tree_[static_cast<std::size_t>(tree_sel_)];
   confirm_delete_ = 0;
+  tree_multi_.clear();  // a click with shift or command puts its selection back (draw_tree)
   if (item.kind == TreeItem::HistoryHeader) return;  // a heading shows nothing
   if (item.kind == TreeItem::DiskHeader) {
     disk_on_ = !disk_on_;
+    if (disk_on_) request_scan({});
     rows_dirty_ = true;
     return;
   }
   if (item.kind == TreeItem::DiskFolder) {
+    request_scan(item.path);  // a watched folder (or one that holds or lies in one) is brought up to date when it is opened
     disk_path_ = item.path;
     if (!disk_open_.erase(item.path)) disk_open_.insert(item.path);  // a second click closes it again
   }
@@ -1421,7 +1436,26 @@ void App::text(const char* utf8) {
 }
 
 void App::open_file(const std::string& path, float x, float y) {
+  {
+    std::error_code ec;
+    if (std::filesystem::is_directory(utf8_path(path), ec)) {  // a folder: watch it and add what is in it
+      add_music_folder(path);
+      return;
+    }
+  }
   const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+  if (panel_ == Panel::Pads && pads_tab_ == 3 && x >= 0) {  // dropped on a sampler row of the pads panel
+    for (int i = 0; i < kSamplerSlots; ++i) {
+      if (pads_row_rect_[i].contains(px, py)) {
+        Job j;
+        j.kind = Job::LoadSample;
+        j.slot = i;
+        j.path = path;
+        post(j);
+        return;
+      }
+    }
+  }
   if (panel_ == Panel::Sampler && x >= 0) {  // dropped on a sampler slot
     for (int i = 0; i < kSamplerSlots; ++i) {
       if (sampler_slot_rect_[i].contains(px, py)) {
@@ -1485,6 +1519,7 @@ void App::refresh_pane_rows() {
   for (const SmartPlaylist& sp : lib_->smart_playlists())  // saved rule sets: live, counted when the tree is built
     tree_.push_back({TreeItem::Smart, sp.id, 0, sp.name, static_cast<int>(lib_->query_ids(sp.rules, sp.match_all).size())});
   {  // the library by the directories of its files (opens and closes like a folder)
+    watch_ = lib_->watch_folders();
     tree_.push_back({TreeItem::DiskHeader, 0, 0, T("browser.disk"), 0});
     if (disk_on_ || view_ == TreeItem::DiskFolder) {
       const auto add_disk = [&](auto&& self, const std::string& dir, int depth) -> void {
@@ -1494,6 +1529,7 @@ void App::refresh_pane_rows() {
           if (++shown > 300) break;
           TreeItem it{TreeItem::DiskFolder, 0, depth, f.name, f.total};
           it.path = f.path;
+          it.watched = std::find(watch_.begin(), watch_.end(), f.path) != watch_.end();
           tree_.push_back(std::move(it));
           if (f.has_children && disk_open_.count(f.path)) self(self, f.path, depth + 1);
         }
@@ -1506,6 +1542,10 @@ void App::refresh_pane_rows() {
     tree_.push_back({TreeItem::HistoryHeader, 0, 0, T("browser.history"), 0});
     for (std::size_t i = 0; i < sessions.size() && i < 30; ++i)
       tree_.push_back({TreeItem::HistorySession, sessions[i].id, 1, date_text(sessions[i].started_at_ms), sessions[i].entries});
+  }
+  for (auto it = tree_multi_.begin(); it != tree_multi_.end();) {  // drop what is no longer in the tree
+    const bool there = std::any_of(tree_.begin(), tree_.end(), [&](const TreeItem& t) { return static_cast<int>(t.kind) == it->first && t.id == it->second; });
+    it = there ? std::next(it) : tree_multi_.erase(it);
   }
   // Keep the tree selection on the item being viewed, even when the tree changed.
   tree_sel_ = 0;
@@ -1586,6 +1626,12 @@ void App::prepare_frame() {
   if (!status_note_.empty()) {
     set_status(status_note_);
     status_note_.clear();
+  }
+  overview_fill_tick(now_seconds());
+  row_wave_fetches_ = 0;
+  if (!add_folder_pending_.empty()) {  // "+" on the Folders row of the tree
+    add_folder_pending_.clear();
+    choose_music_folder();
   }
   pump_dialogs();
   {  // plug-in rescan: progress while it runs, the outcome when it ends

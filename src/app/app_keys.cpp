@@ -359,6 +359,9 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
   } else if (n == "suggestions") {
     if (panel_ == Panel::Suggest) close_panel();
     else open_panel(Panel::Suggest);
+  } else if (n == "autodj") {
+    if (panel_ == Panel::AutoDj) close_panel();
+    else open_panel(Panel::AutoDj);
   } else if (n == "prep") {
     if (panel_ == Panel::PrepMode) close_panel();
     else open_panel(Panel::PrepMode);

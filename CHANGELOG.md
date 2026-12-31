@@ -6,6 +6,57 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- AutoDJ (Mod+Alt+G, or "AutoDJ" on the play queue tab): builds its own playlists from the analysis of the library
+  (tempo, key, energy and rating, along an energy curve you choose: rises and falls, builds up, peaks in the middle or
+  stays level, for 30 minutes to 3 hours), keeps each as an ordinary playlist in the folder "AutoDJ" (a new one every
+  time, never overwriting), and plays it unattended through automix. Tracks under a minute (samples, loops) and tracks
+  whose file is gone are left out. For every pair of tracks it chooses the transition:
+  a long crossfade when the energy drops or both are quiet, a filter sweep when the next track hits harder or the keys
+  clash, an echo out or a fade when the tempos are too far apart or there is no beat grid. A track's or queue entry's
+  own transition still wins. Controls `automix.autodj`, `automix.autodj_start`, `automix.autodj_stop`,
+  `automix.autodj_generate`.
+- New automix transition `filter`: the outgoing track's filter sweeps up while the next comes in, and is open again
+  afterwards (global setting, per track, per queue entry and per mix link).
+- The controls automix operates light up on screen while it moves them (faders, bass, filter, tempo, play, effect,
+  crossfader), for as long as a ramp runs, and the AutoDJ panel shows a running log: every move with its time, deck and
+  length, every track pick and transition with the reason, and when you take a control over. The same lines go to the
+  log file, and each move is the WebSocket event `automix.action`.
+- While AutoDJ is on, the edge of the DeckHand window glows and sparkles, every control it presses or turns sparkles
+  with more sparkles dripping off it, and a box in the bottom right corner shows "AutoDJ: ON", who decides on each
+  deck (the rules or which agent and model, and when an agent is being asked), what it is doing right now, the next
+  track and transition, and the reason for that decision in its maker's own words.
+- Settings > AI: an optional agent per deck that advises AutoDJ (Claude, OpenAI, Gemini, or any OpenAI-compatible
+  server at an https address of your own). The agent picks the next track for its deck from the rules' best candidates
+  and the transition from DeckHand's own list, with its reason in the log; a slow, failed or invalid answer leaves the
+  choice to the built-in rules, and no agent ever moves a control itself. Off until switched on: when on, only title,
+  artist, tempo, key, genre and energy of the playing track and of up to eight candidates are sent. API keys are kept
+  in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
+  settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
+  cannot be used there.
+- Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
+  pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
+  picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
+  a time) and for the highlighted track. The whole collection is never worked through.
+- Cue detection numbers the hot cues it adds in track order (1-8 from the start to the end, in the free slots). The
+  old order (by importance: load, mix in, first drop, ...) is the setting "Number detected cues ..." switched off
+  (`cue.suggest_order = rank`).
+- Performance pads on screen follow each deck's pad mode: hot cue, pad FX, beat jump and sampler, chosen by the
+  controller's mode buttons or "Pad mode" in the top bar (default skin). "Pads" beside it opens the new Pads panel:
+  one row for each of the 16 pads in every mode (which hot cue, which effect and how long, how far to jump and which
+  way), and for the sampler what every slot holds at a glance, with loop / one-shot, load (drop a file on the row or
+  take the selected track) and clear. The set-up is kept per machine and the controller's pads follow it.
+- DDJ-FLX4: SHIFT + pad now does what the unit's own diagram shows: hot cue = delete the cue, pad FX = pads 9-16,
+  beat jump pads 7 / 8 = every jump size halves / doubles, sampler = load the selected track into an empty slot or stop
+  the slot (a loop only: a one-shot plays on).
+- DDJ-FLX4: SMART CFX (96 00, SHIFT 96 08) steps the effect the CFX knobs drive on both decks. The mapping had no rule
+  for it although the test notes said so. The platter shows the effect's name while it is not the plain filter.
+- The cover stored in a file's ID3v2 tag (MP3) is shown on the platter of the deck the track is loaded on.
+- Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
+  audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
+  starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it
+  stops watching (the tracks stay). The list is kept per machine and is not synced.
+- Playlist tree: shift-click and command/control-click select several playlists, folders and smart playlists; Delete
+  moves all of them to the playlist trash. Remove takes every selected track out of a playlist, not only one.
 - Track details: edit album, genre, comment and the colour tag, not only title, artist, key and rating.
 - Scrolling waveforms have a glossy, see-through finish: each band is shaded with a highlight and a crisp bright edge,
   and the columns are thinner.

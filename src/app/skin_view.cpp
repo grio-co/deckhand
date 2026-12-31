@@ -266,7 +266,7 @@ Target map_binding(std::string_view n) {
   if (g == "app" && s.size() == 3 && s[1].name == "controller" && s[2].name == "open") return action("controller_open");  // the controller's name: click opens its panel
   if (g == "app" && s.size() == 2) {
     const std::string& k = s[1].name;
-    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain"})
+    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain", "pads", "pad_mode"})
       if (k == a) return action(a);
     for (const char* i : {"any_grid_edit", "controller", "audio", "status", "has_import", "multi_language", "multi_skin", "has_four", "rec_time", "tracks_loading", "multi_window", "capture_active", "rec_active", "rec_status"})
       if (k == i) return info(i);
@@ -989,6 +989,7 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
       const float rad = w.kind == skin::Kind::Knob ? std::min(r.w, r.h) / 2 : std::max(st.radius, 4.0f);
       dl_.rrect(r.x, r.y, r.w, r.h, rad, with(0.22f));
       dl_.rrect_outline(r.x - 1, r.y - 1, r.w + 2, r.h + 2, rad + 1, with(0.95f), 2.0f);
+      lit_marks_.push_back({i, r, lit});
     }
   }
 }
@@ -1063,7 +1064,9 @@ void SkinView::frame(SkinHost& host, const Input& in, double now_s) {
   if (active_ >= 0 && in.down && !in.pressed) handle_drag(host, in);
   hot_ = in.down ? -1 : pick(in.x, in.y);
 
+  lit_marks_.clear();
   for (std::size_t i = 0; i < layout_.widgets.size(); ++i) draw_widget(static_cast<int>(i), host, in, now_s, dt_ms, hidden_[i] != 0);
+  for (const LitMark& m : lit_marks_) host.control_lit(slots_[static_cast<std::size_t>(m.widget)].target, m.rect, m.lit);
 }
 
 }  // namespace deckhand::ui

@@ -69,7 +69,7 @@ struct AutomixPoints {
   std::optional<double> mix_in_ms;           // where the track starts playing when it is mixed in
   std::optional<double> mix_out_ms;          // where the track has been mixed out completely (the transition ends here)
   std::optional<double> transition_beats;    // preferred transition length
-  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out"
+  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out" | "filter"
   std::optional<double> max_play_ms;         // longest time the track plays, counted from its mix-in
   bool empty() const { return !mix_in_ms && !mix_out_ms && !transition_beats && !transition_type && !max_play_ms; }
 };
@@ -448,6 +448,10 @@ class Library {
   void set_analysis_cues(std::int64_t track_id, std::optional<double> load_cue_ms, std::optional<double> first_sound_ms);
   void set_last_sound_ms(std::int64_t track_id, std::optional<double> ms);  // not journalled (derived data)
   // Phrase sections and compact per-bar data (derived data, not journalled). nullopt when never analysed.
+  // A small picture of the whole track for the track list: triples of low / mid / high peaks (0..255), left to right.
+  // Empty when none is stored (the track was never decoded). A cache: not journalled, not synced.
+  std::vector<std::uint8_t> overview(std::int64_t track_id);
+  void set_overview(std::int64_t track_id, const std::vector<std::uint8_t>& lmh);
   std::optional<StoredPhrases> phrases(std::int64_t track_id);
   void set_phrases(std::int64_t track_id, const StoredPhrases& p);
   void clear_phrases(std::int64_t track_id);
@@ -630,6 +634,14 @@ class Library {
                                              bool descending = false, std::map<std::int64_t, std::string>* sources = nullptr);
   // The library by the directories of its files. Children of `dir` ("" = top: the roots of the paths).
   std::vector<DiskFolder> disk_folders(const std::string& dir = {});
+  // Watched music folders: directories whose audio files are added to the library when they are scanned (at start and
+  // when one is opened). Kept in the setting "library.watch_folders" (one per line), which stays on this machine.
+  std::vector<std::string> watch_folders();
+  bool add_watch_folder(const std::string& dir);     // false when it, or a folder that contains it, is watched already
+  bool remove_watch_folder(const std::string& dir);  // false when it was not watched; the tracks stay in the library
+  bool in_watch_folder(const std::string& dir);      // dir is a watched folder or lies inside one
+  // Audio files in dir and below that the library does not hold yet (hidden files and directories are skipped).
+  std::vector<std::string> new_files_in(const std::string& dir, const std::function<bool()>& cancelled = {});
   std::vector<std::int64_t> disk_folder_track_ids(const std::string& dir, bool recursive, const std::string& search,
                                                   SortKey sort = SortKey::Default, bool descending = false);
 

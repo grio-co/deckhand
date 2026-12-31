@@ -166,7 +166,9 @@ transition starts `transition_beats` before the mix-out, on the nearest bar line
 
 Transitions: `crossfade` (equal power on the channel faders, bass swap halfway by the low EQ), `cut` (on the bar), `fade`
 (fade out, then the next fades in; used for tracks without a beat grid, timed in seconds), `echo_out` (the outgoing track is cut
-into an echo tail). The tempo of the incoming track starts at the outgoing tempo and ramps back to its own over the transition,
+into an echo tail), `filter` (the outgoing track's filter sweeps up while the next one comes in, its fader follows over the
+second half, and the filter is open again afterwards; a crossfade when that deck's filter is in use or the tracks are not
+synced). The tempo of the incoming track starts at the outgoing tempo and ramps back to its own over the transition,
 unless the gap is above `max_sync_gap_pct` (8 %): then it keeps its own tempo and `unsynced_type` (cut by default) is used.
 Length and type come from the outgoing track's entry override, the incoming track's entry override, then their own points, then
 the global settings. Automix drives the channel faders and sets the crossfader to the centre; the crossfader is left at the
@@ -176,9 +178,21 @@ jog, load) abandons the transition; `hands_off` carries on regardless.
 
 WebSocket `events` topic: `queue.changed` (`revision`, `size`), `automix.state`, `automix.transition_start` (`type`,
 `from_deck`, `to_deck`, `from_track`, `to_track`, `beats`, `synced`), `automix.transition_end`, `automix.entry_failed`
-(a track that cannot be loaded is skipped), `automix.override`, `automix.finished`. After a restart the queue is restored
+(a track that cannot be loaded is skipped), `automix.override`, `automix.finished`, `automix.action` (every control automix operates, as it does so: `control` such as
+`deck1.fader`, `deck2.eq_low`, `deck1.filter`, `deck2.play`, `deck1.fx4.on` or `mixer.crossfader`, `deck`, `value` (-1 for
+a play press) and `seconds`, the length of the move when it is a ramp). After a restart the queue is restored
 (an entry whose transition was scheduled but had not started is first again) and automix waits for `start`; `resume_available`
 says it was running.
+
+AutoDJ sits on top of automix and is driven through the controls `automix.autodj` (0 stop, 1 start, no value = toggle),
+`automix.autodj_start`, `automix.autodj_stop` and `automix.autodj_generate`. It builds a playlist from the stored analysis
+(tempo, key, energy, rating; an energy curve over the length asked for), stores it as an ordinary playlist in the folder
+"AutoDJ", feeds the play queue one track ahead and chooses the type and length of every transition from the two tracks
+(tempo gap, key match, energy at the join), unless the track or the entry sets its own. With AI switched on in the
+settings, the agent chosen for the deck the next track goes to may pick that track from the best candidates and the
+transition from the same list; a slow, failed or invalid answer leaves the choice to the built-in rules. API keys of AI
+services are kept in the system keychain only: no endpoint reads, writes or returns them, and the settings under `ai.`
+and `autodj.` are never synced between machines.
 
 ## Step sequencer and slicing
 

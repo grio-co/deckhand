@@ -25,6 +25,7 @@ const ColDef kCols[] = {
     {"plays", 52, false, true, SortKey::PlayCount},  {"played", 90, false, false, SortKey::LastPlayed},
     {"color", 44, false, false, SortKey::Color},     {"format", 54, false, false, SortKey::Format},
     {"bitrate", 62, false, true, SortKey::Bitrate},
+    {"preview", 170, false, false, SortKey::Default},  // the whole track's waveform with its cues; a click plays from there
     {"source", 1.0f, true, false, SortKey::Default},  // folder view: the playlist a track came from
 };
 constexpr int kColCount = static_cast<int>(sizeof kCols / sizeof kCols[0]);
@@ -81,7 +82,14 @@ void App::load_browser_settings(const std::string& skin_default) {
   if (bcols_.empty())
     for (const std::string& id : split(skin_default, ','))
       if (col_def(id) && std::find(bcols_.begin(), bcols_.end(), id) == bcols_.end()) bcols_.push_back(id);
-  if (bcols_.empty()) bcols_ = {"title", "artist", "bpm", "key", "time"};
+  if (bcols_.empty()) bcols_ = {"preview", "title", "artist", "bpm", "key", "time"};
+  if (lib_->setting("browser.preview_offered", "") != "1") {  // once: the preview column joins an existing layout, in front
+    lib_->set_setting("browser.preview_offered", "1");
+    if (std::find(bcols_.begin(), bcols_.end(), "preview") == bcols_.end()) {
+      bcols_.insert(bcols_.begin(), "preview");
+      save_browser_settings();
+    }
+  }
   bwidth_.clear();
   for (const std::string& kv : split(lib_->setting("browser.widths", ""), ',')) {
     const auto eq = kv.find('=');
@@ -296,7 +304,9 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
       else if (id == "played" && t.last_played_ms > 0) dl_.text(x0[c] + 4, ty, date_only(t.last_played_ms / 1000), 12, soft, Align::Left, cw - 6);
       else if (id == "format") dl_.text(x0[c] + 4, ty, upper(t.format), 12, soft, Align::Left, cw - 6);
       else if (id == "bitrate" && t.bitrate > 0) dl_.text(x1[c] - 8, ty, std::to_string(t.bitrate), 12, soft, Align::Right);
-      else if (id == "rating") {  // five dots: click one to set the rating, click the last lit one again to clear
+      else if (id == "preview") {
+        if (draw_row_wave({x0[c] + 2, row.y + 2, cw - 8, row_h - 4}, t, in_.pressed && body.contains(in_.x, in_.y))) cell_click = true;
+      } else if (id == "rating") {  // five dots: click one to set the rating, click the last lit one again to clear
         const float dw = std::min(15.0f, (cw - 8) / 5.0f), cy = row.y + row_h / 2;
         for (int k = 1; k <= 5; ++k) {
           const float cx = x0[c] + 6 + dw * (static_cast<float>(k) - 0.5f);
@@ -725,18 +735,10 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   PreviewInfo info;
   info.id = track_id;
   info.title = row->artist.empty() ? row->title : row->artist + " - " + row->title;
-  const std::size_t columns = 600, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 600);
+  info.overview.resize(600);  // a track without a waveform: flat
+  store_overview(lib, track_id, *audio);
+  const double start_at = preview_seek_frac_.exchange(-1);
   auto t = std::make_unique<LoadedTrack>();
   t->audio = audio;
   t->track_id = track_id;
@@ -749,7 +751,14 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   m.op = Op::PreviewMaster;
   m.i = preview_master_ ? 1 : 0;
   engine_->send(m);
+  const double frames = static_cast<double>(audio->frames);
   engine_->preview_load(std::move(t));
+  if (start_at > 0) {  // a click in the track list's waveform: from there
+    Command s;
+    s.op = Op::PreviewSeek;
+    s.d = std::min(start_at, 0.999) * frames;
+    engine_->send(s);
+  }
   if (play) {
     Command c;
     c.op = Op::PreviewPlay;

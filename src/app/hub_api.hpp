@@ -30,6 +30,10 @@ class HubApi {
   virtual double jog_ticks(const std::string& mapping) { (void)mapping; return 0; }
   virtual bool reload_mappings(const std::vector<Mapping>& mappings) { (void)mappings; return false; }
   virtual bool prefer_mappings(const std::vector<std::string>& names) { (void)names; return false; }
+  // Pads: what the configurable pads do, a deck's pad mode, and mode + SHIFT of every deck (pad_state_mode / _shift).
+  virtual bool set_pad_config(const PadConfig& c) { (void)c; return false; }
+  virtual bool set_pad_mode(int deck, int mode) { (void)deck; (void)mode; return false; }
+  virtual unsigned pad_state() { return 0; }
 };
 
 class LocalHub final : public HubApi {
@@ -53,6 +57,9 @@ class LocalHub final : public HubApi {
   double jog_ticks(const std::string& mapping) override { return h_.last_jog_ticks(mapping); }
   bool reload_mappings(const std::vector<Mapping>& mappings) override { h_.reload_mappings(mappings); return true; }
   bool prefer_mappings(const std::vector<std::string>& names) override { h_.prefer_mappings(names); return true; }
+  bool set_pad_config(const PadConfig& c) override { h_.set_pad_config(c); return true; }
+  bool set_pad_mode(int deck, int mode) override { h_.set_pad_mode(deck, mode); return true; }
+  unsigned pad_state() override { return h_.pad_state(); }
 
  private:
   ControllerHub& h_;
@@ -83,6 +90,9 @@ class RemoteHub final : public HubApi {
   double jog_ticks(const std::string& mapping) override { return e_.hub_jog_ticks(mapping); }
   bool reload_mappings(const std::vector<Mapping>&) override { return e_.hub_reload_mappings(); }  // the engine process reads its own folders
   bool prefer_mappings(const std::vector<std::string>& names) override { return e_.hub_prefer_mappings(names); }
+  bool set_pad_config(const PadConfig& c) override { return e_.hub_set_pad_config(c.to_text()); }
+  bool set_pad_mode(int deck, int mode) override { return e_.hub_set_pad_mode(deck, mode); }
+  unsigned pad_state() override { return e_.hub_pad_state(); }
 
  private:
   RemoteEngine& e_;

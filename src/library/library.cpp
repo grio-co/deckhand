@@ -10,12 +10,14 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 #include <sqlite3.h>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/library/backup.hpp"
 #include "deckhand/library/keys.hpp"
 #include "deckhand/log/log.hpp"
@@ -819,6 +821,37 @@ std::optional<StoredPhrases> Library::phrases(std::int64_t track_id) {
     p.sections.push_back(std::move(x));
   }
   return p;
+}
+
+std::vector<std::uint8_t> Library::overview(std::int64_t track_id) {
+  std::vector<std::uint8_t> out;
+  Stmt q(db_, "SELECT data FROM waveforms WHERE track_id = ?1 AND kind = 'lmh2-hex'");
+  q.bind(1, track_id);
+  if (!q.step()) return out;
+  const std::string hex = q.text(0);
+  const auto nib = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+  out.reserve(hex.size() / 2);
+  for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+    const int a = nib(hex[i]), b = nib(hex[i + 1]);
+    if (a < 0 || b < 0) return {};
+    out.push_back(static_cast<std::uint8_t>(a << 4 | b));
+  }
+  out.resize(out.size() / 3 * 3);
+  return out;
+}
+
+void Library::set_overview(std::int64_t track_id, const std::vector<std::uint8_t>& lmh) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(lmh.size() * 2);
+  for (const std::uint8_t b : lmh) {
+    hex.push_back(kHex[b >> 4]);
+    hex.push_back(kHex[b & 15]);
+  }
+  Stmt u(db_, "INSERT OR REPLACE INTO waveforms(track_id, kind, data) VALUES (?1, 'lmh2-hex', ?2)");
+  u.bind(1, track_id);
+  u.bind(2, std::string_view(hex));
+  u.run();
 }
 
 void Library::clear_phrases(std::int64_t track_id) {

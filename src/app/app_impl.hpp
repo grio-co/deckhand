@@ -33,7 +33,10 @@
 #include "trash_history.hpp"
 #include "deckhand/app/api_bridge.hpp"
 #include "deckhand/app/auto_analyse.hpp"
+#include "deckhand/ai/ai.hpp"
+#include "deckhand/app/autodj.hpp"
 #include "deckhand/app/automix.hpp"
+#include "deckhand/core/secret_store.hpp"
 #include "add_reveal.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "mixer_prefs.hpp"
@@ -55,11 +58,14 @@
 #include "deckhand/audio/grid_edit.hpp"
 #include "deckhand/audio/remote_engine.hpp"
 #include "deckhand/gfx/draw.hpp"
+#include "deckhand/gfx/png.hpp"
+#include "deckhand/midi/pad_config.hpp"
 #include "deckhand/i18n/i18n.hpp"
 #include "deckhand/import/import.hpp"
 #include "deckhand/library/keys.hpp"
 #include "deckhand/library/library.hpp"
 #include "deckhand/library/palette.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/log/log.hpp"
 #include "deckhand/skin/windows.hpp"
 #include "deckhand/midi/controller.hpp"
@@ -136,6 +142,7 @@ struct DeckInfo {
   std::vector<MixLink> links_out, links_in;  // linked mix points: out of this track (marked at from_ms), into it (marked at to_ms)
   StoredVocals vocals;    // where the singing is (thin band on the waveform); empty until analysed
   bool has_vocals = false;
+  std::shared_ptr<const gfx::Image> art;  // the cover stored in the file's tags, as a disc for the platter (null: none)
   DeckInfo() {
     for (int& c : hot_color) c = -1;
   }
@@ -144,7 +151,7 @@ struct DeckInfo {
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -168,6 +175,7 @@ struct TreeItem {
   std::string name;
   int count = 0;
   std::string path{};  // DiskFolder: the directory
+  bool watched = false;  // DiskFolder: a watched music folder (rescanned at start and when opened)
 };
 
 inline std::int64_t wall_ms() {
@@ -496,6 +504,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void set_number(const ui::Target& t, double v) override;
   double beat_age_ms(const ui::Target& t) override;
   float activity(const ui::Target& t) override;
+  void control_lit(const ui::Target& t, const skin::Rect& r, float lit) override;  // app_autodj.cpp: AutoDJ's sparkles
   void draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const skin::Style& st, const Rect& r) override;
 
  private:
@@ -516,11 +525,70 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void control_main();
   void run_job(Library& lib, const Job& j);
   void sync_job(Library& lib, bool run);
+  // ---- watched music folders (app_folders.cpp) ----
+  void add_music_folder(const std::string& dir);  // UI thread: watch it, show the Folders source, scan it
+  void choose_music_folder();                     // UI thread: the folder dialog, then add_music_folder
+  void request_scan(const std::string& dir);      // any thread; "" = every watched folder. Runs on the loader thread.
+  void scan_job(Library& lib);
+  std::int64_t add_track_file(Library& lib, const std::string& path, bool* fresh = nullptr);  // loader thread
+  std::mutex scan_mutex_;
+  std::vector<std::string> scan_requests_;  // scan_mutex_
+  bool scan_running_ = false;               // scan_mutex_: a ScanFolder job is queued or running
+  std::deque<std::string> scan_todo_;       // loader thread: new files still to add
+  int scan_added_ = 0;                      // loader thread
+  std::string add_folder_pending_;          // UI thread: "+" was clicked in the tree; the dialog opens after the tree is drawn
   void restore_sampler(Library& lib, bool reload);
   void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
   // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
   void attach_stems(Library& lib, int deck, std::int64_t track_id);
-  int pad_bank_[kMaxDecks] = {};  // 0: hot cues 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
+  int pad_bank_[kMaxDecks] = {};  // 0: pads 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
+  // ---- performance pads (app_pads.cpp). UI thread unless noted.
+  PadConfig pad_cfg_;                      // what the hot cue, pad FX and beat jump pads do
+  std::string pad_cfg_text_;               // its text, for the control thread (state_mutex_)
+  std::atomic<bool> pad_cfg_push_{true};   // the hub has not been given it yet
+  int pad_mode_[kMaxDecks] = {};           // 0 hot cue, 1 pad FX, 2 beat jump, 3 sampler; above: the controller's other modes
+  double pad_mode_local_[kMaxDecks] = {};  // when the mode was set on screen
+  bool pad_shift_[kMaxDecks] = {};         // SHIFT held on the controller
+  int pad_jump_page_ = 0;                  // beat jump sizes are multiplied by 2^page
+  double pads_polled_ = 0;
+  int pads_tab_ = 0;                       // the mode the pads panel shows
+  int pad_fx_held_ = 0;                    // (deck + 1) * 100 + pad of the pad FX pad held on screen
+  Rect pads_row_rect_[kSamplerSlots];      // the panel's sampler rows: a file dropped on one loads into the slot
+  std::uint32_t jog_art_id_[kMaxDecks] = {};
+  std::shared_ptr<const gfx::Image> jog_art_src_[kMaxDecks];
+  static std::string beats_text(float beats);
+  // ---- waveform previews in the track list (app_preview_col.cpp)
+  struct RowWave {
+    std::vector<std::uint8_t> lmh;  // Library::overview
+    std::vector<Cue> cues;
+    double fetched = 0;
+  };
+  std::unordered_map<std::int64_t, RowWave> row_waves_;  // UI thread (browse_mutex_ held while the list is drawn)
+  int row_wave_fetches_ = 0;                             // this frame
+  std::atomic<double> preview_seek_frac_{-1};            // where the preview being loaded starts (0..1), -1: its start
+  std::atomic<bool> overview_fill_pending_{false};        // the highlighted track is being decoded for its overview
+  std::atomic<std::int64_t> overview_filled_id_{0};      // the track that job just finished with
+  std::int64_t overview_sel_ = 0, overview_asked_ = 0;   // UI thread: the highlighted track, and the one asked for last
+  double overview_sel_since_ = 0;
+  std::vector<std::int64_t> overview_queue_;             // UI thread: the tracks of the open playlist / folder still to look at
+  std::size_t overview_next_ = 0, overview_rows_ = 0;
+  TreeItem::Kind overview_view_ = TreeItem::Collection;  // what the queue was built from
+  std::int64_t overview_playlist_ = 0, overview_first_ = 0, overview_last_ = 0;
+  static std::vector<WavePoint> pool_wave(const TrackAudio& audio, std::size_t columns);
+  static std::vector<std::uint8_t> make_overview(const TrackAudio& audio, std::size_t columns = 480);
+  void store_overview(Library& lib, std::int64_t track_id, const TrackAudio& audio);  // loader thread
+  void overview_fill_job(Library& lib, std::int64_t track_id);                        // loader thread
+  void overview_fill_tick(double now);                                                // UI thread, every frame
+  // Draws the cell; true when a click in it was taken (the preview starts or seeks there).
+  bool draw_row_wave(const Rect& cell, const TrackRow& t, bool pressed);
+  void pads_load_config(Library& lib);
+  void pads_store_config();
+  void pads_poll();
+  void set_pad_mode(int di, int mode);
+  void pad_fx(int di, int pad, bool on);
+  void load_sample_from_selection(int slot);
+  void clear_sample(int slot);
+  void draw_pads_panel(const Rect& m);
   void setup_engine(const std::vector<std::string>& mapping_folders);
   // ---- the Controller panel (app_controller.cpp) ----
   std::vector<std::string> mapping_folders_;
@@ -588,6 +656,20 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void request_load(int deck, std::int64_t track_id);
   void setup_automix();
   bool automix_control(const std::string& action, bool has_value, double value, std::string& error);
+  // ---- AutoDJ and the AI settings (app_autodj.cpp)
+  void setup_autodj();
+  void autodj_glow_tick();                     // keeps the controls of running automix ramps lit
+  void autodj_refresh_advisers();              // who decides per deck, from the settings and the stored keys
+  std::int64_t autodj_generate();              // builds a set and stores it as a playlist; 0 = nothing to build from
+  bool autodj_control(const std::string& action, bool has_value, double value, std::string& error);
+  std::string autodj_line(const autodj::LogEntry& e) const;
+  void draw_autodj(const Rect& m);
+  void draw_autodj_presence(bool with_box = true);  // while AutoDJ runs: the sparkling edge and, on one window, the status box
+  bool autodj_box_window(const Win& w) const;     // of several windows, the one that carries the status box
+  void draw_star(float cx, float cy, float size, Color c);
+  void draw_ai_section(float x, float& y, float rw);
+  void ai_fields_load();
+  void commit_ai_fields();
   void queue_selected(bool play_next);
   bool record(bool start, std::string& path, std::string& error);
   std::string source_db() const {
@@ -671,7 +753,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Rect inner_rect() const;
 
   // ---- overlays (app_panels.cpp) ----------------------------------------------------
-  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video };
+  enum class Panel { None, Settings, Sampler, Learn, Tags, Relink, Export, AddTo, CueEdit, Columns, Smart, Shortcuts, Tools, Suggest, PrepMode, Controller, Pads, Trash, Layouts, Locate, Chain, Capture, Confirm, ExportReport, Shared, Metadata, Video, AutoDj };
   bool overlay_open() const { return panel_ != Panel::None; }
   void open_panel(Panel p);
   void close_panel();
@@ -855,6 +937,49 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::unique_ptr<PlayQueue> queue_;
   std::unique_ptr<AutomixHost> amx_host_;
   std::unique_ptr<AutomixService> automix_;
+  // AutoDJ (app_autodj.cpp): after automix_, so it is destroyed first
+  std::shared_ptr<SecretStore> secrets_;         // the system's secret store: the only place an AI key is kept
+  std::unique_ptr<Library> adj_lib_;
+  std::unique_ptr<autodj::LibrarySource> adj_source_;
+  std::unique_ptr<autodj::ActionLog> adj_log_;
+  std::unique_ptr<autodj::Director> adj_;
+  std::recursive_mutex adj_mutex_;               // adj_ui_: the panel, a shortcut and the API can all act
+  struct AutoDjUi {
+    std::string curve = "wave";
+    int minutes = 60;
+    std::uint32_t variation = 0;
+    std::int64_t playlist = 0;                   // the set Start plays (0 = a new one is generated)
+    std::string playlist_name;
+    std::string who;                             // "Deck 1: the rules   Deck 2: Claude"
+    std::string who_deck[2];                     // who decides on decks 1 and 2, by name
+    float log_scroll = 0;
+    bool follow = true;                          // the log follows its newest line
+  } adj_ui_;
+  std::atomic<bool> adj_on_{false};              // AutoDJ is running (set by the thread that ticks it)
+  float adj_presence_ = 0;                       // 0..1: the edge and the box fade in and out
+  double adj_presence_at_ = 0;
+  struct AutoDjBox {                             // the status box's text, rebuilt when the log changes
+    std::uint64_t revision = ~0ull;
+    std::string language;
+    std::string doing, next, how, why_title, why;
+    bool problem = false;                        // `why` starts with an agent's failure
+  } adj_box_;
+  std::mutex glow_mutex_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> glow_until_;  // control -> end of its ramp
+  struct AiTestState {                           // the answer to "does this service work?", shared with the asking thread
+    std::mutex m;
+    bool done = false, ok = false;
+    std::string text;
+  };
+  struct AiUi {
+    bool loaded = false;                         // read from the settings and the secret store since the panel opened
+    int tab = 0;                                 // the service whose model, address and key are shown
+    bool on = false, has_key = false, store_ok = false;
+    std::string deck[kMaxDecks];
+    std::string note;
+    std::shared_ptr<AiTestState> test;
+  } ai_ui_;
+  Field f_ai_model_, f_ai_url_, f_ai_key_;
   std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
@@ -951,6 +1076,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   TreeItem::Kind view_ = TreeItem::Collection;  // what the track table shows
   std::int64_t playlist_id_ = 0;                // playlist or history session, by view_
   int tree_sel_ = 0;                            // index into tree_
+  // More than one playlist / folder / smart playlist selected in the tree (shift- or command-click), by kind and id so
+  // the set survives a rebuild of the tree. Empty = only tree_sel_.
+  std::set<std::pair<int, std::int64_t>> tree_multi_;
+  int tree_anchor_ = -1;                        // index the shift-click range starts from
+  std::vector<std::string> watch_;              // watched music folders, as of the last tree rebuild
   SortKey sort_ = SortKey::Default;
   bool sort_desc_ = false;
   std::int64_t rename_id_ = 0;  // playlist being renamed in place
