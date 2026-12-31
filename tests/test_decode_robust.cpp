@@ -65,7 +65,11 @@ int main() {
   decode(put(dir / "cut-off.wav", wav(1000, 400000)));
   decode(put(dir / "liar.wav", wav(1000, 0xFFFFFF00u)));  // claims 4 GB
 
+#if defined(_WIN32)  // Windows does not allow a double quote in a file name; the other awkward characters stay
+  const fs::path odd = dir / fs::path(u8"Zoë's mix & $(rm) %s 100% — 日本語");
+#else
   const fs::path odd = dir / fs::path(u8"Zoë's \"mix\" & $(rm) %s 100% — 日本語");
+#endif
   fs::create_directories(odd);
   const std::string song = put(odd / fs::path(u8"Ünï;côdé 'π'.wav"), wav(44100, 44100 * 4));
   const auto audio = decode(song);
