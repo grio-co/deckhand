@@ -21,7 +21,7 @@ libtool -static -o "$BUILD/embed/libdeckhand_core.a" \
   "$BUILD"/libdh_app.a "$BUILD"/libdh_video.a "$BUILD"/libdh_lighting.a "$BUILD"/libdh_plugins.a "$BUILD"/libdh_stems.a "$BUILD"/libdh_sync.a "$BUILD"/libdh_services.a "$BUILD"/libdh_broadcast.a "$BUILD"/libdh_ai.a "$BUILD"/libdh_metadata.a "$BUILD"/libdh_api.a \
   "$BUILD"/libdh_skin.a "$BUILD"/libdh_i18n.a "$BUILD"/libdh_export.a "$BUILD"/libdh_capture.a "$BUILD"/libdh_analysis.a "$BUILD"/libdh_midi.a \
   "$BUILD"/libdh_import.a "$BUILD"/libdh_library.a "$BUILD"/libdh_audio.a "$BUILD"/libdh_gfx.a "$BUILD"/libdh_log.a \
-  "$BUILD"/libdh_platform.a "$BUILD"/libdh_miniaudio.a 2>/dev/null
+  "$BUILD"/libdh_platform.a "$BUILD"/libdh_power.a "$BUILD"/libdh_miniaudio.a 2>/dev/null
 # tls_link.txt and sqlite_link.txt hold absolute .a paths and flags: pass them through as separate flags.
 FLAGS=$( (cat "$BUILD/tls_link.txt"; echo; cat "$BUILD/sqlite_link.txt"; echo) | tr ' ' '\n' | grep -v '^$' | sed 's/.*/"&"/' | paste -sd, -)
 sed -e "s|@LIBDIR@|$BUILD/embed|" -e "s|@MIN_MACOS@|$MIN_MACOS|" -e "s|@LINKFLAGS@|[$FLAGS]|" "$PKG/Package.swift.in" > "$PKG/Package.swift"
