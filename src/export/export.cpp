@@ -18,12 +18,14 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
 #include "anlz_writer.hpp"
 #include "bytes.hpp"
 #include "onelibrary.hpp"
+#include "readback.hpp"
 #include "deckhand/export/export_check.hpp"
 #include "deckhand/export/export_preflight.hpp"
 #include "deckhand/export/export_stems.hpp"
@@ -740,6 +742,72 @@ std::map<int, std::string> list_paths(const std::vector<ExportPlaylist>& lists) 
   return out;
 }
 
+// ---- read-back check: nothing is moved into place until what was written reads back as intended ----------------
+
+// Where a file of this run can be read before the commit: its temporary name, or itself when it was left as it was.
+fs::path written_path(const fs::path& final) {
+  const fs::path tmp = final.string() + ".dhtmp";
+  std::error_code ec;
+  return fs::exists(tmp, ec) ? tmp : final;
+}
+
+// One analysis file (kind 0 = .DAT, 1 = .EXT, 2 = .2EX): the bytes on the drive are the bytes meant, and they parse.
+bool verify_anlz(const fs::path& final, const Bytes& meant, int kind, const ExportOptions& opt, std::string& error) {
+  const fs::path file = written_path(final);
+  if (opt.before_verify) opt.before_verify(file.string());
+  ReadTrack parsed;
+  std::string why;
+  if (!same_bytes(file, meant)) why = "it does not hold what was written";
+  else if (!detail::parse_anlz(meant, parsed, kind, why)) why = "it cannot be read back: " + why;
+  if (why.empty()) return true;
+  error = "export: check of " + final.string() + " failed (" + why + "); the library on the stick was not changed";
+  return false;
+}
+
+bool pdb_matches(const Bytes& db, const std::vector<TrackRec>& recs, const std::vector<ExportPlaylist>& lists,
+                 std::string& why) {
+  ReadExport back;
+  if (!detail::parse_export_pdb(db, back, why)) return false;
+  if (back.tracks.size() != recs.size() || back.playlists.size() != lists.size()) {
+    why = "it holds " + std::to_string(back.tracks.size()) + " tracks and " + std::to_string(back.playlists.size()) +
+          " playlists instead of " + std::to_string(recs.size()) + " and " + std::to_string(lists.size());
+    return false;
+  }
+  std::map<int, const ReadTrack*> tracks;
+  for (const ReadTrack& t : back.tracks) tracks[t.track.id] = &t;
+  for (const TrackRec& r : recs) {
+    const auto it = tracks.find(r.t->id);
+    if (it == tracks.end() || it->second->file_path != r.file_path || it->second->analyze_path != r.analyze_path ||
+        it->second->file_size != static_cast<std::uint32_t>(r.file_size)) {
+      why = "track " + std::to_string(r.t->id) + " is missing or differs";
+      return false;
+    }
+  }
+  std::map<int, const ExportPlaylist*> playlists;
+  for (const ExportPlaylist& p : back.playlists) playlists[p.id] = &p;
+  for (const ExportPlaylist& p : lists) {
+    const auto it = playlists.find(p.id);
+    if (it == playlists.end() || it->second->parent_id != p.parent_id || it->second->is_folder != p.is_folder ||
+        (!p.is_folder && it->second->track_ids != p.track_ids)) {
+      why = "playlist " + std::to_string(p.id) + " is missing or differs";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool verify_pdb(const fs::path& final, const std::vector<TrackRec>& recs, const std::vector<ExportPlaylist>& lists,
+                const ExportOptions& opt, std::string& error) {
+  const fs::path file = written_path(final);
+  if (opt.before_verify) opt.before_verify(file.string());
+  std::ifstream f(file, std::ios::binary);
+  const Bytes db{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+  std::string why = "it cannot be read";
+  if (f && pdb_matches(db, recs, lists, why)) return true;
+  error = "export: check of " + final.string() + " failed (" + why + "); the library on the stick was not changed";
+  return false;
+}
+
 bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<ExportPlaylist>& lists_in,
                  const ExportOptions& opt, Txn& txn, std::string& error, ExportResult* result) {
   if (opt.destination.empty()) {
@@ -1208,12 +1276,16 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
     base.replace_extension();
     if (!txn.write(base.string() + ".DAT", a.dat, error) || !txn.write(base.string() + ".EXT", a.ext, error)) return false;
     if (!a.ex2.empty() && !txn.write(base.string() + ".2EX", a.ex2, error)) return false;
+    if (!verify_anlz(base.string() + ".DAT", a.dat, 0, opt, error) || !verify_anlz(base.string() + ".EXT", a.ext, 1, opt, error))
+      return false;
+    if (!a.ex2.empty() && !verify_anlz(base.string() + ".2EX", a.ex2, 2, opt, error)) return false;
   }
   std::uint32_t total = 0;
   {
     const fs::path pdb = root / "PIONEER/rekordbox/export.pdb";
     if (!txn.mkdirs(pdb.parent_path(), error)) return false;
     if (!stream_pdb(txn.stage(pdb), tables, total, error)) return false;
+    if (!verify_pdb(pdb, recs, lists, opt, error)) return false;
     if (opt.write_ext_db) {
       std::uint32_t ext_total = 0;
       if (!stream_pdb(txn.stage(root / "PIONEER/rekordbox/exportExt.pdb"), ext_tables, ext_total, error)) return false;

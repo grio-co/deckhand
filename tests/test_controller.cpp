@@ -52,6 +52,26 @@ int main(int argc, char** argv) {
   CHECK(!parse_mapping("name \"x\"\nmatch \"x\"\nin button 90 ZZ play\n", bad, error));
   CHECK(error.find("line 3") != std::string::npos);
 
+  {  // pitch bend (a tempo slider on many controllers): both data bytes are the position
+    Mapping bend;
+    CHECK(!parse_mapping("name \"b\"\nmatch \"b\"\nin bend B0 tempo deck=1\n", bend, error));  // not a bend status
+    CHECK(parse_mapping("name \"b\"\nmatch \"DDJ-FLX4\"\nin bend E0 tempo deck=1\n", bend, error));
+    Sink s;
+    FakeIO bend_io;
+    ControllerHub h(s, {bend});
+    h.set_io(&bend_io);
+    const auto at = [&](std::uint8_t lsb, std::uint8_t msb) {
+      const std::uint8_t msg[3] = {0xE0, lsb, msb};
+      h.midi("DDJ-FLX4", msg, 3);
+      return s.last();
+    };
+    CHECK(at(0x00, 0x00).op == Op::Tempo && s.last().deck == 0 && s.last().f == -1.0f);
+    CHECK(at(0x7F, 0x7F).f == 1.0f);
+    CHECK(std::fabs(at(0x00, 0x40).f) < 0.001f);
+    const float coarse = s.last().f;
+    CHECK(at(0x7F, 0x40).f > coarse);  // the low byte counts too
+  }
+
   Sink sink;
   FakeIO io;
   ControllerHub hub(sink, {m});

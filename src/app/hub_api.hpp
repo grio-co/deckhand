@@ -20,6 +20,8 @@ class HubApi {
   virtual std::string learn_device() = 0;
   virtual std::string learn_error() = 0;
   virtual bool learn_commit() = 0;
+  // HID: the "hid ..." line of a new mapping file ("" for MIDI, and from a hub that cannot tell).
+  virtual std::string learn_header() { return {}; }
   virtual std::vector<std::string> connected() = 0;
   virtual bool audio_hint(std::string& match, int& master, int& phones) = 0;
   // Per-controller settings (jog sensitivity, calibration, soft takeover, LEDs), mapping reload and choice. The defaults
@@ -46,6 +48,7 @@ class LocalHub final : public HubApi {
   std::string learn_device() override { return h_.learn_device(); }
   std::string learn_error() override { return h_.learn_error(); }
   bool learn_commit() override { return h_.learn_commit(); }
+  std::string learn_header() override { return h_.learn_header(); }
   std::vector<std::string> connected() override { return h_.connected(); }
   bool audio_hint(std::string& m, int& a, int& b) override { return h_.audio_hint(m, a, b); }
   bool set_options(const std::string& mapping, const DeviceOptions& o) override { h_.set_device_options(mapping, o); return true; }

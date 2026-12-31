@@ -1,0 +1,118 @@
+# DeckHand controller mapping: DDJ-200
+# experimental, not tested on hardware
+# Source (the maker's published MIDI message list): https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-200/DDJ-200_MIDI_Message_List_E2.pdf
+# Controls the list does not give, or that have no matching action, are left out. Jog resolution and
+# audio channel layout are not in the list.
+# TRANSITION FX (96 59) has no matching action. The pads send one note set in the list; they are hot cues here.
+
+name  "DDJ-200"
+match "DDJ-200"
+
+# Vinyl mode on for both decks (set from the computer).
+init 90 17 7F
+init 91 17 7F
+
+# ---- deck 1 ----
+in button 90 0B play deck=1
+in button 90 0C cue deck=1
+in button 90 48 seek_start deck=1
+in button 90 58 sync deck=1
+in button 90 60 tempo_range deck=1
+in button 90 36 jog_touch deck=1
+in button 90 67 jog_touch deck=1
+in button 90 3F modifier name=shift deck=1
+in button 90 54 pfl deck=1
+in rel B0 22 jog deck=1 surface=top
+in rel B0 23 jog deck=1 surface=side
+in rel B0 29 jog deck=1 surface=side scale=8
+in rel B0 21 jog deck=1 surface=side
+in abs14 B0 00 20 tempo deck=1
+in abs14 B0 07 27 eq_high deck=1
+in abs14 B0 0B 2B eq_mid deck=1
+in abs14 B0 0F 2F eq_low deck=1
+in abs14 B0 13 33 fader deck=1
+in abs14 B6 17 37 filter deck=1
+out 90 0B playing deck=1 blink=1
+out 90 0C cue deck=1 blink=1
+out 90 58 sync deck=1
+out 90 54 pfl deck=1
+out 9F 00 loaded deck=1
+in button 97 00 hotcue deck=1 slot=1 userpad=1
+out 97 00 hotcue deck=1 slot=1 userpad=1
+in button 98 00 hotcue_clear deck=1 slot=1 userpad=1
+in button 97 01 hotcue deck=1 slot=2 userpad=2
+out 97 01 hotcue deck=1 slot=2 userpad=2
+in button 98 01 hotcue_clear deck=1 slot=2 userpad=2
+in button 97 02 hotcue deck=1 slot=3 userpad=3
+out 97 02 hotcue deck=1 slot=3 userpad=3
+in button 98 02 hotcue_clear deck=1 slot=3 userpad=3
+in button 97 03 hotcue deck=1 slot=4 userpad=4
+out 97 03 hotcue deck=1 slot=4 userpad=4
+in button 98 03 hotcue_clear deck=1 slot=4 userpad=4
+in button 97 04 hotcue deck=1 slot=5 userpad=5
+out 97 04 hotcue deck=1 slot=5 userpad=5
+in button 98 04 hotcue_clear deck=1 slot=5 userpad=5
+in button 97 05 hotcue deck=1 slot=6 userpad=6
+out 97 05 hotcue deck=1 slot=6 userpad=6
+in button 98 05 hotcue_clear deck=1 slot=6 userpad=6
+in button 97 06 hotcue deck=1 slot=7 userpad=7
+out 97 06 hotcue deck=1 slot=7 userpad=7
+in button 98 06 hotcue_clear deck=1 slot=7 userpad=7
+in button 97 07 hotcue deck=1 slot=8 userpad=8
+out 97 07 hotcue deck=1 slot=8 userpad=8
+in button 98 07 hotcue_clear deck=1 slot=8 userpad=8
+
+# ---- deck 2 ----
+in button 91 0B play deck=2
+in button 91 0C cue deck=2
+in button 91 48 seek_start deck=2
+in button 91 58 sync deck=2
+in button 91 60 tempo_range deck=2
+in button 91 36 jog_touch deck=2
+in button 91 67 jog_touch deck=2
+in button 91 3F modifier name=shift deck=2
+in button 91 54 pfl deck=2
+in rel B1 22 jog deck=2 surface=top
+in rel B1 23 jog deck=2 surface=side
+in rel B1 29 jog deck=2 surface=side scale=8
+in rel B1 21 jog deck=2 surface=side
+in abs14 B1 00 20 tempo deck=2
+in abs14 B1 07 27 eq_high deck=2
+in abs14 B1 0B 2B eq_mid deck=2
+in abs14 B1 0F 2F eq_low deck=2
+in abs14 B1 13 33 fader deck=2
+in abs14 B6 18 38 filter deck=2
+out 91 0B playing deck=2 blink=1
+out 91 0C cue deck=2 blink=1
+out 91 58 sync deck=2
+out 91 54 pfl deck=2
+out 9F 01 loaded deck=2
+in button 99 00 hotcue deck=2 slot=1 userpad=1
+out 99 00 hotcue deck=2 slot=1 userpad=1
+in button 9A 00 hotcue_clear deck=2 slot=1 userpad=1
+in button 99 01 hotcue deck=2 slot=2 userpad=2
+out 99 01 hotcue deck=2 slot=2 userpad=2
+in button 9A 01 hotcue_clear deck=2 slot=2 userpad=2
+in button 99 02 hotcue deck=2 slot=3 userpad=3
+out 99 02 hotcue deck=2 slot=3 userpad=3
+in button 9A 02 hotcue_clear deck=2 slot=3 userpad=3
+in button 99 03 hotcue deck=2 slot=4 userpad=4
+out 99 03 hotcue deck=2 slot=4 userpad=4
+in button 9A 03 hotcue_clear deck=2 slot=4 userpad=4
+in button 99 04 hotcue deck=2 slot=5 userpad=5
+out 99 04 hotcue deck=2 slot=5 userpad=5
+in button 9A 04 hotcue_clear deck=2 slot=5 userpad=5
+in button 99 05 hotcue deck=2 slot=6 userpad=6
+out 99 05 hotcue deck=2 slot=6 userpad=6
+in button 9A 05 hotcue_clear deck=2 slot=6 userpad=6
+in button 99 06 hotcue deck=2 slot=7 userpad=7
+out 99 06 hotcue deck=2 slot=7 userpad=7
+in button 9A 06 hotcue_clear deck=2 slot=7 userpad=7
+in button 99 07 hotcue deck=2 slot=8 userpad=8
+out 99 07 hotcue deck=2 slot=8 userpad=8
+in button 9A 07 hotcue_clear deck=2 slot=8 userpad=8
+
+# ---- mixer ----
+in abs14 B6 1F 3F crossfader
+in button 96 63 master_cue
+out 96 63 master_cue
