@@ -1,0 +1,80 @@
+# DeckHand controller mapping: Denon DJ LC6000 PRIME (single deck)
+# experimental, not tested on hardware
+# Source (maker's published MIDI specification v1.0):
+#   https://cdn.inmusicbrands.com/denondj/lc6000/LC6000-PRIME-MIDI-Specification-v1.0.pdf
+# The unit is one deck: mapped as deck 1. The jog uses only the upper byte of its two-byte relative value;
+# check jog feel and resolution on hardware. The beat jump sizes are this mapping's choice.
+
+name  "Denon DJ LC6000 PRIME"
+match "LC6000"
+
+in button 90 01 play deck=1
+in button 90 02 cue deck=1
+in button 90 14 sync deck=1
+in button 90 16 key_lock deck=1
+in button 90 17 slip deck=1
+in button 90 08 loop_in deck=1
+in button 90 09 loop_out deck=1
+in button 90 0A loop_toggle deck=1
+in button 90 28 jog_touch deck=1
+in button 90 07 reverse deck=1 hold=1
+in button 90 03 beatjump deck=1 beats=-4
+in button 90 04 beatjump deck=1 beats=4
+in button 90 12 browse_press
+in button 90 1A modifier name=shift
+in rel2   B0 06 browse
+in rel2   B0 37 jog deck=1 surface=side
+in abs14  B0 08 28 tempo deck=1
+
+in button 90 1B pad_mode deck=1 mode=hotcue
+out 90 1B pad_mode deck=1 mode=hotcue
+in button 90 1E pad_mode deck=1 mode=beatloop
+out 90 1E pad_mode deck=1 mode=beatloop
+in button 90 20 hotcue deck=1 slot=1 mode=hotcue when=!shift
+in button 90 20 hotcue_clear deck=1 slot=1 mode=hotcue when=shift
+in button 90 20 beatloop deck=1 beats=0.25 mode=beatloop
+out 90 20 hotcue deck=1 slot=1 mode=hotcue on=0C off=00
+out 90 20 loop_beats deck=1 beats=0.25 mode=beatloop on=07 off=00
+in button 90 21 hotcue deck=1 slot=2 mode=hotcue when=!shift
+in button 90 21 hotcue_clear deck=1 slot=2 mode=hotcue when=shift
+in button 90 21 beatloop deck=1 beats=0.5 mode=beatloop
+out 90 21 hotcue deck=1 slot=2 mode=hotcue on=0C off=00
+out 90 21 loop_beats deck=1 beats=0.5 mode=beatloop on=07 off=00
+in button 90 22 hotcue deck=1 slot=3 mode=hotcue when=!shift
+in button 90 22 hotcue_clear deck=1 slot=3 mode=hotcue when=shift
+in button 90 22 beatloop deck=1 beats=1 mode=beatloop
+out 90 22 hotcue deck=1 slot=3 mode=hotcue on=0C off=00
+out 90 22 loop_beats deck=1 beats=1 mode=beatloop on=07 off=00
+in button 90 23 hotcue deck=1 slot=4 mode=hotcue when=!shift
+in button 90 23 hotcue_clear deck=1 slot=4 mode=hotcue when=shift
+in button 90 23 beatloop deck=1 beats=2 mode=beatloop
+out 90 23 hotcue deck=1 slot=4 mode=hotcue on=0C off=00
+out 90 23 loop_beats deck=1 beats=2 mode=beatloop on=07 off=00
+in button 90 24 hotcue deck=1 slot=5 mode=hotcue when=!shift
+in button 90 24 hotcue_clear deck=1 slot=5 mode=hotcue when=shift
+in button 90 24 beatloop deck=1 beats=4 mode=beatloop
+out 90 24 hotcue deck=1 slot=5 mode=hotcue on=0C off=00
+out 90 24 loop_beats deck=1 beats=4 mode=beatloop on=07 off=00
+in button 90 25 hotcue deck=1 slot=6 mode=hotcue when=!shift
+in button 90 25 hotcue_clear deck=1 slot=6 mode=hotcue when=shift
+in button 90 25 beatloop deck=1 beats=8 mode=beatloop
+out 90 25 hotcue deck=1 slot=6 mode=hotcue on=0C off=00
+out 90 25 loop_beats deck=1 beats=8 mode=beatloop on=07 off=00
+in button 90 26 hotcue deck=1 slot=7 mode=hotcue when=!shift
+in button 90 26 hotcue_clear deck=1 slot=7 mode=hotcue when=shift
+in button 90 26 beatloop deck=1 beats=16 mode=beatloop
+out 90 26 hotcue deck=1 slot=7 mode=hotcue on=0C off=00
+out 90 26 loop_beats deck=1 beats=16 mode=beatloop on=07 off=00
+in button 90 27 hotcue deck=1 slot=8 mode=hotcue when=!shift
+in button 90 27 hotcue_clear deck=1 slot=8 mode=hotcue when=shift
+in button 90 27 beatloop deck=1 beats=32 mode=beatloop
+out 90 27 hotcue deck=1 slot=8 mode=hotcue on=0C off=00
+out 90 27 loop_beats deck=1 beats=32 mode=beatloop on=07 off=00
+
+out 90 01 playing deck=1
+out 90 02 cue deck=1
+out 90 14 sync deck=1
+out 90 16 key_lock deck=1
+out 90 17 slip deck=1
+out 90 08 loop_in deck=1
+out 90 0A loop deck=1

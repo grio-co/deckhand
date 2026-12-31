@@ -3,7 +3,7 @@
 # Source (the maker's published MIDI message list): https://www.reloop.com/media/custom/upload/Reloop-Mixon4_MIDI-Map.pdf
 # Controls the list does not give, or that have no matching action, are left out. Jog resolution and
 # audio channel layout are not in the list.
-# Decks 1 and 2 only. Not mapped: the pitch fader (pitch-bend message, which the mapping format cannot read),
+# Decks 1 and 2 only. Not mapped: the pitch fader (its status byte still needs reading from the chart),
 # effects, loop encoder, parameter buttons and the loop roll, slicer, cue loop, saved loops and pitch play pads.
 # 3F on the pad LEDs is full white in the chart's RGB table.
 

@@ -1,0 +1,451 @@
+# DeckHand controller mapping: Denon DJ MCX8000
+# experimental, not tested on hardware
+# Source (maker's published MIDI command list v1.0):
+#   https://cdn.inmusicbrands.com/denondj/MCX8000/Denon_DJ_MCX8000_MIDI_Command_List_v1.0.pdf
+# Not mapped: platters and select encoders (the source does not state their relative value encoding),
+# pitch nudge and other controls without a matching action.
+
+name  "Denon DJ MCX8000"
+match "MCX8000"
+
+# ---- deck 1 ----
+in button 90 00 play deck=1
+in button 90 01 cue deck=1
+in button 90 02 sync deck=1
+in button 90 06 jog_touch deck=1
+in button 90 0D key_lock deck=1
+in button 90 29 key_sync deck=1
+in button 90 0F slip deck=1
+in button 90 11 reverse deck=1
+in button 90 2B tempo_range deck=1
+in button 90 1B pfl deck=1
+in button 90 10 reverse deck=1 hold=1
+in abs    B0 16 trim deck=1
+in abs    B0 17 eq_high deck=1
+in abs    B0 18 eq_mid deck=1
+in abs    B0 19 eq_low deck=1
+in abs    B0 1A filter deck=1
+in abs    B0 1C fader deck=1
+in abs14  B0 77 09 tempo deck=1
+in button 94 32 loop_toggle deck=1
+in button 94 33 reloop deck=1
+in button 94 34 loop_halve deck=1
+in button 94 35 loop_double deck=1
+in button 94 38 loop_in deck=1
+in button 94 39 loop_out deck=1
+in button 94 00 pad_mode deck=1 mode=hotcue
+out 94 00 pad_mode deck=1 mode=hotcue
+in button 94 07 pad_mode deck=1 mode=beatloop
+out 94 07 pad_mode deck=1 mode=beatloop
+in button 94 0B pad_mode deck=1 mode=sampler
+out 94 0B pad_mode deck=1 mode=sampler
+in button 94 14 hotcue deck=1 slot=1 mode=hotcue
+in button 94 1C hotcue_clear deck=1 slot=1 mode=hotcue
+in button 94 14 beatloop deck=1 beats=0.25 mode=beatloop
+in button 94 14 sampler deck=1 slot=1 mode=sampler
+in button 94 1C sampler_stop deck=1 slot=1 mode=sampler
+out 94 14 hotcue deck=1 slot=1 mode=hotcue on=31 off=01
+out 94 14 loop_beats deck=1 beats=0.25 mode=beatloop on=0D off=01
+out 94 14 sampler_playing deck=1 slot=1 mode=sampler on=04 off=01
+in button 94 15 hotcue deck=1 slot=2 mode=hotcue
+in button 94 1D hotcue_clear deck=1 slot=2 mode=hotcue
+in button 94 15 beatloop deck=1 beats=0.5 mode=beatloop
+in button 94 15 sampler deck=1 slot=2 mode=sampler
+in button 94 1D sampler_stop deck=1 slot=2 mode=sampler
+out 94 15 hotcue deck=1 slot=2 mode=hotcue on=31 off=01
+out 94 15 loop_beats deck=1 beats=0.5 mode=beatloop on=0D off=01
+out 94 15 sampler_playing deck=1 slot=2 mode=sampler on=04 off=01
+in button 94 16 hotcue deck=1 slot=3 mode=hotcue
+in button 94 1E hotcue_clear deck=1 slot=3 mode=hotcue
+in button 94 16 beatloop deck=1 beats=1 mode=beatloop
+in button 94 16 sampler deck=1 slot=3 mode=sampler
+in button 94 1E sampler_stop deck=1 slot=3 mode=sampler
+out 94 16 hotcue deck=1 slot=3 mode=hotcue on=31 off=01
+out 94 16 loop_beats deck=1 beats=1 mode=beatloop on=0D off=01
+out 94 16 sampler_playing deck=1 slot=3 mode=sampler on=04 off=01
+in button 94 17 hotcue deck=1 slot=4 mode=hotcue
+in button 94 1F hotcue_clear deck=1 slot=4 mode=hotcue
+in button 94 17 beatloop deck=1 beats=2 mode=beatloop
+in button 94 17 sampler deck=1 slot=4 mode=sampler
+in button 94 1F sampler_stop deck=1 slot=4 mode=sampler
+out 94 17 hotcue deck=1 slot=4 mode=hotcue on=31 off=01
+out 94 17 loop_beats deck=1 beats=2 mode=beatloop on=0D off=01
+out 94 17 sampler_playing deck=1 slot=4 mode=sampler on=04 off=01
+in button 94 18 hotcue deck=1 slot=5 mode=hotcue
+in button 94 20 hotcue_clear deck=1 slot=5 mode=hotcue
+in button 94 18 beatloop deck=1 beats=4 mode=beatloop
+in button 94 18 sampler deck=1 slot=5 mode=sampler
+in button 94 20 sampler_stop deck=1 slot=5 mode=sampler
+out 94 18 hotcue deck=1 slot=5 mode=hotcue on=31 off=01
+out 94 18 loop_beats deck=1 beats=4 mode=beatloop on=0D off=01
+out 94 18 sampler_playing deck=1 slot=5 mode=sampler on=04 off=01
+in button 94 19 hotcue deck=1 slot=6 mode=hotcue
+in button 94 21 hotcue_clear deck=1 slot=6 mode=hotcue
+in button 94 19 beatloop deck=1 beats=8 mode=beatloop
+in button 94 19 sampler deck=1 slot=6 mode=sampler
+in button 94 21 sampler_stop deck=1 slot=6 mode=sampler
+out 94 19 hotcue deck=1 slot=6 mode=hotcue on=31 off=01
+out 94 19 loop_beats deck=1 beats=8 mode=beatloop on=0D off=01
+out 94 19 sampler_playing deck=1 slot=6 mode=sampler on=04 off=01
+in button 94 1A hotcue deck=1 slot=7 mode=hotcue
+in button 94 22 hotcue_clear deck=1 slot=7 mode=hotcue
+in button 94 1A beatloop deck=1 beats=16 mode=beatloop
+in button 94 1A sampler deck=1 slot=7 mode=sampler
+in button 94 22 sampler_stop deck=1 slot=7 mode=sampler
+out 94 1A hotcue deck=1 slot=7 mode=hotcue on=31 off=01
+out 94 1A loop_beats deck=1 beats=16 mode=beatloop on=0D off=01
+out 94 1A sampler_playing deck=1 slot=7 mode=sampler on=04 off=01
+in button 94 1B hotcue deck=1 slot=8 mode=hotcue
+in button 94 23 hotcue_clear deck=1 slot=8 mode=hotcue
+in button 94 1B beatloop deck=1 beats=32 mode=beatloop
+in button 94 1B sampler deck=1 slot=8 mode=sampler
+in button 94 23 sampler_stop deck=1 slot=8 mode=sampler
+out 94 1B hotcue deck=1 slot=8 mode=hotcue on=31 off=01
+out 94 1B loop_beats deck=1 beats=32 mode=beatloop on=0D off=01
+out 94 1B sampler_playing deck=1 slot=8 mode=sampler on=04 off=01
+out 90 00 playing deck=1
+out 90 01 cue deck=1
+out 90 02 sync deck=1
+out 90 0D key_lock deck=1
+out 90 0F slip deck=1
+out 90 1B pfl deck=1
+out B0 1F level deck=1 min=00 max=7F
+in button 9F 02 load deck=1
+
+# ---- deck 2 ----
+in button 91 00 play deck=2
+in button 91 01 cue deck=2
+in button 91 02 sync deck=2
+in button 91 06 jog_touch deck=2
+in button 91 0D key_lock deck=2
+in button 91 29 key_sync deck=2
+in button 91 0F slip deck=2
+in button 91 11 reverse deck=2
+in button 91 2B tempo_range deck=2
+in button 91 1B pfl deck=2
+in button 91 10 reverse deck=2 hold=1
+in abs    B1 16 trim deck=2
+in abs    B1 17 eq_high deck=2
+in abs    B1 18 eq_mid deck=2
+in abs    B1 19 eq_low deck=2
+in abs    B1 1A filter deck=2
+in abs    B1 1C fader deck=2
+in abs14  B1 77 09 tempo deck=2
+in button 95 32 loop_toggle deck=2
+in button 95 33 reloop deck=2
+in button 95 34 loop_halve deck=2
+in button 95 35 loop_double deck=2
+in button 95 38 loop_in deck=2
+in button 95 39 loop_out deck=2
+in button 95 00 pad_mode deck=2 mode=hotcue
+out 95 00 pad_mode deck=2 mode=hotcue
+in button 95 07 pad_mode deck=2 mode=beatloop
+out 95 07 pad_mode deck=2 mode=beatloop
+in button 95 0B pad_mode deck=2 mode=sampler
+out 95 0B pad_mode deck=2 mode=sampler
+in button 95 14 hotcue deck=2 slot=1 mode=hotcue
+in button 95 1C hotcue_clear deck=2 slot=1 mode=hotcue
+in button 95 14 beatloop deck=2 beats=0.25 mode=beatloop
+in button 95 14 sampler deck=2 slot=1 mode=sampler
+in button 95 1C sampler_stop deck=2 slot=1 mode=sampler
+out 95 14 hotcue deck=2 slot=1 mode=hotcue on=31 off=01
+out 95 14 loop_beats deck=2 beats=0.25 mode=beatloop on=0D off=01
+out 95 14 sampler_playing deck=2 slot=1 mode=sampler on=04 off=01
+in button 95 15 hotcue deck=2 slot=2 mode=hotcue
+in button 95 1D hotcue_clear deck=2 slot=2 mode=hotcue
+in button 95 15 beatloop deck=2 beats=0.5 mode=beatloop
+in button 95 15 sampler deck=2 slot=2 mode=sampler
+in button 95 1D sampler_stop deck=2 slot=2 mode=sampler
+out 95 15 hotcue deck=2 slot=2 mode=hotcue on=31 off=01
+out 95 15 loop_beats deck=2 beats=0.5 mode=beatloop on=0D off=01
+out 95 15 sampler_playing deck=2 slot=2 mode=sampler on=04 off=01
+in button 95 16 hotcue deck=2 slot=3 mode=hotcue
+in button 95 1E hotcue_clear deck=2 slot=3 mode=hotcue
+in button 95 16 beatloop deck=2 beats=1 mode=beatloop
+in button 95 16 sampler deck=2 slot=3 mode=sampler
+in button 95 1E sampler_stop deck=2 slot=3 mode=sampler
+out 95 16 hotcue deck=2 slot=3 mode=hotcue on=31 off=01
+out 95 16 loop_beats deck=2 beats=1 mode=beatloop on=0D off=01
+out 95 16 sampler_playing deck=2 slot=3 mode=sampler on=04 off=01
+in button 95 17 hotcue deck=2 slot=4 mode=hotcue
+in button 95 1F hotcue_clear deck=2 slot=4 mode=hotcue
+in button 95 17 beatloop deck=2 beats=2 mode=beatloop
+in button 95 17 sampler deck=2 slot=4 mode=sampler
+in button 95 1F sampler_stop deck=2 slot=4 mode=sampler
+out 95 17 hotcue deck=2 slot=4 mode=hotcue on=31 off=01
+out 95 17 loop_beats deck=2 beats=2 mode=beatloop on=0D off=01
+out 95 17 sampler_playing deck=2 slot=4 mode=sampler on=04 off=01
+in button 95 18 hotcue deck=2 slot=5 mode=hotcue
+in button 95 20 hotcue_clear deck=2 slot=5 mode=hotcue
+in button 95 18 beatloop deck=2 beats=4 mode=beatloop
+in button 95 18 sampler deck=2 slot=5 mode=sampler
+in button 95 20 sampler_stop deck=2 slot=5 mode=sampler
+out 95 18 hotcue deck=2 slot=5 mode=hotcue on=31 off=01
+out 95 18 loop_beats deck=2 beats=4 mode=beatloop on=0D off=01
+out 95 18 sampler_playing deck=2 slot=5 mode=sampler on=04 off=01
+in button 95 19 hotcue deck=2 slot=6 mode=hotcue
+in button 95 21 hotcue_clear deck=2 slot=6 mode=hotcue
+in button 95 19 beatloop deck=2 beats=8 mode=beatloop
+in button 95 19 sampler deck=2 slot=6 mode=sampler
+in button 95 21 sampler_stop deck=2 slot=6 mode=sampler
+out 95 19 hotcue deck=2 slot=6 mode=hotcue on=31 off=01
+out 95 19 loop_beats deck=2 beats=8 mode=beatloop on=0D off=01
+out 95 19 sampler_playing deck=2 slot=6 mode=sampler on=04 off=01
+in button 95 1A hotcue deck=2 slot=7 mode=hotcue
+in button 95 22 hotcue_clear deck=2 slot=7 mode=hotcue
+in button 95 1A beatloop deck=2 beats=16 mode=beatloop
+in button 95 1A sampler deck=2 slot=7 mode=sampler
+in button 95 22 sampler_stop deck=2 slot=7 mode=sampler
+out 95 1A hotcue deck=2 slot=7 mode=hotcue on=31 off=01
+out 95 1A loop_beats deck=2 beats=16 mode=beatloop on=0D off=01
+out 95 1A sampler_playing deck=2 slot=7 mode=sampler on=04 off=01
+in button 95 1B hotcue deck=2 slot=8 mode=hotcue
+in button 95 23 hotcue_clear deck=2 slot=8 mode=hotcue
+in button 95 1B beatloop deck=2 beats=32 mode=beatloop
+in button 95 1B sampler deck=2 slot=8 mode=sampler
+in button 95 23 sampler_stop deck=2 slot=8 mode=sampler
+out 95 1B hotcue deck=2 slot=8 mode=hotcue on=31 off=01
+out 95 1B loop_beats deck=2 beats=32 mode=beatloop on=0D off=01
+out 95 1B sampler_playing deck=2 slot=8 mode=sampler on=04 off=01
+out 91 00 playing deck=2
+out 91 01 cue deck=2
+out 91 02 sync deck=2
+out 91 0D key_lock deck=2
+out 91 0F slip deck=2
+out 91 1B pfl deck=2
+out B1 1F level deck=2 min=00 max=7F
+in button 9F 03 load deck=2
+
+# ---- deck 3 ----
+in button 92 00 play deck=3
+in button 92 01 cue deck=3
+in button 92 02 sync deck=3
+in button 92 06 jog_touch deck=3
+in button 92 0D key_lock deck=3
+in button 92 29 key_sync deck=3
+in button 92 0F slip deck=3
+in button 92 11 reverse deck=3
+in button 92 2B tempo_range deck=3
+in button 92 1B pfl deck=3
+in button 92 10 reverse deck=3 hold=1
+in abs    B2 16 trim deck=3
+in abs    B2 17 eq_high deck=3
+in abs    B2 18 eq_mid deck=3
+in abs    B2 19 eq_low deck=3
+in abs    B2 1A filter deck=3
+in abs    B2 1C fader deck=3
+in abs14  B2 77 09 tempo deck=3
+in button 96 32 loop_toggle deck=3
+in button 96 33 reloop deck=3
+in button 96 34 loop_halve deck=3
+in button 96 35 loop_double deck=3
+in button 96 38 loop_in deck=3
+in button 96 39 loop_out deck=3
+in button 96 00 pad_mode deck=3 mode=hotcue
+out 96 00 pad_mode deck=3 mode=hotcue
+in button 96 07 pad_mode deck=3 mode=beatloop
+out 96 07 pad_mode deck=3 mode=beatloop
+in button 96 0B pad_mode deck=3 mode=sampler
+out 96 0B pad_mode deck=3 mode=sampler
+in button 96 14 hotcue deck=3 slot=1 mode=hotcue
+in button 96 1C hotcue_clear deck=3 slot=1 mode=hotcue
+in button 96 14 beatloop deck=3 beats=0.25 mode=beatloop
+in button 96 14 sampler deck=3 slot=1 mode=sampler
+in button 96 1C sampler_stop deck=3 slot=1 mode=sampler
+out 96 14 hotcue deck=3 slot=1 mode=hotcue on=31 off=01
+out 96 14 loop_beats deck=3 beats=0.25 mode=beatloop on=0D off=01
+out 96 14 sampler_playing deck=3 slot=1 mode=sampler on=04 off=01
+in button 96 15 hotcue deck=3 slot=2 mode=hotcue
+in button 96 1D hotcue_clear deck=3 slot=2 mode=hotcue
+in button 96 15 beatloop deck=3 beats=0.5 mode=beatloop
+in button 96 15 sampler deck=3 slot=2 mode=sampler
+in button 96 1D sampler_stop deck=3 slot=2 mode=sampler
+out 96 15 hotcue deck=3 slot=2 mode=hotcue on=31 off=01
+out 96 15 loop_beats deck=3 beats=0.5 mode=beatloop on=0D off=01
+out 96 15 sampler_playing deck=3 slot=2 mode=sampler on=04 off=01
+in button 96 16 hotcue deck=3 slot=3 mode=hotcue
+in button 96 1E hotcue_clear deck=3 slot=3 mode=hotcue
+in button 96 16 beatloop deck=3 beats=1 mode=beatloop
+in button 96 16 sampler deck=3 slot=3 mode=sampler
+in button 96 1E sampler_stop deck=3 slot=3 mode=sampler
+out 96 16 hotcue deck=3 slot=3 mode=hotcue on=31 off=01
+out 96 16 loop_beats deck=3 beats=1 mode=beatloop on=0D off=01
+out 96 16 sampler_playing deck=3 slot=3 mode=sampler on=04 off=01
+in button 96 17 hotcue deck=3 slot=4 mode=hotcue
+in button 96 1F hotcue_clear deck=3 slot=4 mode=hotcue
+in button 96 17 beatloop deck=3 beats=2 mode=beatloop
+in button 96 17 sampler deck=3 slot=4 mode=sampler
+in button 96 1F sampler_stop deck=3 slot=4 mode=sampler
+out 96 17 hotcue deck=3 slot=4 mode=hotcue on=31 off=01
+out 96 17 loop_beats deck=3 beats=2 mode=beatloop on=0D off=01
+out 96 17 sampler_playing deck=3 slot=4 mode=sampler on=04 off=01
+in button 96 18 hotcue deck=3 slot=5 mode=hotcue
+in button 96 20 hotcue_clear deck=3 slot=5 mode=hotcue
+in button 96 18 beatloop deck=3 beats=4 mode=beatloop
+in button 96 18 sampler deck=3 slot=5 mode=sampler
+in button 96 20 sampler_stop deck=3 slot=5 mode=sampler
+out 96 18 hotcue deck=3 slot=5 mode=hotcue on=31 off=01
+out 96 18 loop_beats deck=3 beats=4 mode=beatloop on=0D off=01
+out 96 18 sampler_playing deck=3 slot=5 mode=sampler on=04 off=01
+in button 96 19 hotcue deck=3 slot=6 mode=hotcue
+in button 96 21 hotcue_clear deck=3 slot=6 mode=hotcue
+in button 96 19 beatloop deck=3 beats=8 mode=beatloop
+in button 96 19 sampler deck=3 slot=6 mode=sampler
+in button 96 21 sampler_stop deck=3 slot=6 mode=sampler
+out 96 19 hotcue deck=3 slot=6 mode=hotcue on=31 off=01
+out 96 19 loop_beats deck=3 beats=8 mode=beatloop on=0D off=01
+out 96 19 sampler_playing deck=3 slot=6 mode=sampler on=04 off=01
+in button 96 1A hotcue deck=3 slot=7 mode=hotcue
+in button 96 22 hotcue_clear deck=3 slot=7 mode=hotcue
+in button 96 1A beatloop deck=3 beats=16 mode=beatloop
+in button 96 1A sampler deck=3 slot=7 mode=sampler
+in button 96 22 sampler_stop deck=3 slot=7 mode=sampler
+out 96 1A hotcue deck=3 slot=7 mode=hotcue on=31 off=01
+out 96 1A loop_beats deck=3 beats=16 mode=beatloop on=0D off=01
+out 96 1A sampler_playing deck=3 slot=7 mode=sampler on=04 off=01
+in button 96 1B hotcue deck=3 slot=8 mode=hotcue
+in button 96 23 hotcue_clear deck=3 slot=8 mode=hotcue
+in button 96 1B beatloop deck=3 beats=32 mode=beatloop
+in button 96 1B sampler deck=3 slot=8 mode=sampler
+in button 96 23 sampler_stop deck=3 slot=8 mode=sampler
+out 96 1B hotcue deck=3 slot=8 mode=hotcue on=31 off=01
+out 96 1B loop_beats deck=3 beats=32 mode=beatloop on=0D off=01
+out 96 1B sampler_playing deck=3 slot=8 mode=sampler on=04 off=01
+out 92 00 playing deck=3
+out 92 01 cue deck=3
+out 92 02 sync deck=3
+out 92 0D key_lock deck=3
+out 92 0F slip deck=3
+out 92 1B pfl deck=3
+out B2 1F level deck=3 min=00 max=7F
+in button 9F 04 load deck=3
+
+# ---- deck 4 ----
+in button 93 00 play deck=4
+in button 93 01 cue deck=4
+in button 93 02 sync deck=4
+in button 93 06 jog_touch deck=4
+in button 93 0D key_lock deck=4
+in button 93 29 key_sync deck=4
+in button 93 0F slip deck=4
+in button 93 11 reverse deck=4
+in button 93 2B tempo_range deck=4
+in button 93 1B pfl deck=4
+in button 93 10 reverse deck=4 hold=1
+in abs    B3 16 trim deck=4
+in abs    B3 17 eq_high deck=4
+in abs    B3 18 eq_mid deck=4
+in abs    B3 19 eq_low deck=4
+in abs    B3 1A filter deck=4
+in abs    B3 1C fader deck=4
+in abs14  B3 77 09 tempo deck=4
+in button 97 32 loop_toggle deck=4
+in button 97 33 reloop deck=4
+in button 97 34 loop_halve deck=4
+in button 97 35 loop_double deck=4
+in button 97 38 loop_in deck=4
+in button 97 39 loop_out deck=4
+in button 97 00 pad_mode deck=4 mode=hotcue
+out 97 00 pad_mode deck=4 mode=hotcue
+in button 97 07 pad_mode deck=4 mode=beatloop
+out 97 07 pad_mode deck=4 mode=beatloop
+in button 97 0B pad_mode deck=4 mode=sampler
+out 97 0B pad_mode deck=4 mode=sampler
+in button 97 14 hotcue deck=4 slot=1 mode=hotcue
+in button 97 1C hotcue_clear deck=4 slot=1 mode=hotcue
+in button 97 14 beatloop deck=4 beats=0.25 mode=beatloop
+in button 97 14 sampler deck=4 slot=1 mode=sampler
+in button 97 1C sampler_stop deck=4 slot=1 mode=sampler
+out 97 14 hotcue deck=4 slot=1 mode=hotcue on=31 off=01
+out 97 14 loop_beats deck=4 beats=0.25 mode=beatloop on=0D off=01
+out 97 14 sampler_playing deck=4 slot=1 mode=sampler on=04 off=01
+in button 97 15 hotcue deck=4 slot=2 mode=hotcue
+in button 97 1D hotcue_clear deck=4 slot=2 mode=hotcue
+in button 97 15 beatloop deck=4 beats=0.5 mode=beatloop
+in button 97 15 sampler deck=4 slot=2 mode=sampler
+in button 97 1D sampler_stop deck=4 slot=2 mode=sampler
+out 97 15 hotcue deck=4 slot=2 mode=hotcue on=31 off=01
+out 97 15 loop_beats deck=4 beats=0.5 mode=beatloop on=0D off=01
+out 97 15 sampler_playing deck=4 slot=2 mode=sampler on=04 off=01
+in button 97 16 hotcue deck=4 slot=3 mode=hotcue
+in button 97 1E hotcue_clear deck=4 slot=3 mode=hotcue
+in button 97 16 beatloop deck=4 beats=1 mode=beatloop
+in button 97 16 sampler deck=4 slot=3 mode=sampler
+in button 97 1E sampler_stop deck=4 slot=3 mode=sampler
+out 97 16 hotcue deck=4 slot=3 mode=hotcue on=31 off=01
+out 97 16 loop_beats deck=4 beats=1 mode=beatloop on=0D off=01
+out 97 16 sampler_playing deck=4 slot=3 mode=sampler on=04 off=01
+in button 97 17 hotcue deck=4 slot=4 mode=hotcue
+in button 97 1F hotcue_clear deck=4 slot=4 mode=hotcue
+in button 97 17 beatloop deck=4 beats=2 mode=beatloop
+in button 97 17 sampler deck=4 slot=4 mode=sampler
+in button 97 1F sampler_stop deck=4 slot=4 mode=sampler
+out 97 17 hotcue deck=4 slot=4 mode=hotcue on=31 off=01
+out 97 17 loop_beats deck=4 beats=2 mode=beatloop on=0D off=01
+out 97 17 sampler_playing deck=4 slot=4 mode=sampler on=04 off=01
+in button 97 18 hotcue deck=4 slot=5 mode=hotcue
+in button 97 20 hotcue_clear deck=4 slot=5 mode=hotcue
+in button 97 18 beatloop deck=4 beats=4 mode=beatloop
+in button 97 18 sampler deck=4 slot=5 mode=sampler
+in button 97 20 sampler_stop deck=4 slot=5 mode=sampler
+out 97 18 hotcue deck=4 slot=5 mode=hotcue on=31 off=01
+out 97 18 loop_beats deck=4 beats=4 mode=beatloop on=0D off=01
+out 97 18 sampler_playing deck=4 slot=5 mode=sampler on=04 off=01
+in button 97 19 hotcue deck=4 slot=6 mode=hotcue
+in button 97 21 hotcue_clear deck=4 slot=6 mode=hotcue
+in button 97 19 beatloop deck=4 beats=8 mode=beatloop
+in button 97 19 sampler deck=4 slot=6 mode=sampler
+in button 97 21 sampler_stop deck=4 slot=6 mode=sampler
+out 97 19 hotcue deck=4 slot=6 mode=hotcue on=31 off=01
+out 97 19 loop_beats deck=4 beats=8 mode=beatloop on=0D off=01
+out 97 19 sampler_playing deck=4 slot=6 mode=sampler on=04 off=01
+in button 97 1A hotcue deck=4 slot=7 mode=hotcue
+in button 97 22 hotcue_clear deck=4 slot=7 mode=hotcue
+in button 97 1A beatloop deck=4 beats=16 mode=beatloop
+in button 97 1A sampler deck=4 slot=7 mode=sampler
+in button 97 22 sampler_stop deck=4 slot=7 mode=sampler
+out 97 1A hotcue deck=4 slot=7 mode=hotcue on=31 off=01
+out 97 1A loop_beats deck=4 beats=16 mode=beatloop on=0D off=01
+out 97 1A sampler_playing deck=4 slot=7 mode=sampler on=04 off=01
+in button 97 1B hotcue deck=4 slot=8 mode=hotcue
+in button 97 23 hotcue_clear deck=4 slot=8 mode=hotcue
+in button 97 1B beatloop deck=4 beats=32 mode=beatloop
+in button 97 1B sampler deck=4 slot=8 mode=sampler
+in button 97 23 sampler_stop deck=4 slot=8 mode=sampler
+out 97 1B hotcue deck=4 slot=8 mode=hotcue on=31 off=01
+out 97 1B loop_beats deck=4 beats=32 mode=beatloop on=0D off=01
+out 97 1B sampler_playing deck=4 slot=8 mode=sampler on=04 off=01
+out 93 00 playing deck=4
+out 93 01 cue deck=4
+out 93 02 sync deck=4
+out 93 0D key_lock deck=4
+out 93 0F slip deck=4
+out 93 1B pfl deck=4
+out B3 1F level deck=4 min=00 max=7F
+in button 9F 05 load deck=4
+
+# ---- effect units 1 and 2 ----
+in button 98 00 fx_on unit=1 slot=1
+in abs    B8 00 fx_wet unit=1 slot=1
+in button 98 01 fx_on unit=1 slot=2
+in abs    B8 01 fx_wet unit=1 slot=2
+in button 98 02 fx_on unit=1 slot=3
+in abs    B8 02 fx_wet unit=1 slot=3
+in button 98 05 fx_assign unit=1 target=deck1
+in button 98 06 fx_assign unit=1 target=deck2
+in button 98 07 fx_assign unit=1 target=deck3
+in button 98 08 fx_assign unit=1 target=deck4
+in button 99 00 fx_on unit=2 slot=1
+in abs    B9 00 fx_wet unit=2 slot=1
+in button 99 01 fx_on unit=2 slot=2
+in abs    B9 01 fx_wet unit=2 slot=2
+in button 99 02 fx_on unit=2 slot=3
+in abs    B9 02 fx_wet unit=2 slot=3
+in button 99 05 fx_assign unit=2 target=deck1
+in button 99 06 fx_assign unit=2 target=deck2
+in button 99 07 fx_assign unit=2 target=deck3
+in button 99 08 fx_assign unit=2 target=deck4
+
+# ---- mixer ----
+in abs    BF 08 crossfader
+in abs    BF 1A sampler_level

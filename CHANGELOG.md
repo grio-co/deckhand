@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added (experimental where noted in docs/EXPERIMENTAL.md)
+- Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
+- `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
+- Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
+
 ### Fixed
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
 - Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
