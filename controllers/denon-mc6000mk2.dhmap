@@ -1,4 +1,6 @@
 # Denon DJ MC6000MK2. Experimental, not tested on hardware.
+# Source: https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_MIDI_Command_List.zip  (the maker's published MIDI list)
+# Untested on hardware.
 # Source: the maker's MIDI command list, https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_MIDI_Command_List.zip
 # The list gives channels as n = 0..3 without naming the deck. Deck order (0->1, 1->3, 2->2, 3->4) is inferred from
 # its meter messages and needs checking on the unit. Mixer controls have distinct numbers, so all four channels are accepted.

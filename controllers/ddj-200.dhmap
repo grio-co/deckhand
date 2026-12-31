@@ -1,4 +1,6 @@
 # DeckHand controller mapping: DDJ-200
+# Source: https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-200/DDJ-200_MIDI_Message_List_E2.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (the maker's published MIDI message list): https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-200/DDJ-200_MIDI_Message_List_E2.pdf
 # Controls the list does not give, or that have no matching action, are left out. Jog resolution and

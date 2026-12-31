@@ -1,4 +1,6 @@
 # DeckHand controller mapping: Denon DJ MCX8000
+# Source: https://cdn.inmusicbrands.com/denondj/MCX8000/Denon_DJ_MCX8000_MIDI_Command_List_v1.0.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (maker's published MIDI command list v1.0):
 #   https://cdn.inmusicbrands.com/denondj/MCX8000/Denon_DJ_MCX8000_MIDI_Command_List_v1.0.pdf

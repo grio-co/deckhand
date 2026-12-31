@@ -1,4 +1,6 @@
 # DeckHand controller mapping: DDJ-FLX2
+# Source: https://assets.pioneerdjhub.com/DDJ-FLX2_MIDI_Message_List_E1.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (the maker's published MIDI message list): https://assets.pioneerdjhub.com/DDJ-FLX2_MIDI_Message_List_E1.pdf
 # Controls the list does not give, or that have no matching action, are left out. Jog resolution and

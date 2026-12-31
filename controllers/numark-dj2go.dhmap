@@ -1,4 +1,6 @@
 # DeckHand controller mapping: Numark DJ2GO (original model, not DJ2GO2)
+# Source: https://www.numark.com/images/product_downloads/dj2go___software_definition_and_midi_spec_v1.0.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (maker's published MIDI specification, Rev B):
 #   https://www.numark.com/images/product_downloads/dj2go___software_definition_and_midi_spec_v1.0.pdf

@@ -1,4 +1,6 @@
 # DeckHand controller mapping: Reloop Mixon 4
+# Source: https://www.reloop.com/media/custom/upload/Reloop-Mixon4_MIDI-Map.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (the maker's published MIDI message list): https://www.reloop.com/media/custom/upload/Reloop-Mixon4_MIDI-Map.pdf
 # Controls the list does not give, or that have no matching action, are left out. Jog resolution and

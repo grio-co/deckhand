@@ -1,4 +1,6 @@
 # DeckHand controller mapping: Denon DJ LC6000 PRIME (single deck)
+# Source: https://cdn.inmusicbrands.com/denondj/lc6000/LC6000-PRIME-MIDI-Specification-v1.0.pdf  (the maker's published MIDI list)
+# Untested on hardware.
 # experimental, not tested on hardware
 # Source (maker's published MIDI specification v1.0):
 #   https://cdn.inmusicbrands.com/denondj/lc6000/LC6000-PRIME-MIDI-Specification-v1.0.pdf
