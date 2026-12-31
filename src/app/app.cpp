@@ -621,6 +621,7 @@ void App::control_main() {
     bool any_playing = false;
     for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
     sleep_guard_.set(any_playing);
+    keep_awake_ = any_playing;
     std::vector<session_record::Deck> on_decks;
     for (int i = 0; i < kMaxDecks; ++i)
       if (views[i].loaded && views[i].track_id > 0) on_decks.push_back({i, views[i].track_id});
@@ -2066,6 +2067,7 @@ void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x, float y
 void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.scroll_at(x, y, dy); }
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
 void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
+bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
 void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
 uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }
 void dh_app_menu_run(dh_app* app, const char* id) {

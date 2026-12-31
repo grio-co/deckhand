@@ -199,6 +199,8 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         }
         guard let f = core.frame(dt: 1.0 / 60) else { return }
         renderer.draw(frame: f.pointee, in: deck)
+        // No auto-lock while a deck plays: a set must not go dark because nobody is touching the screen.
+        if UIApplication.shared.isIdleTimerDisabled != core.keepAwake { UIApplication.shared.isIdleTimerDisabled = core.keepAwake }
         if f.pointee.wants_text_input != deck.isFirstResponder {
             _ = f.pointee.wants_text_input ? deck.becomeFirstResponder() : deck.resignFirstResponder()
         }

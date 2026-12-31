@@ -333,6 +333,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id = 0);
   void context_click(float x, float y);
   void hover(float x, float y);  // a trackpad pointer on a touch device
+  bool keep_awake() const { return keep_awake_; }  // a deck is playing
   // The host's menu in place of the top row of buttons (capi.h).
   void set_host_menu(bool shown) { host_menu_ = shown; }
   std::uint32_t host_menu(dh_menu_entry* out, std::uint32_t cap);
@@ -1080,6 +1081,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool had_output_ = false, output_was_lost_ = false;  // control thread
   std::vector<session_record::Deck> recorded_decks_;  // control thread: what session.decks says
   power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
+  bool keep_awake_ = false;        // the same answer, for a shell that has to do it itself (iOS)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   mixer::Settings laws_;  // the laws the engine has (state_mutex_)
   std::unique_ptr<MetadataJob> meta_;

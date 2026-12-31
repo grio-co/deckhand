@@ -140,6 +140,9 @@ void     dh_app_menu_run(dh_app* app, const char* id);
 void    dh_app_context_click(dh_app* app, float x_px, float y_px);
 /* Touch devices: a trackpad pointer moved to this point without a button. Tips show under it; fingers never show them. */
 void    dh_app_hover(dh_app* app, float x_px, float y_px);
+/* True while a deck plays, as of the last frame. A shell on a system where the core cannot hold off idle sleep itself
+   (iOS) does it with this. */
+bool    dh_app_keep_awake(const dh_app* app);
 void    dh_app_scroll(dh_app* app, float x_px, float y_px, float dx_px, float dy_px);
 /* Trackpad pinch: the change in magnification since the last call (> 0 spreads). Zooms the waveform under the
    pointer. Shells whose system reports a pinch as Ctrl + wheel need not call it. */
