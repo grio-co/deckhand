@@ -266,7 +266,7 @@ Target map_binding(std::string_view n) {
   if (g == "app" && s.size() == 3 && s[1].name == "controller" && s[2].name == "open") return action("controller_open");  // the controller's name: click opens its panel
   if (g == "app" && s.size() == 2) {
     const std::string& k = s[1].name;
-    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain"})
+    for (const char* a : {"import", "rec", "export", "language", "skin", "layout", "settings", "sampler", "learn", "chain", "pads", "pad_mode"})
       if (k == a) return action(a);
     for (const char* i : {"any_grid_edit", "controller", "audio", "status", "has_import", "multi_language", "multi_skin", "has_four", "rec_time", "tracks_loading", "multi_window", "capture_active", "rec_active", "rec_status"})
       if (k == i) return info(i);

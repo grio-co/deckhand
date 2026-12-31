@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
+  pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
+  picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
+  a time) and for the highlighted track. The whole collection is never worked through.
+- Cue detection numbers the hot cues it adds in track order (1-8 from the start to the end, in the free slots). The
+  old order (by importance: load, mix in, first drop, ...) is the setting "Number detected cues ..." switched off
+  (`cue.suggest_order = rank`).
+- Performance pads on screen follow each deck's pad mode: hot cue, pad FX, beat jump and sampler, chosen by the
+  controller's mode buttons or "Pad mode" in the top bar (default skin). "Pads" beside it opens the new Pads panel:
+  one row for each of the 16 pads in every mode (which hot cue, which effect and how long, how far to jump and which
+  way), and for the sampler what every slot holds at a glance, with loop / one-shot, load (drop a file on the row or
+  take the selected track) and clear. The set-up is kept per machine and the controller's pads follow it.
+- DDJ-FLX4: SHIFT + pad now does what the unit's own diagram shows: hot cue = delete the cue, pad FX = pads 9-16,
+  beat jump pads 7 / 8 = every jump size halves / doubles, sampler = load the selected track into an empty slot or stop
+  the slot (a loop only: a one-shot plays on).
+- DDJ-FLX4: SMART CFX (96 00, SHIFT 96 08) steps the effect the CFX knobs drive on both decks. The mapping had no rule
+  for it although the test notes said so. The platter shows the effect's name while it is not the plain filter.
+- The cover stored in a file's ID3v2 tag (MP3) is shown on the platter of the deck the track is loaded on.
 - Automatic metadata fill (off by default, a second opt-in on top of the MusicBrainz lookup): tracks that watched folders
   bring in are looked up by themselves; matches of 90 % or better fill empty fields as undoable batches, weaker ones wait
   for review, and so does a sure match whose release is not the album the track already names. Settings, `deckhandctl metadata auto on|off`, `PUT /v1/metadata {"auto": true}`. docs/METADATA.md.

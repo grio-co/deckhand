@@ -3,6 +3,7 @@
 // code-drawn fallback in app_legacy.cpp.
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
+#include "cover_art.hpp"
 #include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/instance_lock.hpp"
@@ -164,6 +165,7 @@ App::App(const dh_platform& platform, const dh_config& config)
     post(j);
   }
   request_scan({});  // watched music folders: add what appeared since the last run
+  pads_load_config(*lib_);
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
   if (lib_->track_count() == 0 && import_v6_available() && std::filesystem::exists(source_db()) &&
       std::filesystem::exists(data_dir_ + "/source-v6.key")) {
@@ -666,6 +668,7 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     }
     case Job::ScanFolder: scan_job(lib); break;
+    case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
     case Job::RestoreSamples:
@@ -836,7 +839,22 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     case Job::LoadSample: {
       std::string error;
-      const std::shared_ptr<TrackAudio> audio = decode_file(j.path, error);
+      std::string sample_path = j.path;
+      if (sample_path.empty() && j.track_id > 0) {  // the track selected in the browser
+        if (const auto row = lib.track(j.track_id)) sample_path = row->path;
+      }
+      if (sample_path.empty()) {  // nothing to load: the slot is emptied
+        if (j.slot < 0 || j.slot >= kSamplerSlots) break;
+        engine_->sampler_load(j.slot, nullptr);
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          sampler_names_[j.slot].clear();
+        }
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), "");
+        set_status(T("pads.cleared", {{"slot", j.slot + 1}}));
+        break;
+      }
+      const std::shared_ptr<TrackAudio> audio = decode_file(sample_path, error);
       if (!audio) {
         set_status(T("status.error", {{"message", error}}));
         break;
@@ -847,11 +865,11 @@ void App::run_job(Library& lib, const Job& j) {
       if (j.slot >= 0 && j.slot < kSamplerSlots) {
         {
           std::lock_guard<std::mutex> lock(state_mutex_);
-          sampler_names_[j.slot] = std::filesystem::path(j.path).stem().string();
+          sampler_names_[j.slot] = std::filesystem::path(sample_path).stem().string();
         }
-        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), j.path);  // restored at the next start
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), sample_path);  // restored at the next start
       }
-      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(j.path).stem().string()}}));
+      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(sample_path).stem().string()}}));
       break;
     }
     case Job::HistoryStart:
@@ -1104,18 +1122,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 800);
+  info.overview.resize(800);  // a track without a waveform: flat
   if (attach_only) {  // the engine already holds this track: only rebuild what the UI shows
     if (engine_->deck(deck).track_id != track_id) return;
   } else {
@@ -1154,6 +1162,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     apply_key_sync_settings(*engine_, parse_key_sync_settings(lib.setting("keysync.mode"), lib.setting("keysync.fine"), lib.setting("keysync.limit")), deck);
   }
   attach_stems(lib, deck, track_id);
+  info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck] = std::move(info);
@@ -1245,6 +1255,10 @@ void App::browse_press() {
 }
 
 void App::load_selected(int deck) {
+  if (deck >= kLoadToSamplerSlot) {  // SHIFT + an empty sampler pad on the controller
+    load_sample_from_selection(deck - kLoadToSamplerSlot);
+    return;
+  }
   std::int64_t id = 0;
   {
     std::lock_guard<std::mutex> lock(browse_mutex_);
@@ -1427,6 +1441,18 @@ void App::open_file(const std::string& path, float x, float y) {
     }
   }
   const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+  if (panel_ == Panel::Pads && pads_tab_ == 3 && x >= 0) {  // dropped on a sampler row of the pads panel
+    for (int i = 0; i < kSamplerSlots; ++i) {
+      if (pads_row_rect_[i].contains(px, py)) {
+        Job j;
+        j.kind = Job::LoadSample;
+        j.slot = i;
+        j.path = path;
+        post(j);
+        return;
+      }
+    }
+  }
   if (panel_ == Panel::Sampler && x >= 0) {  // dropped on a sampler slot
     for (int i = 0; i < kSamplerSlots; ++i) {
       if (sampler_slot_rect_[i].contains(px, py)) {
@@ -1598,6 +1624,8 @@ void App::prepare_frame() {
     set_status(status_note_);
     status_note_.clear();
   }
+  overview_fill_tick(now_seconds());
+  row_wave_fetches_ = 0;
   if (!add_folder_pending_.empty()) {  // "+" on the Folders row of the tree
     add_folder_pending_.clear();
     choose_music_folder();

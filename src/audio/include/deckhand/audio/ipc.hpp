@@ -445,7 +445,8 @@ struct HubInfo {
   std::uint32_t n_connected = 0;
   std::uint32_t learn_state = 0;  // LearnState
   std::int32_t audio_master = 0, audio_phones = 0;
-  std::uint32_t audio_valid = 0, pad = 0;
+  std::uint32_t audio_valid = 0;
+  std::uint32_t pad_state = 0;  // pad mode per deck and SHIFT (pad_config.hpp: pad_state_mode / pad_state_shift); was padding
   char names[kHubNames][64] = {};
   char audio_match[64] = {};
   char learn_device[64] = {};
@@ -594,7 +595,7 @@ enum Req : std::uint8_t {
   kReqRecOpen,         // str path, u8 pre, u8 include_mic -> u8 ok, str error
   kReqRecStop,
   kReqRecClose,
-  kReqSamplerLoad,     // i32 slot, i32 block slot, u64 generation -> u8 ok, str error
+  kReqSamplerLoad,     // i32 slot, i32 block slot (-1: empty the slot), u64 generation -> u8 ok, str error
   kReqSchedule,        // WireCommand fields + schedule fields -> u64 id
   kReqCancel,          // u64 id -> u8
   kReqCancelAll,
@@ -616,7 +617,8 @@ enum Req : std::uint8_t {
   kReqPluginOp,        // u8 kind (PluginOpKind), u8 target, i32 unit id, u32 n, n bytes -> u8 ok, str error, u32 n, n bytes (<= kPluginBlobMax)
   kReqHubDevice,       // u8 verb: 0 options (str mapping, str DeviceOptions text) -> u8 ok, str the options as applied (text);
                        //   1 jog ticks (str mapping) -> f64; 2 reload the mappings -> u8 ok; 3 prefer (u16 n, str...) -> u8 ok;
-                       //   4 switch decks (str mapping, i32 layer 0 / 1 / -1 toggle) -> u8 ok, i32 layer now
+                       //   4 switch decks (str mapping, i32 layer 0 / 1 / -1 toggle) -> u8 ok, i32 layer now;
+                       //   5 pad configuration (str PadConfig text) -> u8 ok; 6 pad mode (i32 deck, i32 mode) -> u8 ok
   kReqInputTapEnable,  // u8 on
 };
 

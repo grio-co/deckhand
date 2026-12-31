@@ -76,6 +76,8 @@ template topbar dummy {
       state pressed { bg=press }
       state on { bg=accent color=bg }
     }
+    use btn bind="app.pad_mode" label="@app.pad_mode" w=84 on=accent
+    use btn bind="app.pads" label="@app.pads" w=84 on=accent
     use btn bind="app.sampler" label="@app.sampler" w=84 on=accent
     use btn bind="app.learn" label="@app.learn" w=84 on=accent
     use btn bind="app.settings" label="@app.settings" w=84 on=accent

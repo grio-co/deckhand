@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "check.hpp"
 #include "deckhand/library/library.hpp"
@@ -210,6 +211,16 @@ int main() {
     CHECK(lib.watch_folders() == std::vector<std::string>{dir.generic_string()});
     CHECK(lib.remove_watch_folder(dir.generic_string()) && !lib.remove_watch_folder(dir.generic_string()));
     CHECK(lib.watch_folders().empty() && lib.track_count() == 2);
+  }
+  {  // track overviews for the track list: stored, replaced, per track
+    Library lib((dir / "ov.db").string());
+    const std::int64_t a = add(lib, dir / "ov-a.mp3", "A"), b = add(lib, dir / "ov-b.mp3", "B");
+    CHECK(lib.overview(a).empty());
+    const std::vector<std::uint8_t> lmh = {0, 1, 2, 255, 128, 16, 9, 9, 9};
+    lib.set_overview(a, lmh);
+    CHECK(lib.overview(a) == lmh && lib.overview(b).empty());
+    lib.set_overview(a, {7, 8, 9});
+    CHECK(lib.overview(a) == std::vector<std::uint8_t>({7, 8, 9}));
   }
   fs::remove_all(dir, ec);
   std::puts("relocate: all checks passed");

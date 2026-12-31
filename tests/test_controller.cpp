@@ -817,6 +817,75 @@ out 94 73 color_fx deck=1 effect=crush
     r.send(0x90, 0x02, 0x7F);
     CHECK(!r.sink.commands.empty());
   }
+  {  // the user's pad set-up, SHIFT as the unit's own software has it, and SMART CFX (the shipped DDJ-FLX4 mapping)
+    PadConfig pc;
+    CHECK(PadConfig::from_text(pc.to_text()) == pc);
+    CHECK(PadConfig::from_text("garbage;jump=x;fx=nothing:x;hotcue=99") == PadConfig());
+    pc.hotcue[2] = 5;
+    pc.jump[0] = -4;
+    pc.fx[8] = pad_effect_kind("flanger");
+    pc.fx_beats[8] = 2;
+    CHECK(pad_effect_kind("flanger") > 0 && PadConfig::from_text(pc.to_text()) == pc && !(pc == PadConfig()));
+    Sink s2;
+    FakeIO i2;
+    ControllerHub h2(s2, {m});
+    h2.set_io(&i2);
+    CHECK(h2.connected().size() == 1);
+    const auto note = [&](std::uint8_t st, std::uint8_t d1, std::uint8_t v) {
+      const std::uint8_t msg[3] = {st, d1, v};
+      h2.midi("DDJ-FLX4", msg, 3);
+    };
+    const auto press = [&](std::uint8_t st, std::uint8_t d1) { note(st, d1, 0x7F); };
+    const auto release = [&](std::uint8_t st, std::uint8_t d1) { note(st, d1, 0x00); };
+    h2.set_pad_config(pc);
+    press(0x97, 0x02);  // pad 3 now holds hot cue 6
+    CHECK(s2.last().op == Op::HotCueDown && s2.last().i == 5);
+    release(0x97, 0x02);
+    press(0x98, 0x02);  // SHIFT + pad 3 deletes that cue
+    CHECK(s2.last().op == Op::HotCueClear && s2.last().i == 5);
+    h2.set_pad_mode(0, 2);
+    CHECK(pad_state_mode(h2.pad_state(), 0) == 2 && pad_state_mode(h2.pad_state(), 1) == 0);
+    press(0x97, 0x20);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == -4.0f);
+    std::size_t n = s2.commands.size();
+    press(0x98, 0x27);  // SHIFT + pad 8: every jump size doubles; no jump
+    CHECK(s2.commands.size() == n && pad_state_jump_page(h2.pad_state()) == 1);
+    press(0x97, 0x20);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == -8.0f);
+    press(0x98, 0x26);  // and back
+    press(0x98, 0x26);
+    CHECK(pad_state_jump_page(h2.pad_state()) == -1);
+    press(0x97, 0x21);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == 0.5f);
+    h2.set_pad_mode(0, 1);
+    n = s2.commands.size();
+    press(0x98, 0x10);  // SHIFT + pad 1 in pad FX: pad 9
+    bool picked = false, timed = false;
+    for (std::size_t i = n; i < s2.commands.size(); ++i) {
+      picked = picked || (s2.commands[i].op == Op::FxSelect && static_cast<int>(s2.commands[i].d) == pad_effect_kind("flanger"));
+      timed = timed || (s2.commands[i].op == Op::FxTime && s2.commands[i].f == 2.0f);
+    }
+    CHECK(picked && timed && s2.last().op == Op::FxEnable && s2.last().f == 1.0f);
+    release(0x98, 0x10);
+    CHECK(s2.last().op == Op::FxEnable && s2.last().f == 0.0f);
+    h2.set_pad_mode(0, 3);  // sampler: SHIFT + pad stops a loop, leaves a one-shot alone, loads into an empty slot
+    DeckView dv[kMaxDecks]{};
+    MixerView mx{};
+    SamplerView sv[kSamplerSlots]{};
+    sv[0].loaded = true;
+    sv[1].loaded = sv[1].loop = true;
+    h2.tick(dv, kMaxDecks, &mx, sv, kSamplerSlots, 0.0);
+    n = s2.commands.size();
+    press(0x98, 0x30);
+    CHECK(s2.commands.size() == n && s2.loaded == -1);
+    press(0x98, 0x31);
+    CHECK(s2.commands.size() == n + 1 && s2.last().op == Op::SamplerStop && s2.last().deck == 1 && s2.last().i == 0);
+    press(0x98, 0x32);
+    CHECK(s2.commands.size() == n + 1 && s2.loaded == kLoadToSamplerSlot + 2);
+    n = s2.commands.size();
+    press(0x96, 0x00);  // SMART CFX: the next colour effect on both decks
+    CHECK(s2.commands.size() == n + 2 && s2.commands[n].op == Op::ColorFx && s2.commands[n].deck == 0 && s2.last().op == Op::ColorFx && s2.last().deck == 1);
+  }
   CHECK(std::string(pad_mode_name(3)) == "sampler" && std::string(pad_mode_name(8)) == "stems" && std::string(pad_mode_name(9)).empty());
 
   std::puts("controller ok");
