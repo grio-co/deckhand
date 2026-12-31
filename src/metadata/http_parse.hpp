@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace deckhand::metadata::http {
 
@@ -13,6 +15,10 @@ struct Url {
 // https URLs only; no user info; host letters, digits, '.' and '-'.
 bool parse_https_url(const std::string& url, Url* out);
 std::string build_request(const Url& u, const std::string& user_agent);
+// The same with a method, extra header lines and a body (Content-Length is added when the body is not empty or the method
+// is not GET). Line breaks are taken out of names and values, so a value can never add a header of its own.
+std::string build_request(const Url& u, const std::string& user_agent, const std::string& method,
+                          const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body);
 
 struct Head {
   int status = 0;

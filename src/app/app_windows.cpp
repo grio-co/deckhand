@@ -55,6 +55,7 @@ const char* App::panel_role(Panel p) {
     case Panel::Shared: return "shared";
     case Panel::Metadata: return "metadata";
     case Panel::Video: return "video";
+    case Panel::AutoDj: return "autodj";
     case Panel::Smart: return "smart";
     case Panel::Shortcuts: return "shortcuts";
     case Panel::Tools: return "tools";
@@ -474,8 +475,10 @@ void App::draw_window_pass(Win& w) {
     draw_panel_window(w);
   } else if (!w.view) {
     draw_legacy();
+    draw_autodj_presence(autodj_box_window(w));
   } else {
     draw_skin_ui();
+    draw_autodj_presence(autodj_box_window(w));  // under a panel this window hosts, as in the one-window shell
     if (panel_ != Panel::None && w.role == panel_role(panel_)) {  // the skin's window of this role hosts the panel
       skin::Rect content{0, 0, W, H};
       w.view->find_rect("content", content);

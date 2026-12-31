@@ -1011,6 +1011,8 @@ std::uint32_t App::host_menu(dh_menu_entry* out, std::uint32_t cap) {
   add("pad_mode", T("app.pad_mode"), !flag("has_four"));
   add("pads", T("app.pads") + "\xE2\x80\xA6");
   add("sampler", T("app.sampler"));
+  add("autodj", T("autodj.title") + "\xE2\x80\xA6");
+  e.back().checked = panel_ == Panel::AutoDj;
   {
     std::string rec;
     read_text(target("rec", ui::Target::Type::Action), rec);
@@ -1036,6 +1038,10 @@ std::uint32_t App::host_menu(dh_menu_entry* out, std::uint32_t cap) {
 }
 
 void App::host_menu_run(const std::string& id) {
+  if (id == "autodj") {
+    do_ui_action("ui.autodj", false, 0);
+    return;
+  }
   for (const char* known : {"settings", "learn", "layout", "pad_mode", "pads", "sampler", "rec", "export", "import", "language", "skin"}) {
     if (id != known) continue;
     ui::Target t;
