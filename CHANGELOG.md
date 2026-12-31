@@ -9,6 +9,32 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Beat grid tempo: Steady, Automatic (the default) or Dynamic, in Settings and per track from the right-click menu.
   Automatic gives one grid unless more of the track than a chosen percentage (15 %) clearly leaves one tempo. Tracks
   with more than one tempo are marked "~" in the list and collected under "Dynamic tempo" below the Collection.
+- "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
+  playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
+  playing deck. Cues, keys and loudness stay.
+
+### Fixed
+- "Analyse again": quitting during a run dropped the waiting tracks without a word, and the last status line did not add
+  up to what had been asked for. That line now counts every track, with those not analysed (quit, stopped, or gone from
+  the library). A track that was being analysed for the first time when the run was asked for is analysed again too.
+- USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
+  selection. The check before exporting now names them, and says when the library there cannot be read or when a
+  OneLibrary from another program is on the stick. (The API and command line export as before.)
+- Exporting from the app now keeps the playlists already on the stick that the selection does not hold, with their tracks
+  and analysis (cover art written by another program is not carried over). The check lists them and has a switch to
+  replace the library instead.
+- A file moved or renamed inside a watched folder (or added again from its new place) now takes over its old entry, with
+  cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
+
+### Added
+- Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
+  Never checked against rekordbox's own output or on a player.
+- Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
+  AIFF, WAV and FLAC files): Settings > Library, or `deckhandctl import-traktor` / `import-serato`. Built from public
+  format descriptions; not yet tried on a real Traktor or Serato library.
+- Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
+- Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
+  Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
 - Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
   "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
   or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that
@@ -27,7 +53,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   set by hand stay. Nothing is deleted when the track has no phrase analysis to detect from.
 - Mouseover tips: a control says what it does once the pointer rests on it (the skin's `tooltip=`, else the control's
   description). Settings, General: "Show tips ..." switches them off.
-- macOS: a DeckHand menu in the menu bar holds what the row of buttons at the top of the window did (settings, MIDI
+- macOS: a Controls menu in the menu bar (called DeckHand inside a host application such as Rig) holds what the row of buttons at the top of the window did (settings, MIDI
   learn, 2 / 4 decks, pad mode, pads, sampler, recording, export, import, language, skin); the default skin leaves the
   row out when the host shows that menu (`dh_app_set_host_menu`, `dh_app_menu`, `dh_app_menu_run`). DeckHandKit's
   `DeckHandMenu` gives an embedding application the same menu.

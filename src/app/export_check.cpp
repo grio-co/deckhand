@@ -6,18 +6,20 @@
 #include <map>
 #include <set>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/export/export.hpp"
 
 namespace deckhand {
 
 using namespace usbexport;
 
-std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const UsbExportRequest& request) {
-  const std::vector<PlaylistNode> nodes = lib.playlists();
+namespace {
+
+// The same selection as export_library_to_usb: chosen playlists with their folders, a chosen folder with its contents.
+std::set<std::int64_t> wanted_nodes(const std::vector<PlaylistNode>& nodes, const UsbExportRequest& request) {
   std::map<std::int64_t, const PlaylistNode*> by_id;
   for (const auto& n : nodes) by_id[n.id] = &n;
 
-  // The same selection as export_library_to_usb: chosen playlists with their folders, a chosen folder with its contents.
   std::set<std::int64_t> wanted;
   if (request.playlist_ids.empty()) {
     for (const auto& n : nodes) wanted.insert(n.id);
@@ -33,6 +35,75 @@ std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const 
           grew = wanted.insert(n.id).second || grew;
     }
   }
+  return wanted;
+}
+
+// "Folder/Sub/Name" for a playlist whose parents are in `parents` (id -> name, parent id).
+std::string path_of(const std::map<std::int64_t, std::pair<std::string, std::int64_t>>& parents, const std::string& name, std::int64_t parent) {
+  std::string out = name;
+  for (int depth = 0; depth < 64; ++depth) {  // a damaged stick can hold a cycle
+    const auto it = parents.find(parent);
+    if (it == parents.end()) break;
+    out = it->second.first + "/" + out;
+    parent = it->second.second;
+  }
+  return out;
+}
+
+}  // namespace
+
+void check_destination_library(Library& lib, const UsbExportRequest& request, ExportReport& report) {
+  namespace fs = std::filesystem;
+  report.other_playlists.clear();
+  report.keep_playlists = request.keep_existing;
+  report.extras_dropped = false;
+  report.unreadable_library = report.other_library = report.onelibrary_replaced = false;
+  const fs::path dir = fs::path(utf8_path(request.destination)) / "PIONEER" / "rekordbox";
+  std::error_code ec;
+  const bool one = fs::exists(dir / "exportLibrary.db", ec);
+  report.other_library = one && request.onelibrary_key_file.empty();
+  report.onelibrary_replaced = one && !request.onelibrary_key_file.empty();
+  if (!fs::exists(dir / "export.pdb", ec)) return;
+  ReadExport stick;
+  std::string error;
+  if (!read_export_index(request.destination, stick, error)) {
+    report.unreadable_library = true;
+    return;
+  }
+
+  const std::vector<PlaylistNode> nodes = lib.playlists();
+  const std::set<std::int64_t> wanted = wanted_nodes(nodes, request);
+  std::map<std::int64_t, std::pair<std::string, std::int64_t>> mine, theirs;
+  for (const PlaylistNode& n : nodes) mine[n.id] = {n.name, n.parent};
+  for (const ExportPlaylist& p : stick.playlists) theirs[p.id] = {p.name, p.parent_id};
+  std::set<std::string> kept;
+  for (const PlaylistNode& n : nodes)
+    if (!n.is_folder && wanted.count(n.id)) kept.insert(path_of(mine, n.name, n.parent));
+  const bool everything = request.playlist_ids.empty() && request.smart_playlist_ids.empty();
+  for (const SmartPlaylist& sp : lib.smart_playlists())
+    if (everything || std::find(request.smart_playlist_ids.begin(), request.smart_playlist_ids.end(), sp.id) != request.smart_playlist_ids.end())
+      kept.insert(sp.name);
+  const bool stems = request.stem_mixes != 0 || !request.stem_mixes_by_playlist.empty();
+  for (const ExportPlaylist& p : stick.playlists) {
+    if (p.is_folder) continue;
+    const std::string path = path_of(theirs, p.name, p.parent_id);
+    if (stems && path.rfind(request.stems_folder + "/", 0) == 0) continue;  // the stem mirror is written again
+    if (!kept.count(path)) report.other_playlists.push_back(path);
+  }
+  constexpr std::size_t kArtworkTable = 13;
+  report.extras_dropped = report.keep_playlists && !report.other_playlists.empty() && stick.table_rows.size() > kArtworkTable &&
+                          stick.table_rows[kArtworkTable] > 0;
+}
+
+std::string onelibrary_key_file(const std::string& data_dir) {
+  const std::string path = data_dir + "/onelibrary.key";
+  std::error_code ec;
+  return std::filesystem::exists(utf8_path(path), ec) ? path : std::string();
+}
+
+std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const UsbExportRequest& request) {
+  const std::vector<PlaylistNode> nodes = lib.playlists();
+  const std::set<std::int64_t> wanted = wanted_nodes(nodes, request);
   std::vector<std::int64_t> order;
   std::set<std::int64_t> seen;
   bool any_playlist = false;
@@ -138,7 +209,9 @@ ExportReport check_export(Library& lib, const UsbExportRequest& request) {
   const PlayerProfile* profile = request.player_profile.empty() ? nullptr : find_player_profile(request.player_profile);
   if (!profile) profile = &default_player_profile();
   const PreflightReport rep = preflight_export(tracks, *profile);
-  return build_export_report(rep, tracks, *profile, request.convert_incompatible);
+  ExportReport out = build_export_report(rep, tracks, *profile, request.convert_incompatible);
+  check_destination_library(lib, request, out);
+  return out;
 }
 
 }  // namespace deckhand

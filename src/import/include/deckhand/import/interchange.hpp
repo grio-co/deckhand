@@ -69,6 +69,13 @@ struct InterchangeStats {
 
 InterchangeStats import_library_xml(Library& lib, const std::string& path, const InterchangeImportOptions& options = {});
 
+// ---- other DJ software (interchange_foreign.inc) ----------------------------------------------------------------
+// A Traktor collection file (collection.nml): tracks, cues, loops, grid anchors, playlists (under a folder "Traktor").
+InterchangeStats import_traktor_nml(Library& lib, const std::string& path, const InterchangeImportOptions& options = {});
+// A Serato folder ("_Serato_", or the folder holding it): tracks and crates (under a folder "Serato"), and the cue points,
+// loops and beat grid Serato keeps inside MP3, AIFF, WAV and FLAC files. Those files are only read.
+InterchangeStats import_serato(Library& lib, const std::string& folder, const InterchangeImportOptions& options = {});
+
 // ---- M3U8 -------------------------------------------------------------------------------------------------------
 // A folder id exports every playlist below it, flattened, in tree order.
 InterchangeExportStats export_playlist_m3u8(Library& lib, std::int64_t playlist_id, const std::string& path,
