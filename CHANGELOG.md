@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Automatic metadata fill (off by default, a second opt-in on top of the MusicBrainz lookup): tracks that watched folders
+  bring in are looked up by themselves; matches of 90 % or better fill empty fields as undoable batches, weaker ones wait
+  for review, and so does a sure match whose release is not the album the track already names. Settings, `deckhandctl metadata auto on|off`, `PUT /v1/metadata {"auto": true}`. docs/METADATA.md.
+- Naming tracks without an artist or title by their sound (off by default, a third opt-in): the `fpcalc` helper, when
+  installed, makes a fingerprint and AcoustID names the recording. Needs your own AcoustID application key. Not tried against
+  the real service.
+- `deckhand-tagger`, a background program that looks up the watched folders' files while DeckHand is closed and keeps the
+  answers for DeckHand to apply; it never opens the library, follows DeckHand's opt-ins, and serves the answers on a local,
+  token-protected API (docs/TAGGER.md). `scripts/install-tagger-macos.sh` runs it at login on macOS.
 - Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
   audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
   starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it

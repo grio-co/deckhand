@@ -490,6 +490,9 @@ target_sources(deckhandctl PRIVATE src/cli/capture_cmd.cpp)  # `deckhandctl capt
 target_link_libraries(deckhandctl dh_capture)
 target_sources(deckhandctl PRIVATE src/cli/metadata_cmd.cpp)  # `deckhandctl metadata ...`
 target_link_libraries(deckhandctl dh_metadata)
+# The background tagger (docs/TAGGER.md): looks the watched folders' files up while DeckHand is closed. No library, no UI.
+add_executable(deckhand-tagger tools/deckhand_tagger.cpp ${DH_CONSOLE_RC})
+target_link_libraries(deckhand-tagger dh_metadata dh_audio dh_api dh_platform)
 
 file(GLOB test_srcs CONFIGURE_DEPENDS tests/test_*.cpp)
 list(FILTER test_srcs EXCLUDE REGEX "test_stems(_graph|_service)?\\.cpp$")  # test_stems depends on dh_stems only (below)

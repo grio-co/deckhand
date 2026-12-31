@@ -883,6 +883,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<std::int64_t> meta_sel_;  // the tracks the panel will look up (selection when it opened)
   std::string meta_note_;
   bool meta_overwrite_ = false;
+  std::uint64_t meta_changes_seen_ = 0, meta_settings_seen_ = 0;
+  std::string tagger_line_;                 // what the background tagger last reported, for the settings
+  std::int64_t tagger_line_at_ms_ = -1;     // when it was read (the file is read every few seconds, not every frame)
+  void sync_tagger();                       // the opt-ins and watched folders, into the background tagger's settings file
+  std::string tagger_status_line();
   std::unique_ptr<VideoService> video_;     // inert until video.enabled
   VideoService::Settings video_stored_;      // what the library settings hold (the service may change them from other threads)
   bool video_stored_valid_ = false;

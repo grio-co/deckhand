@@ -10,6 +10,13 @@ This file lists third-party material that DeckHand builds on or may download. SQ
   (`DECKHAND_SYSTEM_OPENSSL=1` builds on Linux link the distribution's copy instead). Binaries that ship must carry the
   Apache-2.0 licence text (the `LICENSE.txt` in the OpenSSL source tarball).
 
+## Chromaprint's fpcalc (see docs/METADATA.md)
+
+- **Not included and not linked.** Naming tracks by their sound runs the `fpcalc` program (Chromaprint, https://acoustid.org/chromaprint)
+  when the user has installed it, as a separate process, and reads the JSON it prints. No Chromaprint code is part of DeckHand,
+  so its licence (LGPL 2.1 or later for the library; the usual builds of the tool also carry FFmpeg) places nothing on
+  DeckHand's binaries. DeckHand must not start bundling or linking it without checking that first.
+
 ## Stem separation (see docs/STEMS.md)
 
 - **No runtime dependency.** Stem models run on DeckHand's own graph executor (`src/stems/graph`, MIT like the rest of the project, written from the
