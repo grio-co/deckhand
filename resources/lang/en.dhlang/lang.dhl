@@ -1233,3 +1233,7 @@ settings.jog_art = Cover art on the jog wheel
 settings.jog_art_off = Hidden
 settings.jog_art_static = Still
 settings.jog_art_rotate = Turns with the wheel
+audio.output_lost = Audio output lost. Trying to reopen it.
+audio.output_back = Audio output is back.
+session.restored = DeckHand did not close properly last time. The decks are loaded again.
+menu.stems_list = Separate stems of all tracks

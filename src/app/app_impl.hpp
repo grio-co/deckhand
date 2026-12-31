@@ -52,6 +52,8 @@
 #include "deckhand/app/seq_store.hpp"
 #include "deckhand/app/prep_mode.hpp"
 #include "deckhand/app/stems_service.hpp"
+#include "deckhand/power/sleep_guard.hpp"
+#include "session_record.hpp"
 #include "deckhand/app/capture_service.hpp"
 #include "deckhand/app/video_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
@@ -149,10 +151,18 @@ struct DeckInfo {
   }
 };
 
+// The tracks of one "separate stems" request and what came of them so far.
+struct StemBatch {
+  std::vector<std::int64_t> ids;
+  std::size_t next = 0;  // the first track not looked at yet
+  int queued = 0, ready = 0, later = 0;
+  bool switching = false;  // another model was picked while the queue still works with the old one
+};
+
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
               SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign, SyncGrid } kind = Load;
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign, SyncGrid, StemsList } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -167,6 +177,7 @@ struct Job {
   bool flag = false;                  // SaveGrid: lock the grid; PreviewLoad: start playing; ExportCheck: show the report even when it is clean
   std::int64_t batch = 0;             // FollowCues: the journal batch of the grid edit
   std::shared_ptr<ApiExportRequest> export_req;  // Export: every option (null = the panel / settings)
+  std::shared_ptr<StemBatch> stems;               // StemsList
 };
 
 struct TreeItem {
@@ -551,6 +562,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // Separates the stems of the tracks that have none yet. manual: the user asked (says what happened); otherwise the
   // automatic setting (stems.auto_separate) did, and only a problem is reported.
   void request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual);
+  // The same, asked for by the user for any number of tracks: the loader thread does it a few tracks at a time, so
+  // neither the screen nor a deck load waits for a whole folder. Any thread.
+  void post_stems(std::vector<std::int64_t> ids);
+  // Looks at the next `limit` tracks of the batch. False: separation is not possible (the status says why).
+  bool stems_step(Library& lib, StemBatch& batch, bool manual, std::size_t limit);
+  void stems_report(const StemBatch& batch);
   bool auto_separate(Library& lib) { return lib.setting("stems.auto_separate", "0") == "1"; }
   int pad_bank_[kMaxDecks] = {};  // 0: pads 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
   // ---- performance pads (app_pads.cpp). UI thread unless noted.
@@ -1053,6 +1070,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Field f_ai_model_, f_ai_url_, f_ai_key_;
   std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
+  bool had_output_ = false, output_was_lost_ = false;  // control thread
+  std::vector<session_record::Deck> recorded_decks_;  // control thread: what session.decks says
+  power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   mixer::Settings laws_;  // the laws the engine has (state_mutex_)
   std::unique_ptr<MetadataJob> meta_;

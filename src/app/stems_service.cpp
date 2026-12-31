@@ -261,6 +261,9 @@ bool StemService::remove(const std::string& model_id) {
 // ---- queue --------------------------------------------------------------------------------------------------------------
 
 bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQueue>& old) {  // mu_ held
+  // Keep the current model while a track waits or is being separated. Looked at first: a whole folder is queued track
+  // by track, and listing the model folder for each one is slow.
+  if (queue_ && !live_.empty()) return true;
   std::vector<stems::ModelManifest> usable = stems::list_models(stems::models_dir(data_dir_));
   if (usable.empty()) {
     error = "no stem model is installed";
@@ -271,7 +274,6 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
   const std::string id = pick_stem_model(ids, chosen_model_);
   const stems::ModelManifest m = *std::find_if(usable.begin(), usable.end(), [&id](const stems::ModelManifest& u) { return u.id == id; });
   if (queue_ && queue_model_ == m.id) return true;
-  if (queue_ && !live_.empty()) return true;  // keep the current model while a track waits or is being separated
   old = std::move(queue_);
   job_track_.clear();
   live_.clear();

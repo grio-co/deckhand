@@ -1233,3 +1233,7 @@ settings.jog_art = Pochette sur la molette
 settings.jog_art_off = Masquée
 settings.jog_art_static = Fixe
 settings.jog_art_rotate = Tourne avec la molette
+audio.output_lost = Sortie audio perdue. Tentative de réouverture.
+audio.output_back = La sortie audio est revenue.
+session.restored = DeckHand ne s'est pas fermé correctement la dernière fois. Les platines sont rechargées.
+menu.stems_list = Séparer les stems de tous les morceaux

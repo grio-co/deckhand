@@ -1233,3 +1233,7 @@ settings.jog_art = Carátula en la rueda
 settings.jog_art_off = Oculta
 settings.jog_art_static = Fija
 settings.jog_art_rotate = Gira con la rueda
+audio.output_lost = Se perdió la salida de audio. Intentando reabrirla.
+audio.output_back = La salida de audio ha vuelto.
+session.restored = DeckHand no se cerró correctamente la última vez. Los platos se cargan de nuevo.
+menu.stems_list = Separar las pistas (stems) de todas las canciones

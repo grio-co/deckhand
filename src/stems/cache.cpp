@@ -76,6 +76,9 @@ namespace {
 constexpr std::size_t kHeader = 128, kTrailer = 16;
 const char kMagic[8] = {'D', 'H', 'S', 'T', 'E', 'M', '0', '1'};
 const char kEnd[8] = {'D', 'H', 'E', 'N', 'D', 0, 0, 1};
+// Far above any real track (about 290 days at 44.1 kHz). It keeps expected_size from wrapping on a damaged header,
+// which would otherwise pass the size check and make the reader allocate an impossible buffer.
+constexpr std::uint64_t kMaxFrames = std::uint64_t(1) << 40;
 
 void put32(std::uint8_t* p, std::uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = std::uint8_t(v >> (8 * i)); }
 void put64(std::uint8_t* p, std::uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = std::uint8_t(v >> (8 * i)); }
@@ -105,7 +108,16 @@ bool parse_header(const std::uint8_t* h, Header& o) {
   std::memcpy(&o.scale, &sc, 4);
   o.frames = get64(h + 32);
   o.key.assign(reinterpret_cast<const char*>(h + 40), 64);
-  return (o.bits == 16 || o.bits == 24) && o.rate > 0 && std::isfinite(o.scale) && o.scale > 0;
+  return (o.bits == 16 || o.bits == 24) && o.rate > 0 && o.frames <= kMaxFrames && std::isfinite(o.scale) && o.scale > 0;
+}
+// A stem file in a format newer than this build reads (the user went back to an older version): not ours to delete.
+bool newer_format(const fs::path& p) {
+  std::FILE* f = std::fopen(p.string().c_str(), "rb");
+  if (!f) return false;
+  std::uint8_t h[12];
+  const bool newer = std::fread(h, 1, sizeof h, f) == sizeof h && !std::memcmp(h, kMagic, 6) && get32(h + 8) > 1;
+  std::fclose(f);
+  return newer;
 }
 }  // namespace
 
@@ -199,7 +211,10 @@ void StemCache::rescan(int tmp_age_seconds) {
       }
       if (p.extension() != ".dhstems" || !key_ok(p.stem().string())) continue;
       std::uint64_t bytes = 0;
-      if (!valid_file(p, &bytes)) { fs::remove(p, e2); continue; }  // truncated/corrupt: never served
+      if (!valid_file(p, &bytes)) {  // truncated/corrupt: never served
+        if (!newer_format(p)) fs::remove(p, e2);
+        continue;
+      }
       auto mt = fs::last_write_time(p, e2);
       idx_[p.stem().string()] = Meta{bytes, e2 ? 0 : ticks(mt)};
     }

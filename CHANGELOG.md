@@ -14,6 +14,25 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
   memory sticks and cards, and discs do.
+- Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
+- Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
+- Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
+- Re-exporting skips unchanged analysis files and no longer adds duplicate converted files.
+- Separating stems for a whole folder no longer freezes the screen.
+- A pulled export drive is named in the error; damaged video and stem files are handled; recording keeps its last moment.
+
+### Added
+- Right-click a playlist or folder: separate the stems of all its tracks.
+
+### Fixed
+- A playing synced deck keeps its tempo when the other deck is stopped; loading a track on the stopped deck no longer
+  changes it.
+- USB export writes its files through to the drive before reporting that it is finished.
+- After a crash, power cut or force quit, the tracks that were on the decks are loaded again at the next start.
+- An unplugged audio output is now noticed, reopened and reported; before, a chosen device that went away left silence.
+- A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
+  44.1 kHz).
+- The computer and its screen no longer idle-sleep while a deck is playing (macOS and Windows).
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)
