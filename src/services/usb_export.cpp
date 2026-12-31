@@ -190,6 +190,7 @@ bool export_library_to_usb(Library& lib, const UsbExportRequest& request, UsbExp
     ExportOptions options;
     options.destination = request.destination;
     options.copy_audio = request.copy_audio;
+    options.keep_existing = request.keep_existing;
     options.convert_incompatible = request.convert_incompatible;
     if (!request.player_profile.empty()) options.player_profile = request.player_profile;
     if (request.stem_mixes != 0 || !request.stem_mixes_by_playlist.empty()) {

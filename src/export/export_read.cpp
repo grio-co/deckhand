@@ -243,6 +243,8 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
               t.color_id = static_cast<int>(r.u8(0x58));
               t.rating = static_cast<int>(r.u8(0x59));
               rt.rt.file_type = r.le16(0x5A);
+              rt.rt.depth = r.le16(0x52);
+              rt.rt.file_size = r.le32(0x10);
               auto str = [&](int idx) {
                 std::string o;
                 if (!dsql(r, r.le16(0x5E + 2 * idx), o)) o = "\x01<bad>";
@@ -252,6 +254,7 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
                 std::string isrc;
                 if (dsql(r, r.le16(0x5E), isrc, true)) rt.rt.isrc = isrc;
               }
+              rt.rt.date_added = str(10);
               rt.rt.analyze_path = str(14);
               t.comment = str(16);
               t.title = str(17);
@@ -330,6 +333,26 @@ bool detail::parse_export_pdb(const Bytes& db, ReadExport& out, std::string& err
     out.tracks.push_back(std::move(r.rt));
   }
   return true;
+}
+
+bool read_export_index(const std::string& root_str, ReadExport& out, std::string& error) {
+  error.clear();
+  out = ReadExport{};
+  try {
+    Bytes db;
+    if (!read_all(fs::path(root_str) / "PIONEER/rekordbox/export.pdb", db)) {
+      error = "read_export: cannot read export.pdb";
+      return false;
+    }
+    if (!detail::parse_export_pdb(db, out, error)) {
+      error = "read_export: " + error;
+      return false;
+    }
+    return true;
+  } catch (const std::exception& e) {
+    error = std::string("read_export: ") + e.what();
+    return false;
+  }
 }
 
 bool read_export(const std::string& root_str, ReadExport& out, std::string& error) {

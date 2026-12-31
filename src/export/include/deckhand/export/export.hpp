@@ -134,6 +134,10 @@ struct ExportOptions {
   bool convert_incompatible = false;
   std::string player_profile = "club";  // rule table used for the check; see player_profiles()
   StemOptions stems;                    // stem tracks (default off)
+  // Keep the playlists already on the destination that this export does not write (same folder and name = written anew):
+  // their tracks keep their audio and analysis files. Cover art and play history written by another program are not carried
+  // over. Default off: the library on the stick is replaced.
+  bool keep_existing = false;
   // Test hooks. available_bytes_override >= 0 replaces the free-space query of the destination volume;
   // fail_after_commits >= 0 makes the commit phase fail after that many files were moved into place.
   std::int64_t available_bytes_override = -1;
@@ -146,7 +150,9 @@ bool export_usb(const std::vector<ExportTrack>& tracks, const std::vector<Export
 struct ReadTrack {
   ExportTrack track;  // waveform left empty; duration_ms has whole-second resolution
   std::string label, file_path, analyze_path, ppth_dat, ppth_ext, isrc;
-  unsigned file_type = 0;
+  unsigned file_type = 0, depth = 0;
+  std::uint64_t file_size = 0;
+  std::string date_added;
   std::vector<ExportCue> dat_cues;  // from PCOB (DAT)
   std::vector<std::uint8_t> pwav, pwv2, pwv3;
   std::vector<std::uint16_t> pwv5;
@@ -174,5 +180,7 @@ struct ReadExport {
 };
 
 bool read_export(const std::string& root, ReadExport& out, std::string& error);
+// export.pdb only (tracks, playlists); no analysis file is opened. Quick enough to run before an export.
+bool read_export_index(const std::string& root, ReadExport& out, std::string& error);
 
 }  // namespace deckhand::usbexport

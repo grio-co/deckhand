@@ -1,6 +1,7 @@
 // DJ library XML ("DJ_PLAYLISTS") export and import. Written from the publicly documented structure: COLLECTION/TRACK
 // entries (Location is a file URL), TEMPO grid sections, POSITION_MARK cues and loops, and a PLAYLISTS tree of NODE
 // folders and playlists that reference tracks by key. Includes a small self-contained XML reader/writer.
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -1133,5 +1134,7 @@ InterchangeStats import_library_xml(Library& lib, const std::string& path, const
   }
   return st;
 }
+
+#include "interchange_foreign.inc"
 
 }  // namespace deckhand

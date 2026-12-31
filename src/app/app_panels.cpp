@@ -699,6 +699,8 @@ void App::draw_settings(const Rect& m) {
   if (settings_tab_ == 2) draw_metadata_section(x, y, rw);
   if (settings_tab_ == 4) draw_video_section(x, y, rw);
   if (settings_tab_ == 2) draw_sync_section(x, y, rw);
+  if (settings_tab_ == 2) draw_backup_section(x, y, rw);
+  if (settings_tab_ == 2) draw_foreign_section(x, y, rw);
 
   if (settings_tab_ == 2) {
   ui_heading(x, y, T("settings.library"));

@@ -154,6 +154,8 @@ void App::export_check_job(Library& lib, const Job& j) {
   req.destination = j.path;
   req.convert_incompatible = lib.setting("export.convert_incompatible") == "1";
   req.player_profile = lib.setting("export.player_profile");
+  req.keep_existing = lib.setting("export.keep_existing", "1") == "1";
+  if (lib.setting("export.stems", "0") != "0") req.stem_mixes = 1;  // the stem folder on the stick is written again
   if (j.track_id > 0) req.playlist_ids.push_back(j.track_id);
   else if (j.track_id < 0) req.smart_playlist_ids.push_back(-j.track_id);
   ExportReport rep;
@@ -218,9 +220,26 @@ void App::draw_export_report(const Rect& m) {
   y += 22;
 
   // The rows: title, then the problems, what the conversion does, and the cues that stay behind.
-  const Rect list_r{m.x + 8, y, m.w - 16, m.y + m.h - y - 100};
+  const bool can_keep = !rep.other_playlists.empty();
+  const Rect list_r{m.x + 8, y, m.w - 16, m.y + m.h - y - (can_keep ? 128 : 100)};
   std::vector<std::vector<ReportLine>> rows;
   float total = 0;
+  if (rep.stick_warning()) {  // first: what happens to the library that is on the stick now
+    std::vector<ReportLine> lines;
+    const auto add = [&](const std::string& text, int tone, int weight) {
+      for (const std::string& w : wrap_lines(dl_, text, 11, list_r.w - 24)) lines.push_back({w, 11, weight, tone, 0});
+    };
+    if (rep.unreadable_library) add(T("export.report_unreadable"), 2, 1);
+    if (!rep.other_playlists.empty()) {
+      add(T(rep.keep_playlists ? "export.report_keeps" : "export.report_removes", {{"count", static_cast<int>(rep.other_playlists.size())}}),
+          rep.keep_playlists ? 3 : 2, 1);
+      for (const std::string& name : rep.other_playlists) add(name, 0, 0);
+    }
+    if (rep.extras_dropped) add(T("export.report_extras"), 2, 0);
+    if (rep.other_library) add(T("export.report_other_library"), 2, 0);
+    total += 15.0f * static_cast<float>(lines.size()) + 10.0f;
+    rows.push_back(std::move(lines));
+  }
   for (const ExportReportRow& r : rep.rows) {
     std::vector<ReportLine> lines;
     lines.push_back({(r.artist.empty() ? r.title : r.artist + " - " + r.title), 12, 1, r.verdict == usbexport::Verdict::WillNotPlay ? 2 : 0, 0});
@@ -262,6 +281,15 @@ void App::draw_export_report(const Rect& m) {
 
   // The conversion switch, and the answer.
   const float ty = m.y + m.h - 82;
+  if (can_keep && ui_toggle({x, ty - 28, rw, 24}, T("export.keep_option"), rep.keep_playlists)) {
+    save_setting("export.keep_existing", rep.keep_playlists ? "0" : "1");
+    Job j;
+    j.kind = Job::ExportCheck;
+    j.path = dest;
+    j.track_id = list;
+    j.flag = true;
+    post(j);
+  }
   if (ui_toggle({x, ty, rw, 24}, T("export.convert_option"), rep.convert)) {
     save_setting("export.convert_incompatible", rep.convert ? "0" : "1");
     Job j;
@@ -272,7 +300,7 @@ void App::draw_export_report(const Rect& m) {
     post(j);
   }
   const float by = m.y + m.h - 44, bw = 170;
-  const bool risky = rep.will_not_play > 0 && (!rep.convert || rep.fixable < rep.will_not_play);
+  const bool risky = rep.unreadable_library || rep.other_library || (can_keep && !rep.keep_playlists) || (rep.will_not_play > 0 && (!rep.convert || rep.fixable < rep.will_not_play));
   if (ui_button({m.x + m.w - 20 - bw, by, bw, 30}, T(risky ? "export.report_go_anyway" : "export.report_go"), true, risky ? th.warn : th.good)) {
     Job j;
     j.kind = Job::Export;

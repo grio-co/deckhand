@@ -623,6 +623,12 @@ class Library {
   RelocateResult relocate_apply(const std::vector<RelocateMatch>& matches);
   // Manual relink: the track's file is now at new_path. Journalled ("path"); undoable.
   RelocateResult relink_track(std::int64_t track_id, const std::string& new_path);
+  // Stores the file's size and content hash (unless both are known), so the track can be recognised after a move.
+  void record_fingerprint(std::int64_t track_id);
+  // For a file that is about to be added: if exactly one track whose own file has gone is this file (same content; for a
+  // track without a fingerprint, same name and length), that track is relinked to `path` and its id returned, keeping its
+  // cues, grid and playlists. Nothing is guessed, and a track on an unplugged drive is left alone.
+  std::optional<std::int64_t> adopt_moved_file(const std::string& path, std::int64_t duration_ms);
   // Before relinking: other missing tracks that sat in the same old folder (or below it) whose file exists at the same
   // place relative to the new folder. Feed report.found to relocate_apply().
   RelocateReport relink_siblings(std::int64_t track_id, const std::string& new_path);

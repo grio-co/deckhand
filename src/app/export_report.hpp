@@ -32,7 +32,14 @@ struct ExportReport {
   std::size_t fixable = 0;             // will-not-play tracks the conversion can repair
   std::size_t cue_tracks = 0, cues_total = 0;   // tracks with cues beyond the eighth, and how many cues
   bool convert = false;                // the conversion is switched on
-  bool clean() const { return rows.empty(); }  // nothing to tell: the export just starts
+  // What the export does to a library already on the destination: it is written anew from the selection.
+  std::vector<std::string> other_playlists;    // "Folder/Name" of playlists on the stick the selection does not hold
+  bool keep_playlists = false;                 // they are kept (request.keep_existing), otherwise removed
+  bool extras_dropped = false;                 // keeping, but cover art another program wrote is not carried over
+  bool unreadable_library = false;             // there is an export.pdb, but it cannot be read
+  bool other_library = false;                  // a OneLibrary database is there; DeckHand does not update it
+  bool stick_warning() const { return !other_playlists.empty() || unreadable_library || other_library; }
+  bool clean() const { return rows.empty() && !stick_warning(); }  // nothing to tell: the export just starts
 };
 
 // Pure: the report for tracks already resolved. `tracks` supplies titles and cues (the preflight carries only ids).
@@ -42,6 +49,9 @@ ExportReport build_export_report(const usbexport::PreflightReport& rep, const st
 // The tracks an export of `request` would write (playlists with their folders, smart playlists, or the whole collection),
 // with the fields the check needs. No audio is decoded.
 std::vector<usbexport::ExportTrack> export_selection_tracks(Library& lib, const UsbExportRequest& request);
+
+// Fills the three "library already there" fields of `report` for an export of `request` to request.destination.
+void check_destination_library(Library& lib, const UsbExportRequest& request, ExportReport& report);
 
 // Selection, check and report in one go (what the loader thread runs before a panel export).
 ExportReport check_export(Library& lib, const UsbExportRequest& request);

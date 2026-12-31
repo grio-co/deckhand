@@ -242,6 +242,14 @@ tracks. **Not verified on hardware**; nothing here adds a format field, it only 
 - Tests: `tests/test_export_stems.cpp` (synthetic stems in the cache layout; every mode, sample-exact sums, same
   grids/cues, no duplication, mirror and inline playlists, free-space refusal, damaged stem files).
 
+## Keeping what is on the stick
+
+With `ExportOptions::keep_existing` (the app's export, on by default; API and CLI off) the playlists on the destination
+whose folder and name the export does not write are copied into the new database with their tracks. Those tracks keep their
+audio and analysis files untouched; only their database rows are written anew, so cover art, play history and other tables
+another program filled are lost. Playlists written again replace the old ones of the same path. An unreadable library is
+replaced.
+
 ## Hot cues 9-16 are not exported
 DeckHand decks have 16 hot cue slots; the stick format carries hot cues A-H (the PCOB / PCO2 hot cue number is 1..8, and
 nothing in the public documentation of the format or in the reference exports lets a ninth one be written). So the first

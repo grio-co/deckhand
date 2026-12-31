@@ -1,7 +1,8 @@
 // Watched music folders: a folder dropped on the window, or chosen with "+" on the Folders row of the tree, is remembered
 // (Library::watch_folders) and its audio files are added to the library. Every watched folder is scanned again when DeckHand
 // starts and when it is opened in the tree, so files that appeared since then come in by themselves. Files that went away
-// are left alone: their tracks stay in the library and show as missing (Relocate finds moved files).
+// are left alone: their tracks stay in the library and show as missing. A new file that is one of those tracks (moved or
+// renamed) takes over that entry instead of being added a second time.
 #include <algorithm>
 #include <filesystem>
 #include <set>
@@ -26,9 +27,17 @@ std::string last_part(const std::string& dir) {
 std::int64_t App::add_track_file(Library& lib, const std::string& path, bool* fresh) {
   const auto existing = lib.track_id_for_path(path);
   if (fresh) *fresh = !existing;
-  if (existing) return *existing;
+  if (existing) {
+    lib.record_fingerprint(*existing);  // tracks added by earlier versions get one the next time they are seen
+    return *existing;
+  }
   FileTags tags;
   read_file_tags(path, tags);
+  if (const auto moved = lib.adopt_moved_file(path, tags.duration_ms)) {  // a file we already know, moved or renamed
+    if (fresh) *fresh = false;
+    rows_dirty_ = true;
+    return *moved;
+  }
   NewTrack t;
   t.path = path;
   if (tags.title.empty()) {
@@ -41,6 +50,7 @@ std::int64_t App::add_track_file(Library& lib, const std::string& path, bool* fr
   t.album = tags.album;
   t.duration_ms = tags.duration_ms;
   const std::int64_t id = lib.upsert_track(t);
+  lib.record_fingerprint(id);
   rows_dirty_ = true;
   if (analyser_) analyser_->enqueue(id);
   return id;

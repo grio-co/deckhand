@@ -80,6 +80,8 @@ int usage() {
                "  import-xml FILE [--dry-run 1] [--overwrite-metadata 1] [--overwrite-cues 1] [--overwrite-grid 1] [--no-merge 1]\n"
                "  export-m3u8 FILE|DIR [--playlist ID] [--relative 1]   one playlist to a file, or (no --playlist) all into a folder\n"
                "  import-m3u8 FILE [--name NAME] [--parent ID] [--dry-run 1]\n"
+               "  import-traktor COLLECTION.nml [--dry-run 1]\n"
+               "  import-serato FOLDER [--dry-run 1]   the _Serato_ folder or the folder that holds it\n"
                "  duplicates [--mode exact|likely|all] [--same-bpm 1] [--same-key 1] [--no-hash 1]   list duplicate groups (hashes files that share a size first)\n"
                "  relocate FOLDER... [--apply 1] [--name-only 1]   find moved files of missing tracks (dry run unless --apply 1)\n"
                "  merge-duplicates KEEP_ID REMOVE_ID[,ID...] [--copy-cues missing|all|none] [--dry-run 1]   removed tracks go to the trash; files stay\n"
@@ -276,10 +278,14 @@ int main(int argc, char** argv) {
         return 1;
       }
       std::printf("wrote %d tracks, %d playlists, %d cues, %d files\n", st.tracks, st.playlists, st.cues, st.files);
-    } else if ((cmd == "import-xml" || cmd == "import-m3u8") && argc >= 3) {
+    } else if ((cmd == "import-xml" || cmd == "import-m3u8" || cmd == "import-traktor" || cmd == "import-serato") && argc >= 3) {
       const bool dry = std::atoi(arg_value(argc, argv, "--dry-run", "0")) != 0;
       InterchangeStats st;
-      if (cmd == "import-xml") {
+      if (cmd == "import-traktor" || cmd == "import-serato") {
+        InterchangeImportOptions o;
+        o.dry_run = dry;
+        st = cmd == "import-traktor" ? import_traktor_nml(lib, argv[2], o) : import_serato(lib, argv[2], o);
+      } else if (cmd == "import-xml") {
         InterchangeImportOptions o;
         o.dry_run = dry;
         o.merge = !std::atoi(arg_value(argc, argv, "--no-merge", "0"));

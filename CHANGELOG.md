@@ -5,7 +5,23 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Fixed
+- USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
+  selection. The check before exporting now names them, and says when the library there cannot be read or when a
+  OneLibrary from another program is on the stick. (The API and command line export as before.)
+- Exporting from the app now keeps the playlists already on the stick that the selection does not hold, with their tracks
+  and analysis (cover art written by another program is not carried over). The check lists them and has a switch to
+  replace the library instead.
+- A file moved or renamed inside a watched folder (or added again from its new place) now takes over its old entry, with
+  cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
+
 ### Added
+- Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
+  AIFF, WAV and FLAC files): Settings > Library, or `deckhandctl import-traktor` / `import-serato`. Built from public
+  format descriptions; not yet tried on a real Traktor or Serato library.
+- Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
+- Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
+  Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
 - Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
   redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
   (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad
