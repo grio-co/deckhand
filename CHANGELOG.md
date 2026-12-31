@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   playing deck. Cues, keys and loudness stay.
 
 ### Fixed
+- "Analyse again": quitting during a run dropped the waiting tracks without a word, and the last status line did not add
+  up to what had been asked for. That line now counts every track, with those not analysed (quit, stopped, or gone from
+  the library). A track that was being analysed for the first time when the run was asked for is analysed again too.
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)

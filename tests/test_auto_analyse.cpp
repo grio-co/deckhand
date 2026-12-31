@@ -439,6 +439,10 @@ void test_cancel_reanalyse() {
   Recorder rec;
   std::atomic<bool> in_hook{false}, release{false};
   AutoAnalyser::Hooks h = rec.hooks();
+  AnalysisProgress end;
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
   h.on_playing_deck = [&](std::int64_t) {  // holds the worker on the first track until the run is stopped
     in_hook = true;
     while (!release) std::this_thread::yield();
@@ -449,15 +453,79 @@ void test_cancel_reanalyse() {
   const auto deadline = Clock::now() + std::chrono::seconds(60);
   while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
   CHECK(in_hook.load());
-  an.cancel_reanalyse();
+  CHECK(an.cancel_reanalyse() == 2);  // the two waiting ones
   release = true;
   CHECK(an.wait_idle(std::chrono::seconds(120)));
   CHECK(!an.progress().active);
   Library lib(w.db());
   for (const std::int64_t id : ids) CHECK(old_grid(lib, id));
-  an.cancel_reanalyse();  // with nothing running
+  CHECK(end.again_left == 3 && end.again_updated == 0);  // the waiting ones and the one in flight
+  CHECK(an.cancel_reanalyse() == 0);  // with nothing running
   CHECK(an.idle());
   an.stop();
+}
+
+// Every track that was asked for is in exactly one of the counts of the run's last report.
+int accounted(const AnalysisProgress& p) { return p.again_updated + p.again_locked + p.again_playing + p.again_failed + p.again_left; }
+
+void test_quit_during_reanalyse() {
+  std::printf("  quitting during an analyse-again run: the last report counts the tracks that were not analysed\n");
+  World w("again_quit");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 4; ++i) ids.push_back(add_old(w, "q" + std::to_string(i)));
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
+  h.on_playing_deck = [&](std::int64_t) {  // holds the worker on the first track until the queue has been told to quit
+    in_hook = true;
+    while (!release) std::this_thread::yield();
+    return false;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse(ids);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  std::thread quit([&] { an.stop(); });
+  while (an.progress().queued != 0 && Clock::now() < deadline) std::this_thread::yield();
+  release = true;
+  quit.join();
+  CHECK(end.again_total == 4);
+  CHECK(accounted(end) == 4);
+  CHECK(end.again_left == 4);
+}
+
+void test_reanalyse_gone_and_in_flight() {
+  std::printf("  analyse again: a track gone from the library is counted, one being analysed for the first time is done again\n");
+  World w("again_gone");
+  const std::int64_t first = w.add("first", 24);  // no grid: the queue analyses it for the first time
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+    else if (!in_hook.exchange(true))
+      while (!release) std::this_thread::yield();
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.enqueue(first);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  an.reanalyse({first, 999999});  // no track has the second id
+  release = true;
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  an.stop();
+  CHECK(end.again_total == 2);
+  CHECK(accounted(end) == 2);
+  CHECK(end.again_updated == 1 && end.again_left == 1);
 }
 
 }  // namespace
@@ -497,6 +565,8 @@ int main() {
   test_reveal_and_burst();
   test_reanalyse();
   test_cancel_reanalyse();
+  test_quit_during_reanalyse();
+  test_reanalyse_gone_and_in_flight();
   test_added_file_is_analysed();
   test_nothing_replaced();
   test_deck_load_during_queue();
