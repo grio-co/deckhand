@@ -25,7 +25,7 @@ const ColDef kCols[] = {
     {"plays", 52, false, true, SortKey::PlayCount},  {"played", 90, false, false, SortKey::LastPlayed},
     {"color", 44, false, false, SortKey::Color},     {"format", 54, false, false, SortKey::Format},
     {"bitrate", 62, false, true, SortKey::Bitrate},
-    {"preview", 170, false, false, SortKey::Default},  // the whole track's waveform with its cues; a click plays from there
+    {"preview", 230, false, false, SortKey::Default},  // the whole track's waveform with its cues; a click plays from there
     {"source", 1.0f, true, false, SortKey::Default},  // folder view: the playlist a track came from
 };
 constexpr int kColCount = static_cast<int>(sizeof kCols / sizeof kCols[0]);

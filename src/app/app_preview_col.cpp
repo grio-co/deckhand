@@ -127,6 +127,14 @@ bool App::draw_row_wave(const Rect& cell, const TrackRow& t, bool pressed) {
     if (row_waves_.size() > 600) row_waves_.clear();
     RowWave& w = row_waves_[t.id];
     w.lmh = lib_->overview(t.id);
+    for (int k = 0; k < 3; ++k) {  // each band's quiet level: what a tenth of the track stays under, and a bit below that
+      std::vector<std::uint8_t> v;
+      for (std::size_t i = static_cast<std::size_t>(k); i < w.lmh.size(); i += 3) v.push_back(w.lmh[i]);
+      w.floor[k] = 0;
+      if (v.empty()) continue;
+      std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
+      w.floor[k] = 0.7f * static_cast<float>(v[v.size() / 10]);
+    }
     w.cues = lib_->cues(t.id);
     w.fetched = now;
     it = row_waves_.find(t.id);
@@ -136,27 +144,26 @@ bool App::draw_row_wave(const Rect& cell, const TrackRow& t, bool pressed) {
   const RowWave& w = it->second;
   const std::size_t n = w.lmh.size() / 3;
   const float mid = cell.y + cell.h / 2, half = cell.h / 2 - 1;
-  if (n > 0) {  // one thin bar a point: its height is the level, its colour the balance of bass (blue), mids (orange) and highs (white)
+  if (n > 0) {
+    // The three bands drawn over each other like the deck waveform: bass (blue) behind, mids (orange), highs (white) in
+    // front. Each band is stretched between its own quiet level and its loudest and bent (squared), so a breakdown, a
+    // build-up and a drop differ plainly in a strip this small instead of filling it from end to end.
     const int bars = std::max(1, static_cast<int>(cell.w));
     const float bw = cell.w / static_cast<float>(bars);
-    for (int b = 0; b < bars; ++b) {
-      const std::size_t a = static_cast<std::size_t>(b) * n / static_cast<std::size_t>(bars);
-      const std::size_t e = std::min(n, std::max(a + 1, static_cast<std::size_t>(b + 1) * n / static_cast<std::size_t>(bars)));
-      float l = 0, m = 0, h = 0;
-      for (std::size_t i = a; i < e; ++i) {
-        l += static_cast<float>(w.lmh[i * 3]);
-        m += static_cast<float>(w.lmh[i * 3 + 1]);
-        h += static_cast<float>(w.lmh[i * 3 + 2]);
+    static const Color kInk[3] = {rgba(36, 104, 255), rgba(255, 152, 38), rgba(248, 248, 248)};
+    static const float kScale[3] = {1.0f, 0.76f, 0.46f};
+    for (int k = 0; k < 3; ++k) {
+      const float floor = w.floor[k], span = std::max(1.0f, 255.0f - floor);
+      for (int b = 0; b < bars; ++b) {
+        const std::size_t a = static_cast<std::size_t>(b) * n / static_cast<std::size_t>(bars);
+        const std::size_t e = std::min(n, std::max(a + 1, static_cast<std::size_t>(b + 1) * n / static_cast<std::size_t>(bars)));
+        std::uint8_t v = 0;
+        for (std::size_t i = a; i < e; ++i) v = std::max(v, w.lmh[i * 3 + static_cast<std::size_t>(k)]);
+        const float lvl = std::clamp((static_cast<float>(v) - floor) / span, 0.0f, 1.0f);
+        const float hh = half * kScale[k] * (0.08f + 0.92f * lvl * lvl);
+        if (v == 0 || hh < 0.4f) continue;
+        dl_.rect(cell.x + static_cast<float>(b) * bw, mid - hh, bw, hh * 2, kInk[k]);
       }
-      const float cnt = static_cast<float>(std::max<std::size_t>(1, e - a));
-      l /= cnt, m /= cnt, h /= cnt;
-      const float amp = std::max(l, std::max(m, h)) / 255.0f, sum = l + m + h;
-      if (sum < 1) continue;
-      const float hh = std::max(0.5f, half * std::pow(amp, 0.8f));
-      const float wl = l / sum, wm = m / sum, wh = h / sum;
-      const Color col = rgba(static_cast<int>(40 * wl + 255 * wm + 245 * wh), static_cast<int>(110 * wl + 150 * wm + 245 * wh),
-                             static_cast<int>(255 * wl + 40 * wm + 245 * wh));
-      dl_.rect(cell.x + static_cast<float>(b) * bw, mid - hh, bw, hh * 2, col);
     }
   }
   const double dur = static_cast<double>(t.duration_ms);
@@ -164,11 +171,11 @@ bool App::draw_row_wave(const Rect& cell, const TrackRow& t, bool pressed) {
     for (const Cue& c : w.cues) {  // memory cues: a small tick on top; hot cues: a line in the cue's colour
       const float x = cell.x + cell.w * static_cast<float>(std::clamp(c.start_ms / dur, 0.0, 1.0));
       if (c.slot < 0) {
-        dl_.rect(x, cell.y, 1, cell.h * 0.4f, theme_.warn);
-      } else {
+        dl_.rect(x, cell.y, 1, 3, theme_.warn);
+      } else {  // a small flag on top and a hairline, so the waveform stays readable under eight of them
         const Color col = c.color >= 0 ? rgba((c.color >> 16) & 255, (c.color >> 8) & 255, c.color & 255) : kHot[std::clamp(c.slot, 0, kHotCues - 1)];
-        dl_.rect(x, cell.y, 2, cell.h, col);
-        dl_.triangle(x - 2, cell.y, x + 4, cell.y, x + 1, cell.y + 4, col);
+        dl_.rect(x, cell.y, 1, cell.h, with_alpha(col, 150));
+        dl_.rect(x - 1, cell.y, 3, 3, col);
       }
     }
   }

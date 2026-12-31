@@ -93,6 +93,11 @@ final class ShellView: NSView {
       dh_app_window_pointer(shell.core, windowID, DH_PTR_DOWN, 0, x, y, Int32(event.clickCount))
     }
   }
+  override func rightMouseDown(with event: NSEvent) {
+    sendModifiers(event)
+    let (x, y) = pixels(event)
+    dh_app_window_context_click(shell.core, windowID, x, y)
+  }
   override func mouseDragged(with event: NSEvent) {
     sendModifiers(event)
     if dragging {
