@@ -1386,6 +1386,10 @@ void App::draw_tree(const Rect& r, const ui::Theme& th) {
       dl_.text(row.x + indent, ty, skin_->fit(item.name, 12, item.kind == TreeItem::Collection || container ? 1 : 0, tree.w - indent - 44), 12,
                container ? th.dim : th.text, Align::Left, tree.w - indent - 44, item.kind == TreeItem::Collection || container ? 1 : 0);
       if (!container) dl_.text(row.x + tree.w - 10, ty + 1, std::to_string(item.count), 10, th.dim, Align::Right);
+      if (item.kind == TreeItem::Playlist && remote_lists_.count(item.id)) {  // holds a file that is not on this computer
+        draw_remote_mark(row.x + tree.w - 52, ty, th.accent);
+        tip({row.x + tree.w - 56, row.y, 18, row.h}, T("local.tip_list"));
+      }
       if (item.watched) dl_.circle(row.x + indent - 7, row.y + row_h / 2, 2.5f, th.good);  // a watched music folder
     }
     // "+" on the Folders row: watch a music folder (the dialog opens after the tree is drawn, outside the browse lock).

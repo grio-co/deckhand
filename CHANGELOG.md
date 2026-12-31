@@ -24,6 +24,14 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
 - Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
   Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
+- Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
+  "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
+  or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that
+  copies in the background, "Copy everything now" and "Give up local copies". The track points at the copy from then
+  on and where it came from is remembered; the original is never changed. Such tracks carry a mark in the track list,
+  and so do the playlists that hold one. Right-click a track: "Copy to this computer", "Use the original file again";
+  a playlist or folder: "Copy its files to this computer", "Keep on this computer". Settings `local.mode`,
+  `local.auto`, `local.folder`.
 - Missing files: a built-in list under the Collection in the playlist tree shows every track whose file is not where
   the library has it, with its count.
 - Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
