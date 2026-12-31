@@ -732,6 +732,11 @@ void App::run_job(Library& lib, const Job& j) {
         if (v.loaded && v.track_id == j.track_id && v.stems_state == 0) attach_stems(lib, d, j.track_id);
       }
       break;
+    case Job::StemsList:  // a few tracks, then back to the end of the queue: a deck load asked meanwhile goes first
+      if (!stems_ || !j.stems || !stems_step(lib, *j.stems, true, 32)) break;
+      if (j.stems->next < j.stems->ids.size()) post(j);
+      else stems_report(*j.stems);
+      break;
     case Job::StemsFailed:
       if (const auto row = lib.track(j.track_id)) set_status(T("status.stems_failed", {{"title", row->title}, {"error", j.text}}));
       break;
@@ -1269,19 +1274,35 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
 
 void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
   if (!stems_) return;
-  int queued = 0, ready = 0, later = 0;
-  const bool switching = manual && stems_->model_switch_pending();
-  for (const std::int64_t id : ids) {
+  StemBatch batch;
+  batch.ids = ids;
+  batch.switching = manual && stems_->model_switch_pending();
+  if (stems_step(lib, batch, manual, ids.size()) && manual) stems_report(batch);
+}
+
+void App::post_stems(std::vector<std::int64_t> ids) {
+  if (!stems_ || ids.empty()) return;
+  Job j;
+  j.kind = Job::StemsList;
+  j.stems = std::make_shared<StemBatch>();
+  j.stems->ids = std::move(ids);
+  j.stems->switching = stems_->model_switch_pending();
+  post(std::move(j));
+}
+
+bool App::stems_step(Library& lib, StemBatch& batch, bool manual, std::size_t limit) {
+  for (std::size_t n = 0; n < limit && batch.next < batch.ids.size(); ++n) {
+    const std::int64_t id = batch.ids[batch.next++];
     const auto row = lib.track(id);
     if (!row) continue;
     // Stems made by another model are redone only when the user asks, never by the automatic setting.
     if (!stems_->stems_file(id).empty()) {
       if (!manual || stems_->has_current_stems(id)) {
-        ++ready;
+        ++batch.ready;
         continue;
       }
-      if (switching) {  // the queue would only find the old stems again
-        ++later;
+      if (batch.switching) {  // the queue would only find the old stems again
+        ++batch.later;
         continue;
       }
     }
@@ -1294,14 +1315,17 @@ void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool
       bool have_model = false;
       for (const StemModelRow& m : stems_->models()) have_model = have_model || (m.installed && m.usable);
       set_status(have_model ? T("status.stems_unavailable", {{"why", error}}) : T("status.stems_no_model"));
-      return;
+      return false;
     }
-    ++queued;
+    ++batch.queued;
   }
-  if (!manual) return;
-  if (later > 0) set_status(T("status.stems_model_busy"));
-  else if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
-  else if (ready > 0) set_status(T("status.stems_ready_already"));
+  return true;
+}
+
+void App::stems_report(const StemBatch& batch) {
+  if (batch.later > 0) set_status(T("status.stems_model_busy"));
+  else if (batch.queued > 0) set_status(T("status.stems_queued", {{"count", batch.queued}}));
+  else if (batch.ready > 0) set_status(T("status.stems_ready_already"));
 }
 
 // Starts or stops recording the master output. Safe from any thread.
