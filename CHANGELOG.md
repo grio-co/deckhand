@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Missing files: a built-in list under the Collection in the playlist tree shows every track whose file is not where
+  the library has it, with its count.
 - Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
   redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
   (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad

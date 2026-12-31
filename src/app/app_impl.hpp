@@ -169,7 +169,7 @@ struct Job {
 };
 
 struct TreeItem {
-  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder } kind = Collection;
+  enum Kind { Collection, Folder, Playlist, HistoryHeader, HistorySession, Smart, DiskHeader, DiskFolder, Missing } kind = Collection;  // Missing: the built-in list of tracks whose file is gone
   std::int64_t id = 0;
   int depth = 0;
   std::string name;

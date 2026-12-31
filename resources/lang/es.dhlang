@@ -1142,3 +1142,4 @@ menu.rename = Renombrar
 menu.delete = Eliminar
 settings.tab_ai = AI
 menu.stems = Separar stems
+browser.missing = Archivos que faltan
