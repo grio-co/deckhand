@@ -178,6 +178,7 @@ App::App(const dh_platform& platform, const dh_config& config)
       if (const DeckView v = engine_->deck(i); v.loaded && v.track_id > 0) ids.push_back(v.track_id);
     return ids;
   });
+  stems_->set_model(lib_->setting("stems.model", ""));
   stems_->set_failed_sink([this](std::int64_t track_id, const std::string& error) {
     Job j;
     j.kind = Job::StemsFailed;
@@ -1260,13 +1261,21 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
 
 void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
   if (!stems_) return;
-  int queued = 0, ready = 0;
+  int queued = 0, ready = 0, later = 0;
+  const bool switching = manual && stems_->model_switch_pending();
   for (const std::int64_t id : ids) {
     const auto row = lib.track(id);
     if (!row) continue;
+    // Stems made by another model are redone only when the user asks, never by the automatic setting.
     if (!stems_->stems_file(id).empty()) {
-      ++ready;
-      continue;
+      if (!manual || stems_->has_current_stems(id)) {
+        ++ready;
+        continue;
+      }
+      if (switching) {  // the queue would only find the old stems again
+        ++later;
+        continue;
+      }
     }
     std::uint64_t job = 0;
     std::string error;
@@ -1282,7 +1291,8 @@ void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool
     ++queued;
   }
   if (!manual) return;
-  if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
+  if (later > 0) set_status(T("status.stems_model_busy"));
+  else if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
   else if (ready > 0) set_status(T("status.stems_ready_already"));
 }
 
