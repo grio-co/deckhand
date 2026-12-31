@@ -316,6 +316,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
   void pointer(dh_ptr_kind kind, float x, float y, int clicks);
   void context_click(float x, float y);
+  // The host's menu in place of the top row of buttons (capi.h).
+  void set_host_menu(bool shown) { host_menu_ = shown; }
+  std::uint32_t host_menu(dh_menu_entry* out, std::uint32_t cap);
+  void host_menu_run(const std::string& id);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
   void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
@@ -685,9 +689,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void send_meta(int deck, std::int64_t track_id, const std::vector<GridSection>& grid, const std::vector<MemCue>& mem, double bpm);
   void reanalyse(Library& lib, int deck, std::int64_t track_id);
   // Cue suggestions for the loaded track (loader thread): free hot slots only, one journalled batch; then the deck is synced.
-  void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory);
+  void suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory, bool redo = false);
   // Brings the engine and the display of every deck holding `track_id` in step with the library's cues (adds only).
-  void sync_deck_cues(Library& lib, std::int64_t track_id);
+  void sync_deck_cues(Library& lib, std::int64_t track_id, const std::set<int>* replace = nullptr);
   HabitCache habit_cache_;
   void open_cue_editor(int deck, int slot, int mem_index);
   void apply_cue_editor(bool remove);
@@ -695,9 +699,27 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // The scroll-speed lock: every deck's scrolling waveform has the same zoom and passes at the same speed on screen.
   void set_wave_lock(bool on, int from_deck);
   double wave_window(int deck, double tempo) const;  // seconds of track the scrolling waveform shows
-  void wave_menu_input();  // the waveform's right-click menu: takes the click that picks an entry or closes it
-  void draw_wave_menu();
-  static constexpr float kWaveMenuW = 250;
+  // ---- right-click menus and mouseover tips (app_popups.cpp) -------------------------------------------------------
+  // One menu at a time, in the window it was opened in. It is drawn after everything else of that window and takes the
+  // next click: on an entry that runs it, anywhere else that only closes the menu.
+  struct MenuItem {
+    std::string label;
+    std::function<void()> run;  // empty: a heading, not selectable
+    bool checked = false;
+    bool separator = false;     // a line before this entry
+  };
+  void open_menu(std::vector<MenuItem> items);  // at the pointer; uses up the right-click (in_.context)
+  void menu_input();                            // start of a window's pass
+  void draw_popups(float w, float h);           // end of a window's pass: the menu, or the mouseover tip
+  // Mouseover tips (setting ui.tips, on unless "0"): what is under the pointer says what it is once the pointer rests.
+  void tip(const Rect& r, const std::string& text);  // for what the application draws itself
+  std::string widget_tip(const skin::ResolvedWidget& w, const ui::Target& t);
+  void skin_popups(ui::SkinView& view);  // after a skin view's frame: its hovered widget's tip and right-click menu
+  void track_menu(std::int64_t track_id);
+  void tree_menu(int index);
+  void deck_menu(int deck);
+  void hotcue_menu(int deck, int slot);
+  std::vector<MenuItem> wave_menu_items(int deck);
   void load_prep_settings();
   // Marker under the pointer on a zoomed waveform, for dragging and double-click editing: kind 1 hot cue, 2 memory cue, 3 main cue.
   struct CueHit {
@@ -1109,10 +1131,18 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- track preparation state
   std::atomic<bool> grid_edit_[kMaxDecks] = {};
   double wave_zoom_[kMaxDecks] = {6.0, 6.0, 6.0, 6.0};       // seconds visible in the scrolling waveform
+  int settings_tab_ = 0;                                     // the Settings panel's tab (UI thread)
+  std::atomic<bool> host_menu_{false};                       // the host shows the menu: skins leave the top row out
+  struct HostMenuEntry { std::string id, title; bool checked = false, separator = false; };
+  std::vector<HostMenuEntry> host_menu_entries_;             // what the last host_menu call handed out
   std::atomic<bool> wave_lock_{false};                       // setting ui.wave_lock
-  int wave_menu_deck_ = -1;                                  // the deck whose waveform menu is open, or -1 (UI thread)
-  std::uint32_t wave_menu_win_ = 0;                          // the window it is open in (0 = the main window)
-  float wave_menu_x_ = 0, wave_menu_y_ = 0;
+  std::vector<MenuItem> menu_items_;                         // the open right-click menu (UI thread); empty: none
+  std::uint32_t menu_win_ = 0;                               // the window it is open in (0 = the main window)
+  float menu_x_ = 0, menu_y_ = 0, menu_w_ = 0;
+  bool tips_on_ = true;                                      // setting ui.tips
+  struct TipState { std::string text; float x = 0, y = 0; double since = 0; };
+  std::map<std::uint32_t, TipState> tips_;                   // per window: what the pointer rests on, and since when
+  std::string tip_now_;                                      // this pass: the tip of what is under the pointer
   std::vector<gridedit::Grid> grid_undo_[kMaxDecks];         // state_mutex_
   std::vector<double> tap_times_[kMaxDecks];                 // state_mutex_
   struct CueDrag {

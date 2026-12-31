@@ -74,6 +74,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   input_stereo_ = lib_->setting("audio.input_stereo", "0") == "1";
   talk_depth_ = std::clamp(static_cast<float>(std::atof(lib_->setting("audio.mic_depth", "-12").c_str())), -24.0f, 0.0f);
   show_phrases_ = lib_->setting("ui.show_phrases", "1") != "0";
+  tips_on_ = lib_->setting("ui.tips", "1") != "0";
   variant_ = lib_->setting("ui.layout", "main") == "four" ? "four" : "main";
   load_prep_settings();
   load_keymap();
@@ -735,7 +736,7 @@ void App::run_job(Library& lib, const Job& j) {
     }
     case Job::SaveTrackColor: lib.set_track_color(j.track_id, j.color); rows_dirty_ = true; break;
     case Job::Reanalyse: reanalyse(lib, j.deck, j.track_id); break;
-    case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag); break;
+    case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag, j.slot == 1); break;  // slot 1: redo
     case Job::SyncCues: sync_deck_cues(lib, j.track_id); break;
     case Job::PreviewLoad: load_preview(lib, j.track_id, j.flag); break;
     case Job::Export: {
@@ -1692,12 +1693,12 @@ const dh_frame* App::frame() {
     in_.magnify = 0;
   }
   any_down_ = raw_.down;
-  wave_menu_input();
+  menu_input();
 
   if (docked) compose_single();
   else if (skin_ && skin_->loaded() && !legacy_) draw_skin_ui();
   else draw_legacy();
-  draw_wave_menu();
+  draw_popups(w, h);
   const float saved_scale = scale_;
   scale_ = eff;  // the overlays and the pointer bookkeeping below work in the same units the layout does
   draw_overlays();
@@ -1821,6 +1822,11 @@ void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, i
   app->app.pointer(kind, x, y, clicks);
 }
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
+void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
+uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }
+void dh_app_menu_run(dh_app* app, const char* id) {
+  if (id) app->app.host_menu_run(id);
+}
 void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
 void dh_app_zoom(dh_app* app, float, float, float magnification) { app->app.pinch(magnification); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }

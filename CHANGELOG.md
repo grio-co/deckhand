@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
+  redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
+  (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad
+  (load, clear) and a knob or fader (reset to default).
+- Redo detected cues: the hot cues that carry a detection name (Drop, Mix out ...) are deleted and detected again; cues
+  set by hand stay. Nothing is deleted when the track has no phrase analysis to detect from.
+- Mouseover tips: a control says what it does once the pointer rests on it (the skin's `tooltip=`, else the control's
+  description). Settings, General: "Show tips ..." switches them off.
+- macOS: a DeckHand menu in the menu bar holds what the row of buttons at the top of the window did (settings, MIDI
+  learn, 2 / 4 decks, pad mode, pads, sampler, recording, export, import, language, skin); the default skin leaves the
+  row out when the host shows that menu (`dh_app_set_host_menu`, `dh_app_menu`, `dh_app_menu_run`). DeckHandKit's
+  `DeckHandMenu` gives an embedding application the same menu.
+- Settings are split into tabs: General, Audio, Library, Controllers, Video and streaming.
 - Scrolling waveforms: a scroll-speed lock. Locked, every deck's waveform has the same zoom and passes at the same
   speed on screen (a deck playing faster shows that much more of its track), so matched beats line up. A padlock beside
   the zoom buttons, the backslash key (`deckN.wave_lock`) and a right-click on the waveform switch it; the right-click

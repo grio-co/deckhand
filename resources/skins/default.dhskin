@@ -60,7 +60,7 @@ template tog bind label on {
 }
 
 template topbar dummy {
-  row h=32 bg=panel radius=r pad=8,0 gap=6 {
+  row show="app.top_row" h=32 bg=panel radius=r pad=8,0 gap=6 {
     label text="@app.title" font=title color=text w=110
     spacer
     button bind="app.language" show="app.multi_language" font=small bg=panel2 border=line border_w=1 radius=r w=40 margin=0,3 {

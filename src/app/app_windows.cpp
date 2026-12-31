@@ -465,7 +465,7 @@ void App::draw_window_pass(Win& w) {
   raw_ = w.raw;
   raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
   in_ = raw_;
-  wave_menu_input();
+  menu_input();
   const skin::Window* def = win_def(skin_ && skin_->loaded() ? skin_->skin() : nullptr, w);
   const float W = w.px_w / eff, H = w.px_h / eff;
   dl_.begin(w.px_w, w.px_h, eff);
@@ -492,7 +492,7 @@ void App::draw_window_pass(Win& w) {
       draw_panel_body(m, title);
     }
   }
-  draw_wave_menu();
+  draw_popups(W, H);
   w.raw = raw_;
   w.raw.pressed = w.raw.released = w.raw.context = false;
   w.raw.clicks = 0;
@@ -895,6 +895,7 @@ void App::compose_single() {
     w.view->layout(w.name, c.r.w, c.r.h, 0, 0, 0, 0);
     dl_.push_clip(c.r.x + ox, c.r.y + oy, c.r.w, c.r.h);
     w.view->frame(*this, in_, now_);
+    skin_popups(*w.view);
     dl_.pop_clip();
     cur_win_ = nullptr;
   }

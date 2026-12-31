@@ -541,7 +541,20 @@ void App::draw_settings(const Rect& m) {
   const ui::Theme& th = theme_;
   if (last_focus_ && last_focus_ != focus_) commit_settings();  // a field lost focus: save it
   last_focus_ = focus_;
-  const Rect body{m.x, m.y + 40, m.w, m.h - 48};
+  // The tabs, above the scrolling part: every section belongs to one of them.
+  static const char* const kTabs[] = {"settings.tab_general", "settings.tab_audio", "settings.tab_library", "settings.tab_controllers", "settings.tab_video"};
+  constexpr int kTabCount = 5;
+  {
+    const float tw = (m.w - 40 - 4 * static_cast<float>(kTabCount - 1)) / static_cast<float>(kTabCount);
+    for (int i = 0; i < kTabCount; ++i) {
+      if (ui_button({m.x + 20 + (tw + 4) * static_cast<float>(i), m.y + 40, tw, 24}, T(kTabs[i]), settings_tab_ == i) && settings_tab_ != i) {
+        commit_settings();  // a field being edited on the tab that is left
+        settings_tab_ = i;
+        panel_scroll_ = 0;
+      }
+    }
+  }
+  const Rect body{m.x, m.y + 72, m.w, m.h - 80};
   if (body.contains(ov_.x, ov_.y)) panel_scroll_ -= ov_.scroll;
   panel_scroll_ = std::clamp(panel_scroll_, 0.0f, std::max(0.0f, panel_content_h_ - body.h));
   dl_.push_clip(body.x, body.y, body.w, body.h);
@@ -549,6 +562,12 @@ void App::draw_settings(const Rect& m) {
   float y = body.y + 4 - panel_scroll_;
   const float line = 28;
 
+  if (settings_tab_ == 0) {
+  if (ui_toggle({x, y, rw, 24}, T("settings.tips"), tips_on_)) {  // mouseover tips
+    tips_on_ = !tips_on_;
+    lib_->set_setting("ui.tips", tips_on_ ? "1" : "0");
+  }
+  y += line + 6;
   ui_heading(x, y, T("settings.keys"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("keys.open"))) {
@@ -600,6 +619,8 @@ void App::draw_settings(const Rect& m) {
     y += line + 6;
   }
 
+  }
+  if (settings_tab_ == 1) {
   ui_heading(x, y, T("settings.audio"));
   y += 18;
   {
@@ -671,13 +692,15 @@ void App::draw_settings(const Rect& m) {
     dl_.text(x, y, skin_->fit(T("settings.track_storage_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
   }
-  draw_microphone_section(x, y, rw);
-  draw_controller_section(x, y, rw);
-  draw_mixer_section(x, y, rw);
-  draw_metadata_section(x, y, rw);
-  draw_video_section(x, y, rw);
-  draw_sync_section(x, y, rw);
+  }
+  if (settings_tab_ == 1) draw_microphone_section(x, y, rw);
+  if (settings_tab_ == 3) draw_controller_section(x, y, rw);
+  if (settings_tab_ == 1) draw_mixer_section(x, y, rw);
+  if (settings_tab_ == 2) draw_metadata_section(x, y, rw);
+  if (settings_tab_ == 4) draw_video_section(x, y, rw);
+  if (settings_tab_ == 2) draw_sync_section(x, y, rw);
 
+  if (settings_tab_ == 2) {
   ui_heading(x, y, T("settings.library"));
   y += 18;
   {
@@ -738,6 +761,8 @@ void App::draw_settings(const Rect& m) {
     y += line;
   }
 
+  }
+  if (settings_tab_ == 4) {
   ui_heading(x, y, T("settings.api"));
   y += 18;
   {
@@ -753,6 +778,8 @@ void App::draw_settings(const Rect& m) {
     y += 24;
   }
 
+  }
+  if (settings_tab_ == 0) {
   ui_heading(x, y, T("settings.plugin_windows"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("settings.plugin_windows_reset"), false)) {
@@ -763,6 +790,8 @@ void App::draw_settings(const Rect& m) {
   dl_.text(x, y, skin_->fit(T("settings.plugin_windows_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
   y += 24;
 
+  }
+  if (settings_tab_ == 4) {
   ui_heading(x, y, T("settings.streaming"));
   y += 18;
   {
@@ -788,6 +817,7 @@ void App::draw_settings(const Rect& m) {
     y += line;
     dl_.text(x, y, T("settings.next_start"), 11, th.dim);
     y += 24;
+  }
   }
   dl_.pop_clip();
   panel_content_h_ = y + panel_scroll_ - body.y + 8;

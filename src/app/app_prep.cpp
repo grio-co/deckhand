@@ -546,15 +546,20 @@ bool App::prep_cue(int deck, const std::string& action, const PrepArgs& a, std::
   return false;
 }
 
-void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory) {
+void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory, bool redo) {
   SuggestOptions o;
   o.memory = memory;
   o.habit = true;  // ignored by the analysis module until there are enough cued tracks to learn from
   ApplyResult r;
+  std::set<int> replaced;  // redo: the slots of the detected cues that were deleted first
   {
     EditScope scope("user");
+    // Redo: the cues detection wrote go first, but only when there is something to put in their place.
+    if (redo && !suggest_for_track(lib, track_id, o, &habit_cache_).items.empty())
+      for (const int slot : clear_suggested_hot_cues(lib, track_id)) replaced.insert(slot);
     r = apply_suggestions(lib, track_id, o, &habit_cache_, false);
   }
+  if (!replaced.empty()) sync_deck_cues(lib, track_id, &replaced);
   if (!r.has_phrases) {
     set_status(T("cues.suggest_no_phrases"));
     return;
@@ -568,7 +573,9 @@ void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool m
   (void)deck;
 }
 
-void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
+// `replace`: hot slots a deck gives up for what the library holds now (moved to the new cue, or cleared when there is
+// none); every other occupied slot of a deck stays as the user has it.
+void App::sync_deck_cues(Library& lib, std::int64_t track_id, const std::set<int>* replace) {
   const std::vector<Cue> cues = lib.cues(track_id);
   for (int deck = 0; deck < kMaxDecks; ++deck) {
     double sr = 0;
@@ -580,6 +587,18 @@ void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
     }
     const DeckView v = engine_->deck(deck);
     std::vector<MemCue> mem;
+    if (replace) {
+      for (const int slot : *replace) {
+        bool kept = false;
+        for (const Cue& c : cues) kept = kept || c.slot == slot;
+        if (kept || slot < 0 || slot >= kHotCues || v.hot_cue[slot] < 0) continue;
+        Command cmd;
+        cmd.op = Op::HotCueClear;
+        cmd.deck = static_cast<std::uint8_t>(deck);
+        cmd.i = slot;
+        engine_->send(cmd);
+      }
+    }
     for (const Cue& c : cues) {
       const double frame = c.start_ms / 1000.0 * sr;
       if (c.slot < 0) {
@@ -589,7 +608,7 @@ void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
         m.label = c.label;
         m.color = c.color;
         mem.push_back(std::move(m));
-      } else if (c.slot < kHotCues && v.hot_cue[c.slot] < 0) {  // only empty slots: what the user has on the deck stays
+      } else if (c.slot < kHotCues && (v.hot_cue[c.slot] < 0 || (replace && replace->count(c.slot)))) {  // empty slots: what the user has on the deck stays
         Command cmd;
         cmd.op = Op::HotCueSetAt;
         cmd.deck = static_cast<std::uint8_t>(deck);

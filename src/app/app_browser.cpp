@@ -273,6 +273,13 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
   for (int i = first; i < last; ++i) {
     const TrackRow& t = rows_[static_cast<std::size_t>(i)];
     const Rect row{body.x, body.y + static_cast<float>(i) * row_h - scroll_, body.w, row_h};
+    if (in_.context && row.contains(in_.x, in_.y) && body.contains(in_.x, in_.y)) {  // right-click: the row joins or becomes the selection
+      if (multi_.count(i) == 0 && i != sel_) {
+        multi_.clear();
+        sel_ = i;
+      }
+      track_menu(t.id);
+    }
     const bool chosen = multi_.count(i) != 0 || i == sel_;
     if (chosen) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, focus_tree_ ? 70 : (i == sel_ ? 150 : 100)));
     else if (i % 2) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.text, 8));
