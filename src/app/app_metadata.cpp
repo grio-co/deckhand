@@ -55,7 +55,23 @@ void App::draw_metadata_section(float x, float& y, float rw) {
     y += 16;
   }
   dl_.text(x, y, skin_->fit(tagger_status_line(), 11, 0, rw), 11, th.dim, Align::Left, rw);
-  y += 24;
+  y += 18;
+  if (tagger_seen_.alive && tagger_seen_.seen > 0) {  // how far the background tagger is through the watched folders
+    const float part = std::clamp(static_cast<float>(tagger_seen_.stored) / static_cast<float>(tagger_seen_.seen), 0.0f, 1.0f);
+    const std::string count = T("metadata.tagger_progress", {{"done", static_cast<double>(tagger_seen_.stored)}, {"total", static_cast<double>(tagger_seen_.seen)}});
+    const float cw = std::min(rw * 0.4f, dl_.text_width(count, 11, 0) + 10);
+    const float bw = rw - cw;
+    dl_.rrect(x, y + 2, bw, 8, 4, rgba(10, 11, 14));
+    if (part > 0) dl_.rrect(x, y + 2, std::max(8.0f, bw * part), 8, 4, th.accent);
+    dl_.rrect_outline(x, y + 2, bw, 8, 4, th.line, 1);
+    dl_.text(x + rw, y, skin_->fit(count, 11, 0, cw), 11, th.text, Align::Right);
+    y += 18;
+  }
+  if (tagger_seen_.alive && !tagger_seen_.error.empty()) {
+    dl_.text(x, y, skin_->fit(T("metadata.tagger_error", {{"error", tagger_seen_.error}}), 11, 0, rw), 11, th.warn, Align::Left, rw);
+    y += 16;
+  }
+  y += 6;
   if (ui_toggle({x, y, rw, 24}, T("settings.metadata_acoustid"), st.acoustid_on) && meta_ && on) meta_->set_acoustid_enabled(!st.acoustid_on);
   y += 28;
   for (const char* k : {"metadata.acoustid_sent", "metadata.acoustid_sent2"}) {
@@ -64,6 +80,28 @@ void App::draw_metadata_section(float x, float& y, float rw) {
   }
   if (st.acoustid_on && !st.acoustid_key) {
     dl_.text(x, y, skin_->fit(T("metadata.acoustid_no_key"), 11, 0, rw), 11, th.warn, Align::Left, rw);
+    y += 18;
+  }
+  {  // the key: typed here, kept in the library's settings, shown only as dots and never drawn again once saved
+    y += 4;
+    f_acoustid_key_.secret = true;
+    const float bw = 84, gap = 8;
+    const float fw = rw - (bw + gap) * (st.acoustid_key ? 2.0f : 1.0f);
+    ui_field({x, y, fw, 26}, f_acoustid_key_, T(st.acoustid_key ? "metadata.acoustid_key_replace" : "metadata.acoustid_key_hint"));
+    std::string typed = f_acoustid_key_.text;
+    while (!typed.empty() && static_cast<unsigned char>(typed.back()) <= 0x20) typed.pop_back();
+    while (!typed.empty() && static_cast<unsigned char>(typed.front()) <= 0x20) typed.erase(typed.begin());
+    if (ui_button({x + fw + gap, y, bw, 26}, T("tags.save"), !typed.empty()) && meta_ && !typed.empty()) {
+      meta_->set_acoustid_key(typed);
+      f_acoustid_key_.text.clear();
+      if (focus_ == &f_acoustid_key_) focus_ = nullptr;
+    }
+    if (st.acoustid_key && ui_button({x + fw + gap + bw + gap, y, bw, 26}, T("keys.clear")) && meta_) {
+      meta_->set_acoustid_key("");
+      f_acoustid_key_.text.clear();
+    }
+    y += 32;
+    dl_.text(x, y, skin_->fit(T(st.acoustid_key ? "metadata.acoustid_key_set" : "metadata.acoustid_key_where"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 16;
   }
   y += 8;
@@ -81,12 +119,17 @@ std::string App::tagger_status_line() {
   if (tagger_line_at_ms_ >= 0 && now_ms - tagger_line_at_ms_ < 3000) return tagger_line_;
   tagger_line_at_ms_ = now_ms;
   tagger_line_ = T("metadata.tagger_absent");
+  tagger_seen_ = TaggerSeen();
   std::string text;
   api::Json j;
   if (metadata::read_whole_file(metadata::tagger_dir(data_dir_) + "/status.json", text) && api::Json::try_parse(text, &j) && j.is_object()) {
     const std::int64_t unix_now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     // It rewrites the file at least once per scan interval (an hour at most): older than that, it is not running.
     const bool alive = unix_now - j["updated"].as_int() < 3900;
+    tagger_seen_.alive = alive;
+    tagger_seen_.seen = j["seen"].as_int();
+    tagger_seen_.stored = j["stored"].as_int();
+    tagger_seen_.error = j["last_error"].is_string() ? j["last_error"].as_string() : std::string();
     tagger_line_ = !alive ? T("metadata.tagger_stopped")
                           : T("metadata.tagger_running", {{"stored", static_cast<double>(j["stored"].as_int())},
                                                          {"matched", static_cast<double>(j["matched"].as_int())},

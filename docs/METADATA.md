@@ -73,7 +73,8 @@ Setting `metadata.acoustid.enabled` (`1` = on; needs the lookup itself, an appli
 - **To:** `api.acoustid.org`, over HTTPS, with the same certificate checks and limits as above, at most three requests a second.
 - **What, per track:** the fingerprint `fpcalc` computed (a compact description of how the first two minutes sound; the audio
   cannot be rebuilt from it), the length in whole seconds, and your application key. **Never** the audio, the file name or path.
-- **The key.** AcoustID asks every application to register. Get a key at acoustid.org and set it with
+- **The key.** AcoustID asks every application to register. Get a key at https://acoustid.org/new-application (sign in, register an application; the address is shown under the field) and type it into the field under
+  the switch in Settings (it is drawn as dots and never shown again once saved; text fields do not take a paste), or set it with
   `deckhandctl metadata acoustid-key KEY` (or `PUT /v1/metadata {"acoustid_key": "..."}`). It is stored in the library's
   settings on this machine and copied to the background tagger's settings file, which only your account can read.
 - **Then:** a sound match of 85 % or better gives an artist and a title; those go to MusicBrainz as for any other track.
@@ -95,8 +96,9 @@ The database holds no musical key and DeckHand does not invent another source fo
 - Build: `-DDECKHAND_WITH_METADATA=OFF` (or a platform without a TLS library) builds a stub: the network part always fails with
   "this build has no network lookup".
 
-- Application: Settings, section "Metadata fill", has the three switches, says what each sends, and shows what the background
-  tagger last reported. The panel `ui.metadata` (default shortcut
+- Application: Settings, section "Metadata fill", has the three switches, says what each sends, the field for the AcoustID key,
+  and what the background tagger last reported: a line, a bar of how many of the watched folders' files it has looked up, and
+  its last problem if it had one. The panel `ui.metadata` (default shortcut
   `mod+alt+shift+m`) works on the browser selection at the moment it opens: **Look up** runs on a worker thread with progress and
   Cancel, each proposal is shown as current > proposed with its confidence and can be accepted or rejected (a change to a value
   that is already there starts rejected), **Apply** writes the accepted ones as one batch and **Undo last batch** restores it.

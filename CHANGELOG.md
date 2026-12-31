@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Settings, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
+  problem, and the AcoustID key can be typed in (shown as dots, never shown again once saved).
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
   picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at

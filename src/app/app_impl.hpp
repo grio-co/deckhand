@@ -935,6 +935,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool meta_overwrite_ = false;
   std::uint64_t meta_changes_seen_ = 0, meta_settings_seen_ = 0;
   std::string tagger_line_;                 // what the background tagger last reported, for the settings
+  struct TaggerSeen {                       // ... and the numbers behind that line, for the progress bar
+    bool alive = false;
+    std::int64_t seen = 0, stored = 0;      // audio files in the watched folders, and how many have an answer
+    std::string error;                      // its last problem ("" = none)
+  } tagger_seen_;
+  Field f_acoustid_key_;                    // the AcoustID application key being typed (drawn as dots, never read back)
   std::int64_t tagger_line_at_ms_ = -1;     // when it was read (the file is read every few seconds, not every frame)
   void sync_tagger();                       // the opt-ins and watched folders, into the background tagger's settings file
   std::string tagger_status_line();
