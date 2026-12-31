@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ### Fixed
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
+- Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
+  memory sticks and cards, and discs do.
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)
@@ -24,6 +26,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ### Added
 - macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
   keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
+- Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
+  pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
+  the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
+- The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
+  turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,

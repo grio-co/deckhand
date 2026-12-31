@@ -1229,3 +1229,7 @@ menu.local_restore = 元のファイルを再び使う
 menu.local_from = 元: {path}
 menu.local_list = ファイルをこのコンピュータにコピー
 menu.local_keep = このコンピュータに保持
+settings.jog_art = ジョグホイールのカバーアート
+settings.jog_art_off = 非表示
+settings.jog_art_static = 固定
+settings.jog_art_rotate = ホイールと一緒に回転

@@ -1140,9 +1140,10 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
       jog_art_src_[di] = art;
     }
   }
-  if (jog_art_id_[di] && v.loaded) {
+  if (jog_art_id_[di] && v.loaded && jog_art_mode_ != 0) {
     const float ra = rad - 9;
-    dl_.image(jog_art_id_[di], cx - ra, cy - ra, 2 * ra, 2 * ra, 0, 0, 1, 1);
+    const float turn = jog_art_mode_ == 2 ? static_cast<float>(std::fmod(sec * 0.5556, 1.0) * 2 * kPi) : 0.0f;  // with the platter, 33 1/3 rpm
+    dl_.image(jog_art_id_[di], cx - ra, cy - ra, 2 * ra, 2 * ra, 0, 0, 1, 1, 0xFFFFFFFFu, turn);
     dl_.circle(cx, cy, rad * 0.07f, mix(disc, theme_.bg, 0.35f));  // spindle
   } else {
     dl_.circle(cx, cy, rad * 0.62f, mix(disc, theme_.bg, 0.35f));
