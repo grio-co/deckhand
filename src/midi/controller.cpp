@@ -170,7 +170,8 @@ struct Args {
   bool hold = false, master_unit = false;
   int fx_unit = -1;
   float amount = 1, value = 0, lo = 0, hi = 1, deadzone = -1;
-  int pickup = -1, pad = -1, offset = 0;
+  int pickup = -1, pad = -1, offset = 0, userpad = -1, page = 0;
+  bool loops_only = false;
   int on = 0x7F, off = 0, min = -1, max = -1;
   bool has_on = false;
   std::string min_s, max_s;  // as written (MIDI out: hex byte; HID in: a number)
@@ -244,6 +245,12 @@ bool parse_args(const std::vector<std::string>& t, std::size_t from, Args& a, st
     else if (k == "effect") a.effect = v;
     else if (k == "pad") a.pad = std::atoi(v.c_str()) - 1;
     else if (k == "offset") a.offset = std::atoi(v.c_str());
+    else if (k == "userpad") {
+      a.userpad = std::atoi(v.c_str()) - 1;
+      if (a.userpad < 0 || a.userpad >= kUserPads) { error = "userpad must be 1.." + std::to_string(kUserPads); return false; }
+    }
+    else if (k == "loops") a.loops_only = v != "0";
+    else if (k == "page") a.page = std::atoi(v.c_str()) < 0 ? -1 : 1;
     else if (k == "when") a.when = v;
     else if (k == "name") a.name = v;
     else if (k == "on" && hex_int(v, n)) { a.on = static_cast<int>(n); a.has_on = true; }
@@ -537,6 +544,9 @@ bool parse_line(Mapping& m, const std::string& line, std::string& why) {
     r.pickup = a.pickup;
     r.pad = a.pad;
     r.offset = a.offset;
+    r.userpad = a.userpad;
+    r.loops_only = a.loops_only;
+    r.page = a.page;
     if (a.ticks_per_rev > 0) r.ticks_per_rev = a.ticks_per_rev;
     if (r.action == Action::PadMode && (r.mode < 0 || r.mode_not)) { why = "pad_mode needs mode=<name>"; return false; }
     if (r.alt >= 0 && (r.action != Action::PadMode || r.alt == r.mode)) { why = "alt= belongs on a pad_mode rule and must name another mode"; return false; }
@@ -654,6 +664,7 @@ bool parse_line(Mapping& m, const std::string& line, std::string& why) {
     if (r.state == LedState::FxOn && r.slot >= kFxSlots) { why = "effect slot out of range"; return false; }
     if (r.state == LedState::SamplerPlaying && r.slot + r.offset >= kSamplerSlots) { why = "sampler slot plus offset out of range"; return false; }
     if (r.state == LedState::HotCue && r.slot >= kHotCues) { why = "hot cue slot out of range"; return false; }
+    r.userpad = a.userpad;
     m.out.push_back(r);
   } else {
     why = "unknown directive '" + head + "'";
@@ -685,7 +696,7 @@ void line_keys(const std::string& line, std::string& control, std::string& actio
   for (std::size_t i = first; i < t.size(); ++i) {
     const std::string key = t[i].substr(0, t[i].find('='));
     const bool target = i == first || key == "deck" || key == "slot" || key == "unit" || key == "mode" ||
-                        key == "when" || key == "target" || key == "pad" || key == "offset" || key == "effect" || key == "name";
+                        key == "when" || key == "target" || key == "pad" || key == "offset" || key == "effect" || key == "name" || key == "userpad";
     if (target) action += (action.empty() ? "" : " ") + t[i];
     if (t[i].rfind("when=", 0) == 0 || t[i].rfind("mode=", 0) == 0) control += " " + t[i];
   }
@@ -912,6 +923,7 @@ void ControllerHub::fit(Active& a) {
   if (a.down.empty()) {  // first time for this device: which decks it starts on
     const auto oi = options_.find(a.map->name);
     a.deck_off = oi != options_.end() && oi->second.deck_pair == static_cast<int>(DeckPair::Decks34) ? 2 : 0;
+    for (int d = 0; d < kMaxDecks; ++d) a.pad_mode[d] = pad_mode_[d];
   }
   a.two_deck = true;
   for (const InRule& r : a.map->in)
@@ -1203,6 +1215,40 @@ void ControllerHub::shape_options(const std::string& name, const DeviceOptions& 
       std::fill(a.engaged.begin(), a.engaged.end(), 0);  // the control now means something else: take over again
       std::fill(a.last_v.begin(), a.last_v.end(), -1.0f);
     }
+  }
+}
+
+void ControllerHub::set_pad_config(const PadConfig& c) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  pad_config_ = c;
+}
+
+PadConfig ControllerHub::pad_config() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return pad_config_;
+}
+
+unsigned ControllerHub::pad_state() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  unsigned state = 0;
+  for (int d = 0; d < kMaxDecks; ++d) {
+    state |= (static_cast<unsigned>(pad_mode_[d]) & 0xFu) << (4 * d);
+    for (const Active& a : active_)
+      if (held(a, "shift", d)) state |= 1u << (16 + d);
+  }
+  state |= static_cast<unsigned>(jump_page_ + 8) << 20;
+  return state;
+}
+
+void ControllerHub::set_pad_mode(int deck, int mode) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (deck < 0 || deck >= kMaxDecks || !*pad_mode_name(mode)) return;
+  pad_mode_[deck] = mode;
+  for (Active& a : active_) {
+    if (a.pad_mode[deck] == mode) continue;
+    a.pad_mode[deck] = mode;
+    for (std::size_t i = 0; i < a.map->in.size() && i < a.engaged.size(); ++i)  // soft takeover starts over on the new layer
+      if (a.map->in[i].mode >= 0) a.engaged[i] = 0, a.last_v[i] = -1.0f;
   }
 }
 
@@ -1539,17 +1585,22 @@ void ControllerHub::button(Active& a, std::size_t idx, const InRule& r, bool pre
       press(Op::BeatLoop);
       break;
     case Action::BeatJump:
-      c.f = r.has_beats ? r.amount
-                        : (r.slot % 2 == 0 ? -1.0f : 1.0f) * std::pow(2.0f, static_cast<float>(r.slot / 2));
+      if (r.page != 0) {  // "beat down / beat up": the jump sizes of the configurable pads, not a jump
+        if (pressed) jump_page_ = std::clamp(jump_page_ + r.page, kJumpPageMin, kJumpPageMax);
+        break;
+      }
+      c.f = r.userpad >= 0 ? pad_config_.jump[r.userpad] * pad_jump_scale(jump_page_)
+            : r.has_beats ? r.amount
+                          : (r.slot % 2 == 0 ? -1.0f : 1.0f) * std::pow(2.0f, static_cast<float>(r.slot / 2));
       press(Op::BeatJump);
       break;
     case Action::HotCue:
       c.op = pressed ? Op::HotCueDown : Op::HotCueUp;
-      c.i = r.slot;
-      if (pressed) a.last_cue[r.deck] = r.slot;
+      c.i = r.userpad >= 0 ? pad_config_.hotcue[r.userpad] : r.slot;
+      if (pressed) a.last_cue[r.deck] = c.i;
       sink_.command(c);
       break;
-    case Action::HotCueClear: c.i = r.slot; press(Op::HotCueClear); break;
+    case Action::HotCueClear: c.i = r.userpad >= 0 ? pad_config_.hotcue[r.userpad] : r.slot; press(Op::HotCueClear); break;
     case Action::Pfl: c.i = -1; press(Op::Pfl); break;
     case Action::BrowsePress: if (pressed) sink_.browse_press(); break;
     case Action::Load: if (pressed) sink_.load_selected(r.deck); break;
@@ -1559,6 +1610,7 @@ void ControllerHub::button(Active& a, std::size_t idx, const InRule& r, bool pre
         if (r.alt >= 0 && a.pad_mode[r.deck] == r.mode) next = r.alt;
         if (a.pad_mode[r.deck] == next) break;
         a.pad_mode[r.deck] = next;
+        pad_mode_[r.deck] = next;
         for (std::size_t i = 0; i < a.map->in.size(); ++i)  // soft takeover starts over on the new layer
           if (a.map->in[i].mode >= 0) a.engaged[i] = 0, a.last_v[i] = -1.0f;
       }
@@ -1731,14 +1783,15 @@ void ControllerHub::button(Active& a, std::size_t idx, const InRule& r, bool pre
                                                 EffectKind::Transform, EffectKind::Flanger,  EffectKind::Phaser,
                                                 EffectKind::VinylBrake, EffectKind::Backspin};
         const int pad = r.pad >= 0 ? r.pad : (r.has_slot ? r.slot : 0);
-        const EffectKind kind = r.effect >= 0 ? static_cast<EffectKind>(r.effect) : kDefaults[pad % 8];
+        const EffectKind kind = r.userpad >= 0 ? static_cast<EffectKind>(pad_config_.fx[r.userpad])
+                                : r.effect >= 0 ? static_cast<EffectKind>(r.effect) : kDefaults[pad % 8];
         const EffectInfo* info = effect_info(kind);
         if (fx.kind != kind) {
           c.d = static_cast<double>(kind);
           send(Op::FxSelect);
           fx.kind = kind;
         }
-        c.f = r.has_beats ? r.amount : (info ? info->default_beats : 1.0f);
+        c.f = r.userpad >= 0 ? pad_config_.fx_beats[r.userpad] : r.has_beats ? r.amount : (info ? info->default_beats : 1.0f);
         fx.beats = c.f;
         send(Op::FxTime);
         c.f = 1.0f;
@@ -1795,6 +1848,12 @@ void ControllerHub::button(Active& a, std::size_t idx, const InRule& r, bool pre
       }
       break;
     case Action::SamplerStop:
+      if (pressed && r.loops_only && r.has_slot && cache_.have_samplers && !cache_.sampler_loaded[sampler_slot]) {
+        sink_.load_selected(kLoadToSamplerSlot + sampler_slot);  // SHIFT + an empty pad: the selected track goes into the slot
+        break;
+      }
+      // a slot known to be a one-shot plays on (without slot states, as before tick() was given them, the pad stops it)
+      if (pressed && r.loops_only && r.has_slot && cache_.have_samplers && !cache_.sampler_loop[sampler_slot]) break;
       if (pressed) {
         c.deck = static_cast<std::uint8_t>(r.has_slot ? sampler_slot : 0);
         c.i = r.has_slot ? 0 : -1;
@@ -2059,7 +2118,12 @@ void ControllerHub::tick(const DeckView* decks, int deck_count, const MixerView*
   std::lock_guard<std::mutex> lock(mutex_);
   now_ = now;
   if (samplers)
-    for (int k = 0; k < sampler_count && k < kSamplerSlots; ++k) cache_.slices[k] = samplers[k].slices;
+    for (int k = 0; k < sampler_count && k < kSamplerSlots; ++k) {
+      cache_.slices[k] = samplers[k].slices;
+      cache_.sampler_loop[k] = samplers[k].loop;
+      cache_.sampler_loaded[k] = samplers[k].loaded;
+      cache_.have_samplers = true;
+    }
   for (Active& a : active_) {  // platters released while still spinning: let go once they have stopped
     for (int d = 0; d < kMaxDecks; ++d) {
       if (a.release_pending[d] && (a.jog_turns[d] == 0 || now - a.release_since[d] > 1.5)) {
@@ -2122,7 +2186,7 @@ void ControllerHub::tick(const DeckView* decks, int deck_count, const MixerView*
           case LedState::Pfl: on = d.pfl; break;
           case LedState::Loop: on = d.loop_active; break;
           case LedState::LoopIn: on = d.loop_in >= 0; break;
-          case LedState::HotCue: on = d.hot_cue[r.slot] >= 0; break;
+          case LedState::HotCue: on = d.hot_cue[r.userpad >= 0 ? pad_config_.hotcue[r.userpad] : r.slot] >= 0; break;
           case LedState::Loaded: on = d.loaded; break;
           case LedState::PadMode:
             on = a.pad_mode[rdeck] == r.mode;
@@ -2146,7 +2210,8 @@ void ControllerHub::tick(const DeckView* decks, int deck_count, const MixerView*
             const int tgt = r.fx_unit >= 0 ? fx_assigned_[r.fx_unit] : (r.master_unit ? kFxMaster : rdeck);
             const FxSlotView* fx = tgt == kFxMaster ? (mixer ? &mixer->fx[r.slot] : nullptr)
                                    : (tgt < deck_count ? &decks[tgt].fx[r.slot] : nullptr);
-            on = fx && fx->on && (r.effect < 0 || static_cast<int>(fx->kind) == r.effect);
+            const int want_fx = r.userpad >= 0 ? pad_config_.fx[r.userpad] : r.effect;
+            on = fx && fx->on && (want_fx < 0 || static_cast<int>(fx->kind) == want_fx);
             break;
           }
           case LedState::SamplerPlaying: {

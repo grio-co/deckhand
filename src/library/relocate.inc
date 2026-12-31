@@ -284,6 +284,78 @@ std::vector<std::int64_t> Library::folder_track_ids(std::int64_t folder_id, cons
   return out;
 }
 
+// ---- watched music folders ----
+namespace {
+std::string clean_dir(const std::string& dir_in) {
+  std::string d = slashes(dir_in);
+  while (d.size() > 1 && d.back() == '/') d.pop_back();
+  return d;
+}
+bool dir_within(const std::string& dir, const std::string& root) {
+  return dir == root || (dir.size() > root.size() && dir.compare(0, root.size(), root) == 0 && (root.back() == '/' || dir[root.size()] == '/'));
+}
+}  // namespace
+
+std::vector<std::string> Library::watch_folders() {
+  std::vector<std::string> out;
+  std::istringstream in(setting("library.watch_folders"));
+  for (std::string line; std::getline(in, line);)
+    if (!line.empty()) out.push_back(line);
+  return out;
+}
+
+bool Library::in_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  for (const std::string& w : watch_folders())
+    if (dir_within(dir, w)) return true;
+  return false;
+}
+
+bool Library::audio_file_name(const std::string& name) { return audio_extension(name); }
+
+bool Library::add_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  if (dir.empty() || in_watch_folder(dir)) return false;
+  std::string text;
+  for (const std::string& w : watch_folders())
+    if (!dir_within(w, dir)) text += w + "\n";  // a folder inside the new one is covered by it
+  set_setting("library.watch_folders", text + dir + "\n");
+  return true;
+}
+
+bool Library::remove_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  std::string text;
+  bool found = false;
+  for (const std::string& w : watch_folders()) {
+    if (w == dir) found = true;
+    else text += w + "\n";
+  }
+  if (found) set_setting("library.watch_folders", text);
+  return found;
+}
+
+std::vector<std::string> Library::new_files_in(const std::string& dir, const std::function<bool()>& cancelled) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(deckhand::utf8_path(dir), std::filesystem::directory_options::skip_permission_denied, ec), end;
+  while (!ec && it != end) {
+    if (cancelled && cancelled()) break;
+    std::error_code e2;
+    const std::u8string n8 = it->path().filename().u8string(), p8 = it->path().u8string();
+    const std::string name(n8.begin(), n8.end());
+    if (!name.empty() && name[0] == '.') {  // hidden: ".Trashes", "._song.mp3" ...
+      if (it->is_directory(e2)) it.disable_recursion_pending();
+    } else if (it->is_regular_file(e2) && audio_extension(name)) {
+      const std::string path = slashes(std::string(p8.begin(), p8.end()));
+      if (!track_id_for_path(path)) out.push_back(path);
+    }
+    it.increment(ec);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::vector<DiskFolder> Library::disk_folders(const std::string& dir_in) {
   std::vector<std::string> paths;
   for (const auto& [id, p] : track_paths(db_, "1=1", 2000000)) paths.push_back(slashes(p));

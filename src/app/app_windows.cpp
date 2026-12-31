@@ -55,12 +55,14 @@ const char* App::panel_role(Panel p) {
     case Panel::Shared: return "shared";
     case Panel::Metadata: return "metadata";
     case Panel::Video: return "video";
+    case Panel::AutoDj: return "autodj";
     case Panel::Smart: return "smart";
     case Panel::Shortcuts: return "shortcuts";
     case Panel::Tools: return "tools";
     case Panel::Suggest: return "suggest";
     case Panel::PrepMode: return "prep";
     case Panel::Controller: return "controller";
+    case Panel::Pads: return "pads";
     case Panel::None: break;
   }
   return "";
@@ -464,6 +466,7 @@ void App::draw_window_pass(Win& w) {
   raw_ = w.raw;
   raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
   in_ = raw_;
+  menu_input();
   const skin::Window* def = win_def(skin_ && skin_->loaded() ? skin_->skin() : nullptr, w);
   const float W = w.px_w / eff, H = w.px_h / eff;
   dl_.begin(w.px_w, w.px_h, eff);
@@ -472,8 +475,10 @@ void App::draw_window_pass(Win& w) {
     draw_panel_window(w);
   } else if (!w.view) {
     draw_legacy();
+    draw_autodj_presence(autodj_box_window(w));
   } else {
     draw_skin_ui();
+    draw_autodj_presence(autodj_box_window(w));  // under a panel this window hosts, as in the one-window shell
     if (panel_ != Panel::None && w.role == panel_role(panel_)) {  // the skin's window of this role hosts the panel
       skin::Rect content{0, 0, W, H};
       w.view->find_rect("content", content);
@@ -490,8 +495,9 @@ void App::draw_window_pass(Win& w) {
       draw_panel_body(m, title);
     }
   }
+  draw_popups(W, H);
   w.raw = raw_;
-  w.raw.pressed = w.raw.released = false;
+  w.raw.pressed = w.raw.released = w.raw.context = false;
   w.raw.clicks = 0;
   w.raw.scroll = 0;
   w.raw.magnify = 0;
@@ -575,6 +581,15 @@ const dh_frame* App::end_frame() {
 }
 
 // ---- input -------------------------------------------------------------------------------------------------------------
+void App::window_context_click(std::uint32_t id, float x, float y) {
+  Win* w = find_win(id);
+  if (!w) return;
+  const float eff = win_eff_scale(*w);
+  w->raw.x = x / eff;
+  w->raw.y = y / eff;
+  w->raw.context = true;
+}
+
 void App::window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks) {
   Win* w = find_win(id);
   if (!w) return;
@@ -600,7 +615,8 @@ void App::window_pinch(std::uint32_t id, float magnification) {
 
 void App::window_open_file(std::uint32_t id, const std::string& path, float x, float y) {
   Win* w = find_win(id);
-  if (!w || !w->view) {
+  std::error_code dir_ec;
+  if (!w || !w->view || std::filesystem::is_directory(utf8_path(path), dir_ec)) {  // a folder goes to the library, whatever it lands on
     open_file(path, -1, -1);
     return;
   }
@@ -883,6 +899,7 @@ void App::compose_single() {
     dl_.push_clip(c.r.x + ox, c.r.y + oy, c.r.w, c.r.h);
     extra_fingers(*w.view);
     w.view->frame(*this, in_, now_);
+    skin_popups(*w.view);
     dl_.pop_clip();
     cur_win_ = nullptr;
   }

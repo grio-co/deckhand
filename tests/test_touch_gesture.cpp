@@ -87,6 +87,35 @@ int main() {
     in = frame(g, raw, 2.02);
     CHECK(!in.pressed && in.down && in.x == 90);
   }
+  {  // held still on a list and lifted: released first, then the row's menu (a right-click)
+    TouchGesture g;
+    Input raw;
+    g.down(1, 50, 50, 1, Area::List, 3, 0);
+    frame(g, raw, 0);
+    frame(g, raw, TouchGesture::kHold);
+    g.up(1, 50, 50, false);
+    Input in = frame(g, raw, 1);
+    CHECK(in.released && !in.context);
+    in = frame(g, raw, 1.02);
+    CHECK(in.context && in.x == 50 && in.y == 50);
+  }
+  {  // no menu after a drag, a quick tap, or a hold on a control
+    TouchGesture g;
+    Input raw;
+    g.down(1, 50, 50, 1, Area::List, 3, 0);
+    frame(g, raw, 0);
+    frame(g, raw, TouchGesture::kHold);
+    g.move(1, 90, 52);
+    frame(g, raw, 0.8);
+    g.up(1, 90, 52, false);
+    frame(g, raw, 1);
+    CHECK(!frame(g, raw, 1.02).context);
+    g.down(1, 50, 50, 1, Area::Control, -1, 2);
+    frame(g, raw, 2);
+    g.up(1, 50, 50, false);
+    frame(g, raw, 3);
+    CHECK(!frame(g, raw, 3.02).context);
+  }
   {  // a cancelled finger is no tap
     TouchGesture g;
     Input raw;

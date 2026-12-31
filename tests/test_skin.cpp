@@ -278,7 +278,7 @@ int main() {
                           "app.rec", "app.export", "app.import", "app.language", "app.skin", "app.layout", "app.settings", "app.sampler",
                           "app.learn", "app.status", "app.controller.open", "app.audio", "app.has_import", "app.multi_language", "app.multi_skin",
                           "app.has_four", "browser.search", "browser.count", "browser.playlist.add_list", "browser.playlist.add_folder",
-                          "browser.playlist.rename", "browser.playlist.delete", "browser.add_to", "browser.remove", "browser.can_remove",
+                          "browser.playlist.rename", "browser.playlist.delete", "browser.add_to", "browser.stems", "browser.remove", "browser.can_remove",
                           "browser.edit", "deck[2].load", "deck[1].grid.edit", "deck[2].grid.edit", "deck[1].metronome", "deck[2].grid.shift_m1",
                           "deck[1].grid.first_beat", "deck[1].grid.downbeat", "deck[1].grid.bpm", "deck[2].grid.tap", "deck[2].grid.lock",
                           "deck[1].grid.undo", "deck[2].cue.memory_set", "deck[1].cue.loop_save", "deck[2].cue.loop_recall",

@@ -45,6 +45,28 @@ std::string build_request(const Url& u, const std::string& user_agent) {
          "\r\nUser-Agent: " + ua + "\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
 }
 
+std::string build_request(const Url& u, const std::string& user_agent, const std::string& method,
+                          const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+  const auto clean = [](const std::string& in, bool name) {
+    std::string out;
+    for (char c : in)
+      if (c != '\r' && c != '\n' && !(name && (c == ':' || c == ' '))) out += c;
+    return out;
+  };
+  std::string verb;
+  for (char c : method)
+    if (c >= 'A' && c <= 'Z') verb += c;
+  if (verb.empty()) verb = "GET";
+  std::string rq = verb + " " + u.target + " HTTP/1.1\r\nHost: " + u.host + (u.port == 443 ? "" : ":" + std::to_string(u.port)) +
+                   "\r\nUser-Agent: " + clean(user_agent, false) + "\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n";
+  for (const auto& [name, value] : headers) {
+    const std::string n = clean(name, true);
+    if (!n.empty()) rq += n + ": " + clean(value, false) + "\r\n";
+  }
+  if (!body.empty() || verb != "GET") rq += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+  return rq + "\r\n" + body;
+}
+
 bool parse_head(const std::string& raw, Head* out) {
   Head h;
   const std::size_t eol = raw.find("\r\n");

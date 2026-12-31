@@ -5,6 +5,7 @@
 #include "system_trust.hpp"
 
 #if DECKHAND_METADATA_TLS
+#include <mutex>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -206,7 +207,7 @@ bool connect_to(const http::Url& u, Clk::time_point deadline, Conn& c, std::stri
 }
 
 // One request on one connection. Returns false with *err on transport failure.
-bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::time_point deadline, std::size_t cap,
+bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& req, Clk::time_point deadline, std::size_t cap,
                 http::Head* head, std::string* body, std::string* err) {
   Conn c;
   if (!connect_to(u, deadline, c, err)) return false;
@@ -235,7 +236,6 @@ bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::ti
     *err = "certificate not trusted";
     return false;
   }
-  const std::string req = http::build_request(u, ua);
   for (std::size_t sent = 0; sent < req.size();) {
     const int w = SSL_write(c.ssl, req.data() + sent, static_cast<int>(req.size() - sent));
     if (w > 0) {
@@ -310,18 +310,8 @@ class HttpsTransport : public Transport {
       out.error = "network disabled (DECKHAND_NO_NETWORK)";
       return out;
     }
-    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
-    if (!ctx) {
-      out.error = "TLS setup failed";
-      return out;
-    }
-    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
-    if (!load_trust(ctx, ca_)) {
-      SSL_CTX_free(ctx);
-      out.error = "no system certificate store found";
-      return out;
-    }
+    SSL_CTX* ctx = context(&out.error);
+    if (!ctx) return out;
     const auto deadline = Clk::now() + std::chrono::milliseconds(rq.timeout_ms);
     std::string url = rq.url;
     for (int hop = 0; hop <= 3; ++hop) {
@@ -332,14 +322,16 @@ class HttpsTransport : public Transport {
       }
       http::Head head;
       std::string body, err;
-      if (!fetch_once(ctx, u, rq.user_agent, deadline, rq.max_bytes, &head, &body, &err)) {
+      const bool plain = rq.body.empty() && rq.headers.empty() && (rq.method.empty() || rq.method == "GET");
+      const std::string wire = plain ? http::build_request(u, rq.user_agent) : http::build_request(u, rq.user_agent, rq.method, rq.headers, rq.body);
+      if (!fetch_once(ctx, u, wire, deadline, rq.max_bytes, &head, &body, &err)) {
         out.error = err;
         break;
       }
       if (head.status >= 301 && head.status <= 308 && head.status != 304 && head.status != 306) {
         const auto loc = head.headers.find("location");
         const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second);
-        if (next.empty() || hop == 3) {
+        if (next.empty() || hop == 3 || !plain) {  // a request that carries a body or a key is not sent anywhere else
           out.error = "redirect refused";
           break;
         }
@@ -355,9 +347,46 @@ class HttpsTransport : public Transport {
     SSL_CTX_free(ctx);
     return out;
   }
+  ~HttpsTransport() override {
+    if (ctx_) SSL_CTX_free(ctx_);
+  }
 
  private:
+  // The TLS context with the trusted roots loaded, made on the first request and kept: reading the system's roots can
+  // take seconds (on macOS it asks the trust service), which a program making many requests must not pay every time.
+  // Made again after a day, so a long-running program follows changes to the system's roots. The caller owns one
+  // reference (SSL_CTX_free); a failure is not kept, so the next request tries again.
+  SSL_CTX* context(std::string* error) {
+    std::lock_guard<std::mutex> lock(m_);
+    const auto now = Clk::now();
+    if (ctx_ && now - made_ > std::chrono::hours(24)) {
+      SSL_CTX_free(ctx_);
+      ctx_ = nullptr;
+    }
+    if (!ctx_) {
+      SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+      if (!ctx) {
+        *error = "TLS setup failed";
+        return nullptr;
+      }
+      SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+      SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+      if (!load_trust(ctx, ca_)) {
+        SSL_CTX_free(ctx);
+        *error = "no system certificate store found";
+        return nullptr;
+      }
+      ctx_ = ctx;
+      made_ = now;
+    }
+    SSL_CTX_up_ref(ctx_);
+    return ctx_;
+  }
+
   std::string ca_;
+  std::mutex m_;
+  SSL_CTX* ctx_ = nullptr;
+  Clk::time_point made_{};
 };
 }  // namespace
 bool network_built() { return true; }

@@ -281,6 +281,8 @@ const PrepDef kPrep[] = {
     {"wave_zoom", "wave.zoom", "seconds of track visible in the scrolling waveform, 1.5..48", "Zoom the scrolling waveform"},
     {"wave_zoom_in", "wave.zoom_in", "none", "Zoom the scrolling waveform in"},
     {"wave_zoom_out", "wave.zoom_out", "none", "Zoom the scrolling waveform out"},
+    {"wave_lock", "wave.lock", "0 off, 1 on, none = toggle",
+     "Lock the scroll speed: every deck's waveform gets this deck's zoom and passes at the same speed on screen"},
 };
 
 struct LightingDef {
@@ -324,12 +326,16 @@ const AutomixDef kAutomix[] = {
     {"stop", "none", "Stop automix; the decks go on playing, a running transition finishes first"},
     {"pause", "0 resume, 1 pause, none = toggle", "Pause automix: no new transition starts, what plays goes on"},
     {"skip", "none", "Start the next transition now, on the next bar"},
-    {"next_type", "none", "Cycle the global transition type (crossfade, cut, fade, echo out)"},
+    {"next_type", "none", "Cycle the global transition type (crossfade, cut, fade, echo out, filter)"},
     {"next_length", "none", "Cycle the global transition length (4, 8, 16, 32 beats)"},
     {"queue_clear", "none", "Empty the play queue (what plays now is not touched)"},
     {"queue_shuffle", "none", "Shuffle the queue behind the play-next entries"},
     {"queue_skip", "none", "Drop the next entry of the play queue without playing it"},
     {"queue_back", "none", "Go back to the previous track (the one playing now follows it)"},
+    {"autodj", "0 stop, 1 start, none = toggle", "Start AutoDJ (plays its playlist, choosing each transition) or stop it"},
+    {"autodj_start", "none", "Start AutoDJ with its current playlist; generates one first when there is none"},
+    {"autodj_stop", "none", "Stop AutoDJ and automix; the decks go on playing"},
+    {"autodj_generate", "none", "Generate a new AutoDJ playlist from the analysis of the library"},
 };
 
 

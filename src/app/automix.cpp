@@ -14,7 +14,7 @@ namespace deckhand {
 // ---- settings ------------------------------------------------------------------------------------------------------
 
 bool AutomixSettings::valid_type(const std::string& t) {
-  return t == "crossfade" || t == "cut" || t == "fade" || t == "echo_out";
+  return t == "crossfade" || t == "cut" || t == "fade" || t == "echo_out" || t == "filter";
 }
 
 void AutomixSettings::load(Library& lib) {
@@ -226,8 +226,9 @@ constexpr double kLateMarginSeconds = 1.5; // a transition that is committed lat
 constexpr double kPlaySlewSeconds = 0.003; // the engine ramps a starting deck's speed with this time constant; the
                                            // incoming deck is cued that much ahead so its beat lands on time
 constexpr double kLoadTimeoutSeconds = 90;
+constexpr double kFilterSweepTo = 0.88;  // where the outgoing high-pass ends up in a "filter" transition (0.5 = off)
 
-enum Tag { kFaderA, kFaderB, kEqLowA, kEqLowB, kTempoB, kPlayB, kStopA, kOther, kTagCount };
+enum Tag { kFaderA, kFaderB, kEqLowA, kEqLowB, kTempoB, kPlayB, kStopA, kFilterA, kOther, kTagCount };
 
 struct Step {
   int tag = kOther;
@@ -253,7 +254,7 @@ struct Deferred {
 };
 
 struct Plan {
-  std::string type;  // crossfade | cut | fade | echo_out | fade_out
+  std::string type;  // crossfade | cut | fade | echo_out | filter | fade_out
   bool synced = false, beat_timeline = false, has_b = true;
   int a = 0, b = 1;
   double n0 = 0, f0 = 0, length = 0, sr_a = 44100;
@@ -269,6 +270,8 @@ struct Plan {
   double b_play_at = 0;        // offset at which the incoming deck starts
   std::uint64_t t0_clock = 0;  // engine frame of offset 0 once it happened
   bool ramps = false;          // the incoming tempo is ramped
+  bool tempo_reported = false; // the glide back to its own tempo was reported as an action
+  double unit_seconds = 1;     // seconds per plan unit (a beat of the outgoing track, or a second)
   double baseline[kTagCount] = {};
   bool committed = false, started = false, rescued = false, rescued_b = false;
   std::uint64_t commit_clock = 0;
@@ -339,11 +342,14 @@ Plan build_plan(const PlanInput& in) {
     p.synced = std::fabs(p.ratio0 - 1.0) <= st.max_sync_gap_pct / 100.0;
     if (!p.synced) {
       p.reason = "tempo gap " + std::to_string(static_cast<int>(std::lround(std::fabs(p.ratio0 - 1.0) * 100))) + "%";
-      if (type == "crossfade") type = AutomixSettings::valid_type(st.unsynced_type) && st.unsynced_type != "crossfade" ? st.unsynced_type : "cut";
+      if (type == "crossfade" || type == "filter")
+        type = AutomixSettings::valid_type(st.unsynced_type) && st.unsynced_type != "crossfade" && st.unsynced_type != "filter" ? st.unsynced_type : "cut";
       p.ratio0 = 1.0;
     }
   }
-  if (type == "crossfade" && !p.synced) type = "fade";
+  if ((type == "crossfade" || type == "filter") && !p.synced) type = "fade";
+  // The filter knob must be the plain filter and at rest: anything else on it belongs to the DJ.
+  if (type == "filter" && (in.da.color_fx != static_cast<int>(ColorFx::Filter) || std::fabs(in.da.filter - 0.5f) > 0.02f)) type = "crossfade";
   if (type == "echo_out" && (in.da.fx[kFxSlots - 1].kind != EffectKind::None)) type = "cut";  // the slot is in use
   p.type = type;
 
@@ -406,6 +412,7 @@ Plan build_plan(const PlanInput& in) {
   };
   // One ramp per knob move (sample-accurate in the engine, no steps): `len` plan units from `at`.
   const double frames_per_unit = p.beat_timeline ? out_beat_frames : in.sr_out;
+  p.unit_seconds = frames_per_unit / std::max(1.0, in.sr_out);
   const auto ramp = [&](int tag, int deck, mixer::RampField field, mixer::RampShape shape, double at, double len, double from, double to) {
     Step s;
     s.tag = tag;
@@ -428,6 +435,7 @@ Plan build_plan(const PlanInput& in) {
   p.baseline[kEqLowA] = in.da.eq_low;
   p.baseline[kEqLowB] = 0.5;
   p.baseline[kTempoB] = 0.0;
+  p.baseline[kFilterA] = 0.5;
   double ramp_from = 0;
   if (in.has_b) {
     p.pre.push_back(make_cmd(Op::Fader, b, 0.0f));
@@ -445,6 +453,13 @@ Plan build_plan(const PlanInput& in) {
       ramp(kEqLowA, a, mixer::RampField::EqLow, mixer::RampShape::Linear, mid, swap, in.da.eq_low, 0.0);
       ramp(kEqLowB, b, mixer::RampField::EqLow, mixer::RampShape::Linear, mid, swap, 0.0, 0.5);
     }
+    add(kPlayB, 0, make_cmd(Op::PlayToggle, b));
+    ramp_from = 0;
+  } else if (type == "filter") {  // the incoming track fades in under the outgoing one, which its high-pass filter thins out
+    gain_steps(0, p.length, false, true);
+    const double half = std::max(1.0, std::floor(p.length / 2));
+    ramp(kFilterA, a, mixer::RampField::Filter, mixer::RampShape::Linear, 0, p.length, 0.5, kFilterSweepTo);
+    ramp(kFaderA, a, mixer::RampField::Fader, mixer::RampShape::EqualPower, half, p.length - half, in.da.fader, 0.0);
     add(kPlayB, 0, make_cmd(Op::PlayToggle, b));
     ramp_from = 0;
   } else if (type == "cut") {
@@ -526,6 +541,7 @@ struct AutomixService::Impl {
   std::mutex evm;
   std::vector<AutomixEvent> out;
   std::function<void(const AutomixEvent&)> listener;
+  std::function<void(const AutomixEvent&)> monitor;  // a second listener (the application: on-screen controls, action log)
   AutomixSettings st;
   std::uint64_t reasserted[kTagCount] = {};
   mixer::Settings mix;  // the engine's fader law, so the watcher knows the ideal curve (set_mixer_laws)
@@ -549,6 +565,11 @@ struct AutomixService::Impl {
     std::uint64_t since = 0;
   } prep;
   Prep incoming;  // the entry whose transition is running
+  struct Hint {
+    std::int64_t entry_id = 0;
+    std::string type;
+    double beats = 0;
+  } hint;
 
   Plan plan;
   bool have_plan = false;
@@ -573,9 +594,37 @@ struct AutomixService::Impl {
     std::lock_guard<std::mutex> lock(evm);
     out.push_back(std::move(e));
   }
+  // What automix just did to a control, for the on-screen controls and the action log: "automix.action" with the control's
+  // name in the control table, the value it goes to and, for a ramp, how long the move takes. Commands without a control
+  // of their own (seeking, choosing the echo) are not reported.
+  void action(const Command& c, double seconds = 0) {
+    std::string name;
+    double value = c.f;
+    const std::string deck = "deck" + std::to_string(static_cast<int>(c.deck) + 1) + ".";
+    switch (c.op) {
+      case Op::Fader: name = deck + "fader"; break;
+      case Op::EqLow: name = deck + "eq_low"; break;
+      case Op::Filter: name = deck + "filter"; break;
+      case Op::Tempo: name = deck + "tempo"; break;
+      case Op::PlayToggle: name = deck + "play"; value = -1; break;  // a toggle: the log says which way from the deck's state
+      case Op::Crossfader: name = "mixer.crossfader"; break;
+      case Op::FxEnable: name = deck + "fx" + std::to_string(c.i + 1) + ".on"; break;
+      case Op::MixRamp: {
+        const auto field = static_cast<mixer::RampField>(c.i & 0xff);
+        if (field == mixer::RampField::Fader) name = deck + "fader";
+        else if (field == mixer::RampField::EqLow) name = deck + "eq_low";
+        else if (field == mixer::RampField::Filter) name = deck + "filter";
+        break;
+      }
+      default: break;
+    }
+    if (name.empty()) return;
+    emit("automix.action", {{"control", name}}, {{"deck", static_cast<double>(c.deck) + 1}, {"value", value}, {"seconds", seconds}});
+  }
+
   void flush() {
     std::vector<AutomixEvent> list;
-    std::function<void(const AutomixEvent&)> cb;
+    std::function<void(const AutomixEvent&)> cb, mon;
     {
       std::lock_guard<std::mutex> lock(evm);
       list.swap(out);
@@ -583,9 +632,12 @@ struct AutomixService::Impl {
     {
       std::lock_guard<std::mutex> lock(m_listener());
       cb = listener;
+      mon = monitor;
     }
-    if (cb)
-      for (const AutomixEvent& e : list) cb(e);
+    for (const AutomixEvent& e : list) {
+      if (cb) cb(e);
+      if (mon) mon(e);
+    }
   }
   std::mutex& m_listener() { return evm; }
 
@@ -627,13 +679,17 @@ struct AutomixService::Impl {
         const DeckView v = eng().deck(s.cmd.deck);
         if (s.field == mixer::RampField::Fader) send(make_cmd(Op::Fader, s.cmd.deck, v.fader));
         else if (s.field == mixer::RampField::EqLow) send(make_cmd(Op::EqLow, s.cmd.deck, v.eq_low));
+        else if (s.field == mixer::RampField::Filter) send(make_cmd(Op::Filter, s.cmd.deck, v.filter));
       }
       s.id = 0;
     }
   }
 
   bool commit_plan(Plan& p, std::uint64_t clock) {
-    for (const Command& c : p.pre) send(c);
+    for (const Command& c : p.pre) {
+      send(c);
+      action(c);
+    }
     for (Step& s : p.steps) {
       s.id = eng().schedule(s.cmd, when(p, s.at));
       if (s.id == 0) {
@@ -1114,6 +1170,11 @@ struct AutomixService::Impl {
     in.gb = has_b ? BeatGrid::make(prep.facts.grid, prep.facts.bpm, sr_of(dv[b])) : BeatGrid{};
     in.ra = cur_res;
     if (has_b) in.rb = prep.res;
+    // AutoDJ's choice for the transition into this entry: used where neither track nor queue entry says otherwise.
+    if (has_b && hint.entry_id != 0 && hint.entry_id == prep.entry.id) {
+      if (in.ra.type.empty() && in.rb.type.empty() && AutomixSettings::valid_type(hint.type)) in.rb.type = hint.type;
+      if (!in.ra.beats && !in.rb.beats && hint.beats > 0) in.rb.beats = hint.beats;
+    }
     in.sr_out = e_rate();
     return in;
   }
@@ -1161,7 +1222,10 @@ struct AutomixService::Impl {
     if (plan.t0_clock == 0) plan.t0_clock = clock;
     for (Deferred& d : plan.deferred) {
       if (d.done || clock < plan.t0_clock + d.delay) continue;
-      if (!yielded.count(d.tag)) send(d.cmd);
+      if (!yielded.count(d.tag)) {
+        send(d.cmd);
+        if (d.tag != kTempoB) action(d.cmd);
+      }
       if (d.tag < kTagCount) plan.baseline[d.tag] = d.cmd.f;
       d.done = true;
     }
@@ -1196,6 +1260,7 @@ struct AutomixService::Impl {
   void finalize(std::uint64_t) {
     const Plan p = plan;
     send(make_cmd(Op::EqLow, p.a, 0.5f));
+    if (p.type == "filter") send(make_cmd(Op::Filter, p.a, 0.5f));  // the outgoing deck has stopped: its filter is opened again
     if (p.type == "echo_out") send(make_cmd(Op::FxSelect, p.a, 0, kFxSlots - 1, 0.0));
     if (p.has_b) {
       send(make_cmd(Op::EqLow, p.b, 0.5f));
@@ -1332,6 +1397,18 @@ void AutomixService::set_listener(std::function<void(const AutomixEvent&)> cb) {
   impl_->listener = std::move(cb);
 }
 
+void AutomixService::set_monitor(std::function<void(const AutomixEvent&)> cb) {
+  std::lock_guard<std::mutex> lock(impl_->evm);
+  impl_->monitor = std::move(cb);
+}
+
+void AutomixService::set_transition_hint(std::int64_t entry_id, const std::string& type, double beats) {
+  std::lock_guard<std::mutex> lock(impl_->m);
+  impl_->hint.entry_id = entry_id;
+  impl_->hint.type = type;
+  impl_->hint.beats = beats;
+}
+
 void AutomixService::set_mixer_laws(const mixer::Settings& laws) {
   std::lock_guard<std::mutex> lock(impl_->m);
   impl_->mix = laws;
@@ -1415,6 +1492,14 @@ void AutomixService::on_engine_event(const EngineEvent& e) {
     if (st.id != e.sched_id || e.sched_id == 0) continue;
     if (e.type == EventType::ScheduledFired) {
       st.fired = true;
+      // The tempo glide is many small steps: only its first one is reported, with the length of the whole glide.
+      if (st.tag != kTempoB) s.action(st.cmd, st.len > 0 ? st.cmd.d / std::max(1.0, static_cast<double>(s.eng().sample_rate())) : 0);
+      else if (!s.plan.tempo_reported) {
+        s.plan.tempo_reported = true;
+        Command back = st.cmd;
+        back.f = 0;
+        s.action(back, std::max(0.0, s.plan.length - st.at) * (s.plan.beat_timeline ? s.plan.unit_seconds : 1.0));
+      }
       if (st.tag == kPlayB && s.plan.type == "echo_out") s.plan.t0_clock = e.clock_frame;
     } else {
       st.id = 0;

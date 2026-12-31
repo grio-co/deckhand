@@ -65,6 +65,22 @@ final class DeckView: MTKView, UIKeyInput {
     override func resignFirstResponder() -> Bool { heldKeys.removeAll(); onKeysReleased?(); return super.resignFirstResponder() }
     var keyboardType: UIKeyboardType = .default
     var autocorrectionType: UITextAutocorrectionType = .no
+
+    // Long press is not available for pasting (the core draws the text fields), so a bar above the keyboard does it:
+    // API keys and addresses are too long to type.
+    override var inputAccessoryView: UIView? { pasteBar }
+    private lazy var pasteBar: UIToolbar = {
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        bar.items = [.flexibleSpace(), UIBarButtonItem(title: "Paste", primaryAction: UIAction { [weak self] _ in
+            self?.paste(nil)
+        })]
+        return bar
+    }()
+    override func paste(_ sender: Any?) {
+        guard let s = UIPasteboard.general.string else { return }
+        let line = s.components(separatedBy: .newlines).joined().trimmingCharacters(in: .whitespaces)
+        if !line.isEmpty { onText?(line) }
+    }
 }
 
 final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInteractionDelegate {
@@ -74,6 +90,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
     private let audio = AudioSessionManager()
     private let files = FileAccess()
     private var touchIDs: [UITouch: UInt32] = [:]
+    private var secondary = Set<UITouch>()  // secondary clicks: not pointers
     private var lastSize = CGSize.zero, lastInsets = UIEdgeInsets.zero
 
     override func loadView() {
@@ -108,6 +125,8 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         view.addGestureRecognizer(pinch)
+        // A trackpad pointer resting on a control shows its tip.
+        view.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         audio.onRouteChange = { [weak self] in self?.core.audioRouteChanged() }
         files.presenter = self
         files.restoreBookmarks()
@@ -198,16 +217,34 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
     }
     override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) {
         if let e { deck.modifiersChanged(e.modifierFlags) }
+        // A trackpad or mouse secondary click is a right-click, not a press.
+        if let e, e.buttonMask.contains(.secondary), let p = t.first?.location(in: deck) {
+            let s = deck.contentScaleFactor
+            core.contextClick(x: Float(p.x * s), y: Float(p.y * s))
+            secondary.formUnion(t)
+            return
+        }
         send(t, DH_PTR_DOWN)
     }
-    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_MOVE) }
-    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_UP) }
-    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { send(t, DH_PTR_CANCEL) }
+    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { send(t.subtracting(secondary), DH_PTR_MOVE) }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) {
+        send(t.subtracting(secondary), DH_PTR_UP)
+        secondary.subtract(t)
+    }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) {
+        send(t.subtracting(secondary), DH_PTR_CANCEL)
+        secondary.subtract(t)
+    }
     override var prefersStatusBarHidden: Bool { true }
     // Faders and pads reach the edges: a first swipe there is DeckHand's, not the system's.
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
 
+    @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        guard g.state == .began || g.state == .changed else { return }
+        let s = deck.contentScaleFactor, p = g.location(in: deck)
+        core.hover(x: Float(p.x * s), y: Float(p.y * s))
+    }
     @objc private func scrolled(_ g: UIPanGestureRecognizer) {
         let s = deck.contentScaleFactor, p = g.location(in: deck), d = g.translation(in: deck)
         g.setTranslation(.zero, in: deck)

@@ -68,8 +68,8 @@ Expected for each: pads act as described, and the mode button lights. Report whi
   Moving the headphone mix knob afterwards takes over. SHIFT + MASTER CUE is not mapped. MIC LEVEL (B6 05/25) is mapped to `mic_level`: turning it should move the microphone channel level once the engine build has the mic commands.
 - **LEVEL/DEPTH.** B4 02/22 confirmed with the channel switch on 1. Report if it does nothing with the switch on 2.
 - SMART CFX button: steps the colour effect the CFX knobs drive (both decks); SHIFT steps back. Report
-  what the CFX knob then does. Its LED (assumed 96 00, lit while a non-default colour effect is on deck 1)
-  is unconfirmed. Not mapped: Smart Fader, mono/stereo switch.
+  what the CFX knob then does. The platter shows the effect's name while it is not the plain filter.
+  Its LED (96 00 in the MIDI list, lit while a non-default colour effect is on deck 1) is unconfirmed. Not mapped: Smart Fader, mono/stereo switch.
 
 ## 6. LEDs
 PLAY and CUE, SYNC, headphone CUE, hot cue pads, beat loop and beat jump pads, mode buttons, pad FX pads

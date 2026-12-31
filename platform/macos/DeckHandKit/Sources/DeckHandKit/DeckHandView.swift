@@ -105,6 +105,8 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
 
   public func shutdown() {
     isPaused = true
+    removeMenuFromMenuBar()  // the menu drives the core that is about to go
+    hostMenu = nil
     if let core { dh_app_destroy(core) }
     core = nil
   }
@@ -123,6 +125,7 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
   private var inFrame = false  // a modal panel opened by the core (folder picker) can re-enter draw
 
   public func draw(in view: MTKView) {
+    keepMenuInMenuBar()
     guard !inFrame else { return }
     inFrame = true
     defer { inFrame = false }
@@ -135,6 +138,44 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     renderer.render(frame.pointee, drawable: drawable, pass: pass, size: size)
   }
 
+  // MARK: the host's menu
+  private var hostMenu: DeckHandMenu?
+  /// The "DeckHand" menu for this view's core (nil when the core did not start). Asking for it moves the row of
+  /// buttons at the top of DeckHand's window into the menu.
+  public var deckHandMenu: DeckHandMenu? {
+    if hostMenu == nil, let core { hostMenu = DeckHandMenu(core: core) }
+    return hostMenu
+  }
+  /// True: the "DeckHand" menu is kept in the application's menu bar, before the Window menu. It is put back when the
+  /// host rebuilds its menu bar (a SwiftUI application does), which is why this is checked on every frame. False takes
+  /// it out again. An embedding application gets it through DeckHandSession without doing anything.
+  public var keepsMenuInMenuBar = false {
+    didSet { if !keepsMenuInMenuBar { removeMenuFromMenuBar() } }
+  }
+  private var menuBarItem: NSMenuItem?
+  private func keepMenuInMenuBar() {
+    guard keepsMenuInMenuBar, let main = NSApp.mainMenu, let menu = deckHandMenu else { return }
+    if let item = menuBarItem, item.menu === main { return }
+    menuBarItem?.submenu = nil  // the old item went with a menu bar that was replaced
+    let item = menu.makeItem()
+    main.insertItem(item, at: max(1, main.items.count - 2))
+    menuBarItem = item
+  }
+  private func removeMenuFromMenuBar() {
+    if let item = menuBarItem, let main = item.menu { main.removeItem(item) }
+    menuBarItem?.submenu = nil
+    menuBarItem = nil
+  }
+  /// The same entries as plain values, for SwiftUI commands; `runMenuEntry` runs one.
+  public func menuEntries() -> [DeckHandMenuEntry] {
+    guard let core else { return [] }
+    dh_app_set_host_menu(core, true)
+    return DeckHandMenu.entries(core: core)
+  }
+  public func runMenuEntry(_ id: String) {
+    if let core { DeckHandMenu.run(id, core: core) }
+  }
+
   // MARK: pointer
   private func pointer(_ kind: dh_ptr_kind, _ event: NSEvent, clicks: Int) {
     guard let core else { return }
@@ -142,6 +183,11 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     dh_app_pointer(core, kind, 0, Float(p.x) * scale, Float(p.y) * scale, Int32(clicks))
   }
   public override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+  public override func rightMouseDown(with event: NSEvent) {
+    guard let core else { return }
+    let p = convert(event.locationInWindow, from: nil)
+    dh_app_context_click(core, Float(p.x) * scale, Float(p.y) * scale)
+  }
   public override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
   public override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
   public override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }

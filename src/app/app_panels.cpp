@@ -182,14 +182,16 @@ void App::open_panel(Panel p) {
   last_focus_ = nullptr;
   confirm_remove_ = false;
   switch (p) {
+    case Panel::AutoDj: autodj_refresh_advisers(); break;
     case Panel::Settings: {
+      ai_ui_.loaded = false;
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"library.analyse_on_add", "1"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
-                                                                          {"sync.allow_unencrypted_audio", "0"}})
+                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}})
         sv_[kv.first] = lib_->setting(kv.first, kv.second);
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
@@ -301,6 +303,7 @@ void App::commit_settings() {
       sv_[key] = v;
     }
   };
+  commit_ai_fields();
   numeric("api.port", f_port_);
   numeric("obs.port", f_obs_port_);
   text("obs.host", f_obs_host_, false);
@@ -351,6 +354,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Columns: m = {0, 0, std::min(400.0f, w - 24), std::min(496.0f, h - 24)}; title = T("browser.columns_title"); break;
     case Panel::Chain: m = {0, 0, std::min(780.0f, w - 24), std::min(600.0f, h - 24)}; title = T("chain.title"); break;
     case Panel::Trash: m = {0, 0, std::min(700.0f, w - 24), std::min(520.0f, h - 24)}; title = T("trash.title"); break;
+    case Panel::Pads: m = {0, 0, std::min(660.0f, w - 24), std::min(580.0f, h - 24)}; title = T("pads.title"); break;
     case Panel::Layouts: m = {0, 0, std::min(420.0f, w - 24), std::min(440.0f, h - 24)}; title = T("layouts.title"); break;
     case Panel::Locate: m = {0, 0, std::min(700.0f, w - 24), std::min(500.0f, h - 24)}; title = T("locate.title"); break;
     case Panel::Capture: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("capture.title"); break;
@@ -359,6 +363,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Shared: m = {0, 0, std::min(640.0f, w - 24), std::min(560.0f, h - 24)}; title = T("shared.title"); break;
     case Panel::Metadata: m = {0, 0, std::min(720.0f, w - 24), std::min(600.0f, h - 24)}; title = T("metadata.title"); break;
     case Panel::Video: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("video.title"); break;
+    case Panel::AutoDj: m = {0, 0, std::min(760.0f, w - 24), std::min(640.0f, h - 24)}; title = T("autodj.title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
     case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
@@ -407,6 +412,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Trash) draw_trash_panel(m);
   else if (panel_ == Panel::Chain) draw_chain_panel(m);
   else if (panel_ == Panel::Layouts) draw_layouts_panel(m);
+  else if (panel_ == Panel::Pads) draw_pads_panel(m);
   else if (panel_ == Panel::Locate) draw_locate_panel(m);
   else if (panel_ == Panel::Capture) draw_capture_panel(m);
   else if (panel_ == Panel::Smart) draw_smart_editor(m);
@@ -421,6 +427,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Shared) draw_shared_panel(m);
   else if (panel_ == Panel::Metadata) draw_metadata_panel(m);
   else if (panel_ == Panel::Video) draw_video_panel(m);
+  else if (panel_ == Panel::AutoDj) draw_autodj(m);
 }
 
 void App::draw_overlays() {
@@ -431,6 +438,7 @@ void App::draw_overlays() {
     panel_fresh_ = false;
   }
   draw_prep_badge();
+  draw_autodj_presence();
   if (panel_ == Panel::None) return;
   const float w = width_px_ / scale_, h = height_px_ / scale_;
   const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
@@ -544,7 +552,20 @@ void App::draw_settings(const Rect& m) {
   const ui::Theme& th = theme_;
   if (last_focus_ && last_focus_ != focus_) commit_settings();  // a field lost focus: save it
   last_focus_ = focus_;
-  const Rect body{m.x, m.y + 40, m.w, m.h - 48};
+  // The tabs, above the scrolling part: every section belongs to one of them.
+  static const char* const kTabs[] = {"settings.tab_general", "settings.tab_audio", "settings.tab_library", "settings.tab_controllers", "settings.tab_video", "settings.tab_ai"};
+  constexpr int kTabCount = 6;
+  {
+    const float tw = (m.w - 40 - 4 * static_cast<float>(kTabCount - 1)) / static_cast<float>(kTabCount);
+    for (int i = 0; i < kTabCount; ++i) {
+      if (ui_button({m.x + 20 + (tw + 4) * static_cast<float>(i), m.y + 40, tw, 24}, T(kTabs[i]), settings_tab_ == i) && settings_tab_ != i) {
+        commit_settings();  // a field being edited on the tab that is left
+        settings_tab_ = i;
+        panel_scroll_ = 0;
+      }
+    }
+  }
+  const Rect body{m.x, m.y + 72, m.w, m.h - 80};
   if (body.contains(ov_.x, ov_.y)) panel_scroll_ -= ov_.scroll;
   panel_scroll_ = std::clamp(panel_scroll_, 0.0f, std::max(0.0f, panel_content_h_ - body.h));
   dl_.push_clip(body.x, body.y, body.w, body.h);
@@ -552,6 +573,12 @@ void App::draw_settings(const Rect& m) {
   float y = body.y + 4 - panel_scroll_;
   const float line = 28;
 
+  if (settings_tab_ == 0) {
+  if (ui_toggle({x, y, rw, 24}, T(touch_ ? "settings.tips_touch" : "settings.tips"), tips_on_)) {  // mouseover tips
+    tips_on_ = !tips_on_;
+    lib_->set_setting("ui.tips", tips_on_ ? "1" : "0");
+  }
+  y += line + 6;
   ui_heading(x, y, T("settings.keys"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("keys.open"))) {
@@ -603,6 +630,8 @@ void App::draw_settings(const Rect& m) {
     y += line + 6;
   }
 
+  }
+  if (settings_tab_ == 1) {
   ui_heading(x, y, T("settings.audio"));
   y += 18;
   {
@@ -674,13 +703,17 @@ void App::draw_settings(const Rect& m) {
     dl_.text(x, y, skin_->fit(T("settings.track_storage_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
     y += 22;
   }
-  draw_microphone_section(x, y, rw);
-  draw_controller_section(x, y, rw);
-  draw_mixer_section(x, y, rw);
-  draw_metadata_section(x, y, rw);
-  draw_video_section(x, y, rw);
-  draw_sync_section(x, y, rw);
+  }
+  if (settings_tab_ == 1) draw_microphone_section(x, y, rw);
+  if (settings_tab_ == 3) draw_controller_section(x, y, rw);
+  if (settings_tab_ == 1) draw_mixer_section(x, y, rw);
+  if (settings_tab_ == 2) draw_metadata_section(x, y, rw);
+  if (settings_tab_ == 4) draw_video_section(x, y, rw);
+  if (settings_tab_ == 2) draw_sync_section(x, y, rw);
+  if (settings_tab_ == 2) draw_local_settings(x, y, rw);
+  if (settings_tab_ == 5) draw_ai_section(x, y, rw);
 
+  if (settings_tab_ == 2) {
   ui_heading(x, y, T("settings.library"));
   y += 18;
   {
@@ -702,6 +735,26 @@ void App::draw_settings(const Rect& m) {
       sv_["library.analyse_on_add"] = analyse_add ? "0" : "1";
       save_setting("library.analyse_on_add", sv_["library.analyse_on_add"]);
       if (!analyse_add && analyser_) analyser_->enqueue_unanalysed();  // switched on: catch up with what was added meanwhile
+    }
+    y += line;
+    const bool cue_in_order = sv_["cue.suggest_order"] != "rank";  // off: by usefulness (load, mix in, first drop, ...)
+    if (ui_toggle({x, y, rw, 24}, T("settings.cue_order"), cue_in_order)) {
+      sv_["cue.suggest_order"] = cue_in_order ? "rank" : "position";
+      save_setting("cue.suggest_order", sv_["cue.suggest_order"]);
+    }
+    y += line;
+    const bool stem_separate = sv_["stems.auto_separate"] == "1";
+    if (ui_toggle({x, y, rw, 24}, T("settings.stems_auto_separate"), stem_separate)) {
+      sv_["stems.auto_separate"] = stem_separate ? "0" : "1";
+      save_setting("stems.auto_separate", sv_["stems.auto_separate"]);
+      if (stem_separate) {
+        if (stems_) stems_->cancel_auto();  // switched off: take back what nobody asked for
+      } else {  // switched on: the tracks already on the decks too
+        std::vector<std::int64_t> ids;
+        for (int d = 0; d < kMaxDecks; ++d)
+          if (views_[d].loaded && views_[d].track_id > 0) ids.push_back(views_[d].track_id);
+        request_stems(*lib_, ids, false);
+      }
     }
     y += line;
     const bool stem_auto = sv_["stems.auto_attach"] != "0";
@@ -735,6 +788,8 @@ void App::draw_settings(const Rect& m) {
     y += line;
   }
 
+  }
+  if (settings_tab_ == 4) {
   ui_heading(x, y, T("settings.api"));
   y += 18;
   {
@@ -750,6 +805,8 @@ void App::draw_settings(const Rect& m) {
     y += 24;
   }
 
+  }
+  if (settings_tab_ == 0) {
   ui_heading(x, y, T("settings.plugin_windows"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("settings.plugin_windows_reset"), false)) {
@@ -760,6 +817,8 @@ void App::draw_settings(const Rect& m) {
   dl_.text(x, y, skin_->fit(T("settings.plugin_windows_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
   y += 24;
 
+  }
+  if (settings_tab_ == 4) {
   ui_heading(x, y, T("settings.streaming"));
   y += 18;
   {
@@ -785,6 +844,7 @@ void App::draw_settings(const Rect& m) {
     y += line;
     dl_.text(x, y, T("settings.next_start"), 11, th.dim);
     y += 24;
+  }
   }
   dl_.pop_clip();
   panel_content_h_ = y + panel_scroll_ - body.y + 8;

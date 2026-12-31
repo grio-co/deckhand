@@ -15,6 +15,11 @@ std::string user_agent() { return std::string("DeckHand/") + DH_METADATA_APP_VER
 
 bool enabled(Library& lib) { return lib.setting(kSettingEnabled, "0") == "1"; }
 void set_enabled(Library& lib, bool on) { lib.set_setting(kSettingEnabled, on ? "1" : "0"); }
+bool auto_enabled(Library& lib) { return enabled(lib) && lib.setting(kSettingAuto, "0") == "1"; }
+void set_auto_enabled(Library& lib, bool on) { lib.set_setting(kSettingAuto, on ? "1" : "0"); }
+bool acoustid_enabled(Library& lib) {
+  return enabled(lib) && lib.setting(kSettingAcoustId, "0") == "1" && !lib.setting(kSettingAcoustIdKey).empty();
+}
 
 const char* status_name(Status s) {
   switch (s) {
@@ -114,6 +119,95 @@ Service::Service(Library& lib, std::shared_ptr<Provider> provider) : lib_(lib), 
 
 bool Service::enabled() const { return metadata::enabled(lib_); }
 
+Lookup lookup(Provider& provider, const TrackQuery& q, const FillOptions& o, const std::atomic<bool>* cancel) {
+  Lookup l;
+  l.provider = provider.name();
+  if (q.title.empty() || q.artist.empty()) {
+    l.status = Status::Skipped;
+    l.message = "needs an artist and a title";
+    return l;
+  }
+  const SearchResult sr = provider.search(q, cancel);
+  if (!sr.ok) {
+    l.status = cancel && cancel->load() ? Status::Cancelled : Status::Error;
+    l.message = sr.error;
+    return l;
+  }
+  auto scored = score_candidates(q, sr.candidates, o.match);
+  if (scored.empty()) {
+    l.status = Status::NoMatch;
+    l.message = "no recording in the database matches closely enough";
+    return l;
+  }
+  l.confidence = scored.front().confidence;
+  l.matched = scored.front().c.artist + " - " + scored.front().c.title;
+  if (scored.front().confidence < o.match.min_confidence) {
+    l.status = Status::LowConfidence;
+    l.message = "best match is below the confidence threshold";
+    return l;
+  }
+  l.best = scored.front().c;
+  if (o.lookup_release && !l.best.release_id.empty()) {
+    std::string err;
+    if (!provider.detail(l.best, cancel, &err)) {
+      l.message = "release details unavailable: " + err;
+      l.partial = true;
+    }
+  }
+  l.status = Status::Ok;
+  return l;
+}
+
+namespace {
+// The name a track gets when its file has no title tag (App::add_track_file): the file name without its extension.
+std::string file_stem(const std::string& path) {
+  const auto slash = path.find_last_of("/\\");
+  const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+  const auto dot = name.find_last_of('.');
+  return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+}
+}  // namespace
+
+void Service::add_proposals(const TrackRow& row, const Lookup& l, const FillOptions& o, TrackProposals& tp) {
+  const std::set<std::string> edited = lib_.protected_fields(row.id);
+  const auto add = [&](const std::string& field, std::string proposed, bool info) {
+    if (proposed.empty()) return;
+    Proposal p;
+    p.track_id = row.id;
+    p.field = field;
+    p.proposed = std::move(proposed);
+    p.confidence = l.confidence;
+    p.source_url = l.best.source_url;
+    p.provider = l.provider;
+    p.info_only = info;
+    if (info) {
+      if (field == "label") p.current = label_of_track(lib_, row.id);
+      if (!p.current.empty() && same_text(p.current, p.proposed)) return;
+      tp.proposals.push_back(std::move(p));
+      return;
+    }
+    // A track named from its sound had no artist or title to begin with, so those two are what the lookup is for.
+    if (!o.fields.count(field) && !(l.identified && (field == "title" || field == "artist"))) return;
+    p.current = current_value(lib_, row, field);
+    if (p.current == p.proposed) return;
+    if (field != "year" && same_text(p.current, p.proposed)) return;
+    p.placeholder = l.identified && field == "title" && p.current == file_stem(row.path);
+    p.overwrites = !p.current.empty() && !p.placeholder;
+    p.edited_by_hand = edited.count(field) > 0;
+    if (p.overwrites && !o.overwrite_nonempty) return;
+    if (p.edited_by_hand && !o.overwrite_edited) return;
+    tp.proposals.push_back(std::move(p));
+  };
+  add("album", l.best.album, false);
+  add("year", l.best.year > 0 ? std::to_string(l.best.year) : std::string(), false);
+  add("genre", l.best.genres.empty() ? std::string() : title_case(l.best.genres.front()), false);
+  add("title", l.best.title, false);
+  add("artist", l.best.artist, false);
+  add("label", l.best.label, true);
+  add("isrc", l.best.isrc, true);
+  add("track_number", l.best.track_number > 0 ? std::to_string(l.best.track_number) : std::string(), true);
+}
+
 std::vector<TrackProposals> Service::propose(const std::vector<std::int64_t>& ids, const FillOptions& o, const ProgressFn& progress,
                                              const std::atomic<bool>* cancel) {
   std::vector<TrackProposals> out;
@@ -125,87 +219,74 @@ std::vector<TrackProposals> Service::propose(const std::vector<std::int64_t>& id
       tp.message = "metadata lookup is off (setting " + std::string(kSettingEnabled) + ")";
     } else if (cancel && cancel->load()) {
       tp.status = Status::Cancelled;
+    } else if (const auto row = lib_.track(ids[n]); !row) {
+      tp.status = Status::Skipped;
+      tp.message = "no such track";
     } else {
-      const auto row = lib_.track(ids[n]);
-      if (!row) {
-        tp.status = Status::Skipped;
-        tp.message = "no such track";
-      } else if (row->title.empty() || row->artist.empty()) {
-        tp.status = Status::Skipped;
-        tp.message = "needs an artist and a title";
-      }
-      if (row && tp.message.empty()) {
-        TrackQuery q;
-        q.artist = row->artist;
-        q.title = row->title;
-        q.album = row->album;
-        q.duration_ms = row->duration_ms;
-        const SearchResult sr = provider_->search(q, cancel);
-        if (!sr.ok) {
-          tp.status = cancel && cancel->load() ? Status::Cancelled : Status::Error;
-          tp.message = sr.error;
+      TrackQuery q;
+      q.artist = row->artist;
+      q.title = row->title;
+      q.album = row->album;
+      q.duration_ms = row->duration_ms;
+      Lookup l;
+      double sound = 1.0;
+      bool named = true;
+      if ((q.artist.empty() || q.title.empty()) && identifier_) {
+        TrackQuery heard;
+        std::string err;
+        named = identifier_->identify(row->path, heard, sound, &err, cancel);
+        if (named) {
+          q.artist = heard.artist;
+          q.title = heard.title;
+          if (q.duration_ms <= 0) q.duration_ms = heard.duration_ms;
         } else {
-          auto scored = score_candidates(q, sr.candidates, o.match);
-          if (scored.empty()) {
-            tp.status = Status::NoMatch;
-            tp.message = "no recording in the database matches closely enough";
-          } else if (scored.front().confidence < o.match.min_confidence) {
-            tp.status = Status::LowConfidence;
-            tp.confidence = scored.front().confidence;
-            tp.matched = scored.front().c.artist + " - " + scored.front().c.title;
-            tp.message = "best match is below the confidence threshold";
-          } else {
-            Scored best = scored.front();
-            if (o.lookup_release && !best.c.release_id.empty()) {
-              std::string err;
-              if (!provider_->detail(best.c, cancel, &err)) tp.message = "release details unavailable: " + err;
-            }
-            tp.status = Status::Ok;
-            tp.confidence = best.confidence;
-            tp.matched = best.c.artist + " - " + best.c.title;
-            const std::set<std::string> edited = lib_.protected_fields(row->id);
-            const auto add = [&](const std::string& field, std::string proposed, bool info) {
-              if (proposed.empty()) return;
-              Proposal p;
-              p.track_id = row->id;
-              p.field = field;
-              p.proposed = std::move(proposed);
-              p.confidence = best.confidence;
-              p.source_url = best.c.source_url;
-              p.provider = provider_->name();
-              p.info_only = info;
-              if (info) {
-                if (field == "label") p.current = label_of_track(lib_, row->id);
-                if (!p.current.empty() && same_text(p.current, p.proposed)) return;
-                tp.proposals.push_back(std::move(p));
-                return;
-              }
-              if (!o.fields.count(field)) return;
-              p.current = current_value(lib_, *row, field);
-              if (p.current == p.proposed) return;
-              if (field != "year" && same_text(p.current, p.proposed)) return;
-              p.overwrites = !p.current.empty();
-              p.edited_by_hand = edited.count(field) > 0;
-              if (p.overwrites && !o.overwrite_nonempty) return;
-              if (p.edited_by_hand && !o.overwrite_edited) return;
-              tp.proposals.push_back(std::move(p));
-            };
-            add("album", best.c.album, false);
-            add("year", best.c.year > 0 ? std::to_string(best.c.year) : std::string(), false);
-            add("genre", best.c.genres.empty() ? std::string() : title_case(best.c.genres.front()), false);
-            add("title", best.c.title, false);
-            add("artist", best.c.artist, false);
-            add("label", best.c.label, true);
-            add("isrc", best.c.isrc, true);
-            add("track_number", best.c.track_number > 0 ? std::to_string(best.c.track_number) : std::string(), true);
-          }
+          l.status = cancel && cancel->load() ? Status::Cancelled : err.empty() ? Status::NoMatch : Status::Error;
+          l.message = err.empty() ? "the sound of this file is not known" : err;
         }
       }
+      if (named) {
+        const bool identified = q.artist != row->artist || q.title != row->title;
+        l = lookup(*provider_, q, o, cancel);
+        l.identified = identified;
+        if (identified) l.confidence = std::min(l.confidence, sound);
+      }
+      tp.status = l.status;
+      tp.message = l.message;
+      tp.confidence = l.confidence;
+      tp.matched = l.matched;
+      tp.album = l.status == Status::Ok ? l.best.album : std::string();
+      if (l.status == Status::Ok) add_proposals(*row, l, o, tp);
     }
     out.push_back(std::move(tp));
     if (progress) progress(n + 1, ids.size());
   }
   return out;
+}
+
+TrackProposals Service::propose_from(std::int64_t track_id, const Lookup& known, const FillOptions& o) {
+  TrackProposals tp;
+  tp.track_id = track_id;
+  const auto row = lib_.track(track_id);
+  if (!row) {
+    tp.status = Status::Skipped;
+    tp.message = "no such track";
+    return tp;
+  }
+  tp.status = known.status;
+  tp.message = known.message;
+  tp.confidence = known.confidence;
+  tp.matched = known.matched;
+  if (known.status != Status::Ok) return tp;
+  // The lookup was made from the file's tags. When the track was renamed since, it is an answer to another question.
+  if (!known.identified && (title_similarity(row->title, known.best.title) < o.match.min_title ||
+                            artist_similarity(row->artist, known.best.artist) < o.match.min_artist)) {
+    tp.status = Status::NoMatch;
+    tp.message = "the stored lookup no longer fits this track";
+    return tp;
+  }
+  tp.album = known.best.album;
+  add_proposals(*row, known, o, tp);
+  return tp;
 }
 
 ApplyResult Service::apply(const std::vector<Proposal>& accepted, const ApplyOptions& o) {
@@ -244,7 +325,7 @@ ApplyResult Service::apply(const std::vector<Proposal>& accepted, const ApplyOpt
         skip(*p, "changed since the lookup");
         continue;
       }
-      if (!now.empty() && !o.allow_overwrite) {
+      if (!now.empty() && !o.allow_overwrite && !p->placeholder) {
         skip(*p, "would replace a value");
         continue;
       }

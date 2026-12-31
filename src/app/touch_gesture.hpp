@@ -1,7 +1,7 @@
 // Touch input (dh_config.touch) turned into the single-pointer input the UI reads, plus extra fingers for the skin's
 // controls. The first finger is the pointer. On a list (track browser, playlist tree, overlay) it is held back until it
 // is clear what it means: lifted = tap, moved up or down = scroll, moved sideways or held still = an ordinary press
-// (drag and drop). Two fingers on one list or waveform pinch to zoom and drag to scroll. Any other further finger
+// (drag and drop); held still and then lifted, it also asks for that row's menu (a right-click). Two fingers on one list or waveform pinch to zoom and drag to scroll. Any other further finger
 // drives a knob, fader or button of its own. Desktop shells never go through this.
 #pragma once
 #include <array>
@@ -28,7 +28,7 @@ class TouchGesture {
   // Events, in layout coordinates. `region` identifies the list or waveform under the finger (two fingers pinch only
   // when both are on the same one).
   void down(std::uint32_t id, float x, float y, int clicks, Area area, int region, double now) {
-    if (primary_ < 0 && mode_ == Mode::None) {
+    if (primary_ < 0 && (mode_ == Mode::None || mode_ == Mode::Menu)) {  // a new finger drops a menu not yet asked for
       primary_ = id;
       x_ = x0_ = x;
       y_ = y0_ = last_y_ = y;
@@ -36,7 +36,7 @@ class TouchGesture {
       area_ = area;
       region_ = region;
       t0_ = now;
-      ended_ = cancelled_ = false;
+      ended_ = cancelled_ = moved_ = false;
       mode_ = area == Area::List ? Mode::Pending : Mode::Press;
       return;
     }
@@ -121,10 +121,11 @@ class TouchGesture {
     }
   }
 
+  bool idle() const { return mode_ == Mode::None; }
   const std::array<Extra, kExtra>& extra() const { return extra_; }
 
  private:
-  enum class Mode { None, Pending, Press, Direct, Scroll, Pinch, Release };
+  enum class Mode { None, Pending, Press, Direct, Scroll, Pinch, Release, Menu };
 
   float distance() const { return std::hypot(x2_ - x_, y2_ - y_); }
   void finish() {
@@ -179,7 +180,18 @@ class TouchGesture {
       case Mode::Direct:
         raw.x = x_;
         raw.y = y_;
-        if (ended_) let_go(raw);
+        moved_ = moved_ || std::fabs(x_ - x0_) > kSlop || std::fabs(y_ - y0_) > kSlop;
+        if (ended_) {
+          const bool menu = area_ == Area::List && !moved_ && !cancelled_ && now - t0_ >= kHold;
+          let_go(raw);
+          if (menu) mode_ = Mode::Menu;  // the frame after the release
+        }
+        break;
+      case Mode::Menu:
+        raw.x = x0_;
+        raw.y = y0_;
+        raw.context = true;
+        finish();
         break;
       case Mode::Scroll:
         raw.x = x0_;
@@ -216,7 +228,7 @@ class TouchGesture {
   std::int64_t primary_ = -1, second_ = -1;
   float x_ = 0, y_ = 0, x0_ = 0, y0_ = 0, x2_ = 0, y2_ = 0, last_y_ = 0, dist_ = 0, cy_ = 0;
   double t0_ = 0;
-  bool ended_ = false, cancelled_ = false, lift_ = false, tap_release_ = false;
+  bool ended_ = false, cancelled_ = false, lift_ = false, tap_release_ = false, moved_ = false;
   std::array<Extra, kExtra> extra_{};
 };
 

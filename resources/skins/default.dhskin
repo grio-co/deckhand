@@ -60,7 +60,7 @@ template tog bind label on {
 }
 
 template topbar dummy {
-  row h=32 bg=panel radius=r pad=8,0 gap=6 {
+  row show="app.top_row" h=32 bg=panel radius=r pad=8,0 gap=6 {
     label text="@app.title" font=title color=text w=110
     spacer
     button bind="app.language" show="app.multi_language" font=small bg=panel2 border=line border_w=1 radius=r w=40 margin=0,3 {
@@ -76,11 +76,16 @@ template topbar dummy {
       state pressed { bg=press }
       state on { bg=accent color=bg }
     }
+    use btn bind="app.pad_mode" label="@app.pad_mode" w=84 on=accent
+    use btn bind="app.pads" label="@app.pads" w=84 on=accent
     button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r w=84 margin=0,3 {
       state hover { bg=hover }
       state pressed { bg=press }
     }
     button bind="app.shift" show="app.touch" text="@touch.shift" font=small bg=panel2 border=line border_w=1 radius=r w=52 margin=0,3 {
+      state on { bg=warn color=bg }
+    }
+    button bind="app.menu_mode" show="app.touch" text="@touch.menu" font=small bg=panel2 border=line border_w=1 radius=r w=52 margin=0,3 {
       state on { bg=warn color=bg }
     }
     use btn bind="app.sampler" label="@app.sampler" w=84 on=accent
@@ -401,6 +406,7 @@ template library vis {
         use tog bind="browser.trash" label="@browser.trash" on=accent
         use tog bind="browser.edit" label="@browser.edit" on=accent
         use tog bind="browser.add_to" label="@browser.add_to" on=accent
+        use tog bind="browser.stems" label="@browser.stems" on=accent
         button action="window.toggle:browser" show="app.multi_window" text="@browser.pop_out" text_on="@browser.dock" font=small bg=panel2 radius=r w=64 {
           state hover { bg=hover }
           state on { bg=accent color=bg }
@@ -605,13 +611,16 @@ template toolbar dummy {
       use tog bind="app.sampler" label="@app.sampler" on=accent
       use tog bind="app.learn" label="@app.learn" on=accent
       use tog bind="app.export" label="@app.export_usb" on=accent
+      use tog bind="app.pads" label="@app.pads" on=accent
     }
     row h=28 gap=3 {
       button bind="app.rec" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3 {
         state on { bg=bad color=bg }
       }
       use tog bind="app.layout" label="@app.layout_toggle" on=accent
+      use tog bind="app.pad_mode" label="@app.pad_mode" on=accent
       use tog bind="app.shift" label="@touch.shift" on=warn
+      use tog bind="app.menu_mode" label="@touch.menu" on=warn
       button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3
     }
   }

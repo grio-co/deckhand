@@ -123,6 +123,23 @@ void    dh_app_set_display(dh_app* app, float w_px, float h_px, float scale,
    pointer event. Shift gives fine control while dragging knobs and faders, and shift-click stops a sampler slot. */
 void    dh_app_modifiers(dh_app* app, uint32_t mods);
 void    dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x_px, float y_px, int clicks);
+/* The host's own menu (the macOS menu bar, a menu of the embedding application) in place of the row of buttons at the
+   top of the window. dh_app_set_host_menu(true) tells the core the host shows one: skins then leave that row out.
+   dh_app_menu lists the entries (returns how many there are; fills at most cap; the strings stay valid until the next
+   call), dh_app_menu_run runs one by its id. Main thread. */
+typedef struct {
+  const char* id;     /* pass to dh_app_menu_run */
+  const char* title;  /* in the active language */
+  bool checked;       /* its panel is open, recording runs, ... */
+  bool separator;     /* a separator line belongs before this entry */
+} dh_menu_entry;
+void     dh_app_set_host_menu(dh_app* app, bool shown);
+uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap);
+void     dh_app_menu_run(dh_app* app, const char* id);
+/* A right-click (secondary click) at a point of the main window: opens the menu of what is under it, if it has one. */
+void    dh_app_context_click(dh_app* app, float x_px, float y_px);
+/* Touch devices: a trackpad pointer moved to this point without a button. Tips show under it; fingers never show them. */
+void    dh_app_hover(dh_app* app, float x_px, float y_px);
 void    dh_app_scroll(dh_app* app, float x_px, float y_px, float dx_px, float dy_px);
 /* Trackpad pinch: the change in magnification since the last call (> 0 spreads). Zooms the waveform under the
    pointer. Shells whose system reports a pinch as Ctrl + wheel need not call it. */
@@ -209,6 +226,7 @@ const dh_frame* dh_app_window_frame(dh_app* app, uint32_t window);  /* NULL when
 const dh_frame* dh_app_end_frame(dh_app* app);                       /* only uploads / releases are set */
 
 void dh_app_window_pointer(dh_app* app, uint32_t window, dh_ptr_kind kind, uint32_t id, float x_px, float y_px, int clicks);
+void dh_app_window_context_click(dh_app* app, uint32_t window, float x_px, float y_px);
 void dh_app_window_scroll(dh_app* app, uint32_t window, float x_px, float y_px, float dx_px, float dy_px);
 void dh_app_window_zoom(dh_app* app, uint32_t window, float x_px, float y_px, float magnification);
 void dh_app_window_open_file(dh_app* app, uint32_t window, const char* path, float x_px, float y_px);

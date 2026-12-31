@@ -60,6 +60,7 @@ bind shift+z ui.nudge.1 -0.01 mode=repeat desc="Pitch bend down (nudge back)"
 bind shift+x ui.nudge.1 0.01 mode=repeat desc="Pitch bend up (nudge forward)"
 bind minus deck1.wave_zoom_out
 bind equals deck1.wave_zoom_in
+bind backslash deck1.wave_lock desc="Lock the scroll speed of the waveforms"
 
 # ---- deck 2
 bind 7 deck2.hotcue.1 mode=hold desc="Hot cue 1: set it, or jump to it while held"
@@ -245,6 +246,7 @@ bind mod+equals ui.rate_up
 bind mod+minus ui.rate_down
 bind mod+p ui.add_to_prepare
 bind mod+shift+p ui.add_to
+bind mod+shift+v ui.separate_stems desc="Separate the stems of the selected tracks"
 bind mod+i ui.edit_track
 bind mod+z ui.undo_edit context=browser
 
@@ -273,6 +275,7 @@ bind mod+shift+b ui.link.2.1 desc="Link the playhead of deck 2 to the playhead o
 # ---- suggestions and preparation
 bind f9 ui.suggestions desc="What goes well after the track on air"
 bind mod+shift+y ui.queue_suggestion desc="Play the top suggestion next"
+bind mod+alt+g ui.autodj desc="AutoDJ: generated playlists, unattended mixing and its log"
 bind f10 ui.prep desc="Preparation mode: two headphone players on decks 3 and 4"
 # ---- mixer
 bind mod+left mixer.crossfader 0 desc="Crossfader fully left"

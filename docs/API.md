@@ -166,7 +166,9 @@ transition starts `transition_beats` before the mix-out, on the nearest bar line
 
 Transitions: `crossfade` (equal power on the channel faders, bass swap halfway by the low EQ), `cut` (on the bar), `fade`
 (fade out, then the next fades in; used for tracks without a beat grid, timed in seconds), `echo_out` (the outgoing track is cut
-into an echo tail). The tempo of the incoming track starts at the outgoing tempo and ramps back to its own over the transition,
+into an echo tail), `filter` (the outgoing track's filter sweeps up while the next one comes in, its fader follows over the
+second half, and the filter is open again afterwards; a crossfade when that deck's filter is in use or the tracks are not
+synced). The tempo of the incoming track starts at the outgoing tempo and ramps back to its own over the transition,
 unless the gap is above `max_sync_gap_pct` (8 %): then it keeps its own tempo and `unsynced_type` (cut by default) is used.
 Length and type come from the outgoing track's entry override, the incoming track's entry override, then their own points, then
 the global settings. Automix drives the channel faders and sets the crossfader to the centre; the crossfader is left at the
@@ -176,9 +178,21 @@ jog, load) abandons the transition; `hands_off` carries on regardless.
 
 WebSocket `events` topic: `queue.changed` (`revision`, `size`), `automix.state`, `automix.transition_start` (`type`,
 `from_deck`, `to_deck`, `from_track`, `to_track`, `beats`, `synced`), `automix.transition_end`, `automix.entry_failed`
-(a track that cannot be loaded is skipped), `automix.override`, `automix.finished`. After a restart the queue is restored
+(a track that cannot be loaded is skipped), `automix.override`, `automix.finished`, `automix.action` (every control automix operates, as it does so: `control` such as
+`deck1.fader`, `deck2.eq_low`, `deck1.filter`, `deck2.play`, `deck1.fx4.on` or `mixer.crossfader`, `deck`, `value` (-1 for
+a play press) and `seconds`, the length of the move when it is a ramp). After a restart the queue is restored
 (an entry whose transition was scheduled but had not started is first again) and automix waits for `start`; `resume_available`
 says it was running.
+
+AutoDJ sits on top of automix and is driven through the controls `automix.autodj` (0 stop, 1 start, no value = toggle),
+`automix.autodj_start`, `automix.autodj_stop` and `automix.autodj_generate`. It builds a playlist from the stored analysis
+(tempo, key, energy, rating; an energy curve over the length asked for), stores it as an ordinary playlist in the folder
+"AutoDJ", feeds the play queue one track ahead and chooses the type and length of every transition from the two tracks
+(tempo gap, key match, energy at the join), unless the track or the entry sets its own. With AI switched on in the
+settings, the agent chosen for the deck the next track goes to may pick that track from the best candidates and the
+transition from the same list; a slow, failed or invalid answer leaves the choice to the built-in rules. API keys of AI
+services are kept in the system keychain only: no endpoint reads, writes or returns them, and the settings under `ai.`
+and `autodj.` are never synced between machines.
 
 ## Step sequencer and slicing
 
@@ -275,7 +289,7 @@ The engine's raw input tap feeds a recording; see docs/CAPTURE.md. All routes an
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /v1/mixer/laws`, `PUT /v1/mixer/laws` | `read`, `control` | The mixer laws (settings keys `mixer.*`): `fader_law` (0 audio taper, 1 linear, 2 dB-linear), `fader_range_db`, `crossfader_law` (0 standard, 1 constant power, 2 linear, 3 sharp cut), `crossfader_cut_in`, `eq_kill_db`, `eq_boost_db`, `eq_low_hz`, `eq_high_hz`, `trim_max_db`, `trim_cut_db`. GET also gives `ranges`. PUT takes any subset, `reset: true` restores the defaults, a value out of range is refused (400). Sent to the engine (`Op::MixerSetting`, replayed after an engine restart) and to automix at once. Changing the EQ depth or the crossovers while a band is cut can click |
-| `GET /v1/metadata`, `PUT /v1/metadata` | `read`, `admin` | Status and proposals; `{"enabled": true}` is the opt-in (off by default; docs/METADATA.md says what is sent). 404 when the host has none |
+| `GET /v1/metadata`, `PUT /v1/metadata` | `read`, `admin` | Status and proposals; `{"enabled": true}` is the opt-in (off by default; docs/METADATA.md says what is sent). `"auto"` (automatic fill of tracks from watched folders), `"acoustid"` (naming tracks by their sound) and `"acoustid_key"` are further opt-ins, each optional in the body; the status also has `acoustid_key_set`, `auto_waiting` and `auto_filled`. 404 when the host has none |
 | `POST /v1/metadata/lookup` | `library:write` | `{"ids": [..], "overwrite": false, "min_confidence": 0.8}`: 202, runs on a worker thread (one request per second), poll `GET /v1/metadata`. 403 while the opt-in is off, 409 while a lookup runs. Nothing is written to the library |
 | `POST /v1/metadata/cancel`, `POST /v1/metadata/review` | `library:write` | Stop the lookup; `{"accepted": true, "track_id": 12, "field": "album"}` (or without track to take all) |
 | `POST /v1/metadata/apply`, `POST /v1/metadata/undo` | `library:write` | Apply the accepted proposals as one journal batch (source `metadata`, shown by `GET /v1/library/edits`); undo the last batch |

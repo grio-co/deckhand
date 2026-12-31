@@ -1,16 +1,87 @@
 #include "deckhand/app/metadata_job.hpp"
 
 #include <algorithm>
+#include <chrono>
+
+#include "deckhand/metadata/tagger.hpp"
 
 namespace deckhand {
 
+namespace {
+
+constexpr std::size_t kAutoSlice = 2;  // tracks per slice of the automatic fill: the library connection is free again in between
+
+MetadataJob::Track track_of(Library& lib, const metadata::TrackProposals& tp) {
+  MetadataJob::Track t;
+  t.track_id = tp.track_id;
+  t.status = tp.status;
+  t.message = tp.message;
+  t.matched = tp.matched;
+  t.confidence = tp.confidence;
+  if (const auto row = lib.track(tp.track_id)) t.label = row->artist + " - " + row->title;
+  for (const auto& p : tp.proposals) {
+    MetadataJob::Row r;
+    r.p = p;
+    r.accepted = !p.info_only && !p.overwrites;  // a change of an existing value is never accepted by default
+    t.rows.push_back(std::move(r));
+  }
+  return t;
+}
+
+// The answer the background tagger stored for this track's file, when the file is still the one it looked up; else a lookup.
+metadata::TrackProposals propose_one(metadata::Service& svc, const metadata::ResultStore& store, Library& lib, std::int64_t id,
+                                     const metadata::FillOptions& o, const std::atomic<bool>* cancel) {
+  if (const auto row = lib.track(id))
+    if (const metadata::StoredLookup* s = store.find(row->path)) {
+      const metadata::Status st = s->lookup.status;
+      metadata::FileInfo f;
+      if ((st == metadata::Status::Ok || st == metadata::Status::NoMatch || st == metadata::Status::LowConfidence) &&
+          metadata::file_info(row->path, f) && f.size == s->size && f.mtime == s->mtime)
+        return svc.propose_from(id, s->lookup, o);
+    }
+  return svc.propose({id}, o, {}, cancel).front();
+}
+
+}  // namespace
+
 MetadataJob::MetadataJob(const std::string& db_path, std::shared_ptr<metadata::Transport> t, std::shared_ptr<metadata::Clock> c,
                          metadata::RatePolicy rate)
-    : db_path_(db_path), transport_(std::move(t)), clock_(std::move(c)), rate_(rate), lib_(new Library(db_path)) {}
+    : db_path_(db_path), transport_(std::move(t)), clock_(std::move(c)), rate_(rate), lib_(new Library(db_path)) {
+  std::lock_guard<std::mutex> lock(lib_m_);
+  read_flags();
+}
 
 MetadataJob::~MetadataJob() {
+  quit_ = true;
   cancel_ = true;
   if (worker_.joinable()) worker_.join();
+}
+
+void MetadataJob::read_flags() {
+  auto_on_ = metadata::auto_enabled(*lib_);
+  acoustid_on_ = lib_->setting(metadata::kSettingAcoustId, "0") == "1";
+  acoustid_key_ = !lib_->setting(metadata::kSettingAcoustIdKey).empty();
+}
+
+metadata::Service MetadataJob::service() {
+  std::shared_ptr<metadata::Transport> t = transport_ ? transport_ : metadata::make_https_transport();
+  std::shared_ptr<metadata::Clock> c = clock_ ? clock_ : metadata::system_clock();
+  if (!provider_)
+    provider_ = std::make_shared<metadata::MusicBrainz>(std::make_shared<metadata::RateLimitedClient>(t, c, metadata::user_agent(), rate_));
+  metadata::Service svc(*lib_, provider_);
+  if (metadata::acoustid_enabled(*lib_)) {
+    const std::string helper = fpcalc_.empty() ? metadata::find_fpcalc() : fpcalc_;
+    if (!helper.empty()) {
+      if (!sound_http_) {
+        metadata::RatePolicy sound = rate_;
+        sound.min_interval_ms = std::min<std::int64_t>(rate_.min_interval_ms, 350);  // the sound database allows three requests a second
+        sound_http_ = std::make_shared<metadata::RateLimitedClient>(t, c, metadata::user_agent(), sound);
+      }
+      svc.set_identifier(metadata::make_acoustid_identifier(
+          std::make_shared<metadata::AcoustId>(sound_http_, lib_->setting(metadata::kSettingAcoustIdKey)), helper));
+    }
+  }
+  return svc;
 }
 
 bool MetadataJob::enabled() {
@@ -19,13 +90,60 @@ bool MetadataJob::enabled() {
 }
 
 void MetadataJob::set_enabled(bool on) {
-  if (!on) cancel();
+  if (!on) {
+    cancel();
+    std::lock_guard<std::mutex> lock(m_);
+    auto_queue_.clear();
+  }
   std::lock_guard<std::mutex> lock(lib_m_);
   metadata::set_enabled(*lib_, on);
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_auto_enabled(bool on) {
+  if (!on) {
+    std::lock_guard<std::mutex> lock(m_);
+    auto_queue_.clear();
+  }
+  std::lock_guard<std::mutex> lock(lib_m_);
+  metadata::set_auto_enabled(*lib_, on);
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_acoustid_enabled(bool on) {
+  std::lock_guard<std::mutex> lock(lib_m_);
+  lib_->set_setting(metadata::kSettingAcoustId, on ? "1" : "0");
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_acoustid_key(const std::string& key) {
+  std::lock_guard<std::mutex> lock(lib_m_);
+  lib_->set_setting(metadata::kSettingAcoustIdKey, key);
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_tagger_dir(const std::string& dir) {
+  std::lock_guard<std::mutex> lock(m_);
+  tagger_dir_ = dir;
+}
+
+void MetadataJob::spawn_locked() {
+  if (worker_.joinable()) worker_.join();  // it has left work(): its last act was to clear working_ under m_
+  working_ = true;
+  worker_ = std::thread([this] { work(); });
 }
 
 bool MetadataJob::start(const std::vector<std::int64_t>& ids, const metadata::FillOptions& o, std::string& error) {
-  if (!enabled()) {
+  bool on = true;  // the connection is busy only while a lookup runs, and none runs while the lookup is off
+  if (lib_m_.try_lock()) {
+    on = metadata::enabled(*lib_);
+    lib_m_.unlock();
+  }
+  if (!on) {
     error = "metadata lookup is off: enable it in the settings first (it sends artist and title of the selected tracks to MusicBrainz)";
     return false;
   }
@@ -33,58 +151,135 @@ bool MetadataJob::start(const std::vector<std::int64_t>& ids, const metadata::Fi
     error = "no tracks to look up";
     return false;
   }
+  std::lock_guard<std::mutex> lock(m_);
   if (running_) {
     error = "a lookup is already running";
     return false;
   }
-  if (worker_.joinable()) worker_.join();
-  {
-    std::lock_guard<std::mutex> lock(m_);
-    tracks_.clear();
-    done_ = 0;
-    total_ = ids.size();
-    note_.clear();
-  }
+  tracks_.clear();
+  done_ = 0;
+  total_ = ids.size();
+  note_.clear();
   cancel_ = false;
   running_ = true;
-  worker_ = std::thread([this, ids, o] { run(ids, o); });
+  request_ = Request{ids, o};
+  if (!working_) spawn_locked();
   return true;
 }
 
-void MetadataJob::run(std::vector<std::int64_t> ids, metadata::FillOptions o) {
-  std::vector<metadata::TrackProposals> out;
-  {
-    // One connection for the whole lookup; apply() and undo() wait for it (the lookup is the only long part and can be cancelled).
-    std::lock_guard<std::mutex> lock(lib_m_);
-    metadata::Service svc = transport_ || clock_ ? metadata::Service(*lib_, transport_, clock_, rate_) : metadata::Service(*lib_);
-    out = svc.propose(ids, o, [this](std::size_t d, std::size_t t) {
-      std::lock_guard<std::mutex> l(m_);
-      done_ = d;
-      total_ = t;
-    }, &cancel_);
-    std::vector<Track> tracks;
-    for (const auto& tp : out) {
-      Track t;
-      t.track_id = tp.track_id;
-      t.status = tp.status;
-      t.message = tp.message;
-      t.matched = tp.matched;
-      t.confidence = tp.confidence;
-      if (const auto row = lib_->track(tp.track_id)) t.label = row->artist + " - " + row->title;
-      for (const auto& p : tp.proposals) {
-        Row r;
-        r.p = p;
-        r.accepted = !p.info_only && !p.overwrites;  // a change of an existing value is never accepted by default
-        t.rows.push_back(std::move(r));
+void MetadataJob::enqueue_auto(const std::vector<std::int64_t>& ids) {
+  if (ids.empty() || quit_) return;
+  std::lock_guard<std::mutex> lock(m_);
+  auto_queue_.insert(auto_queue_.end(), ids.begin(), ids.end());
+  if (!working_) spawn_locked();
+}
+
+// The worker: a lookup the user asked for first, else a slice of the automatic fill, until there is neither.
+void MetadataJob::work() {
+  for (;;) {
+    std::optional<Request> req;
+    std::vector<std::int64_t> slice;
+    {
+      std::lock_guard<std::mutex> lock(m_);
+      if (quit_) {
+        request_.reset();
+        auto_queue_.clear();
       }
-      tracks.push_back(std::move(t));
+      if (request_) {
+        req = std::move(request_);
+        request_.reset();
+      } else if (!auto_queue_.empty()) {
+        const std::size_t n = std::min(kAutoSlice, auto_queue_.size());
+        slice.assign(auto_queue_.begin(), auto_queue_.begin() + static_cast<std::ptrdiff_t>(n));
+        auto_queue_.erase(auto_queue_.begin(), auto_queue_.begin() + static_cast<std::ptrdiff_t>(n));
+      } else {
+        running_ = false;
+        working_ = false;
+        return;
+      }
     }
-    std::lock_guard<std::mutex> l(m_);
-    tracks_ = std::move(tracks);
-    done_ = ids.size();
-    note_ = cancel_ ? "cancelled" : "";
+    if (req) {
+      run(std::move(req->ids), req->o);
+      running_ = false;
+    } else {
+      auto_slice(slice);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));  // let whoever waits for the connection (a switch, Apply) in
+    }
   }
-  running_ = false;
+}
+
+void MetadataJob::run(std::vector<std::int64_t> ids, metadata::FillOptions o) {
+  std::string dir;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    dir = tagger_dir_;
+  }
+  // One connection for the whole lookup; apply() and undo() wait for it (the lookup is the only long part and can be cancelled).
+  std::lock_guard<std::mutex> lock(lib_m_);
+  metadata::Service svc = service();
+  metadata::ResultStore store(dir.empty() ? std::string() : dir + "/results.json");
+  store.load();
+  std::vector<Track> tracks;
+  for (std::size_t n = 0; n < ids.size(); ++n) {
+    tracks.push_back(track_of(*lib_, propose_one(svc, store, *lib_, ids[n], o, &cancel_)));
+    std::lock_guard<std::mutex> l(m_);
+    done_ = n + 1;
+    total_ = ids.size();
+  }
+  std::lock_guard<std::mutex> l(m_);
+  tracks_ = std::move(tracks);
+  done_ = ids.size();
+  note_ = cancel_ ? "cancelled" : "";
+}
+
+void MetadataJob::auto_slice(const std::vector<std::int64_t>& ids) {
+  std::string dir;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    dir = tagger_dir_;
+  }
+  std::vector<Track> review;
+  metadata::ApplyResult applied;
+  {
+    std::lock_guard<std::mutex> lock(lib_m_);
+    read_flags();
+    if (!auto_on_) {  // switched off since they were queued: nothing is sent
+      std::lock_guard<std::mutex> l(m_);
+      auto_queue_.clear();
+      return;
+    }
+    metadata::Service svc = service();
+    metadata::ResultStore store(dir.empty() ? std::string() : dir + "/results.json");
+    store.load();
+    std::vector<metadata::Proposal> sure;
+    for (const std::int64_t id : ids) {
+      if (quit_) break;
+      const metadata::TrackProposals tp = propose_one(svc, store, *lib_, id, {}, &quit_);
+      if (tp.status != metadata::Status::Ok) continue;
+      // Sure of the recording is not sure of the release: a track that already names another album keeps its fields until
+      // the user has looked (the year, genre and label on offer belong to that other release).
+      const auto row = lib_->track(id);
+      const bool same_release = !row || row->album.empty() || tp.album.empty() ||
+                                metadata::title_similarity(row->album, tp.album) >= metadata::kAutoApplySameAlbum;
+      if (tp.confidence >= metadata::kAutoApplyConfidence && same_release) {
+        for (const auto& p : tp.proposals)
+          if (!p.info_only && !p.overwrites) sure.push_back(p);
+      } else if (!tp.proposals.empty()) {
+        review.push_back(track_of(*lib_, tp));
+      }
+    }
+    if (!sure.empty()) applied = svc.apply(sure);
+  }
+  std::lock_guard<std::mutex> l(m_);
+  for (Track& t : review) {
+    tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(), [&](const Track& x) { return x.track_id == t.track_id; }), tracks_.end());
+    tracks_.push_back(std::move(t));
+  }
+  if (applied.applied > 0) {
+    last_batch_ = applied.batch_id;
+    auto_filled_ += static_cast<std::size_t>(applied.applied);
+    ++changes_;
+  }
 }
 
 void MetadataJob::cancel() { cancel_ = true; }
@@ -104,16 +299,23 @@ MetadataJob::Status MetadataJob::status() {
     s.total = total_;
     s.last_batch = last_batch_;
     s.note = note_;
+    s.auto_waiting = auto_queue_.size();
+    s.auto_filled = auto_filled_;
     for (const Track& t : tracks_)
       for (const Row& r : t.rows) s.proposals += r.p.info_only ? 0 : 1;
   }
   // The setting is read without blocking on a running lookup: the panel calls this every frame.
   if (lib_m_.try_lock()) {
     s.enabled = metadata::enabled(*lib_);
+    read_flags();
     lib_m_.unlock();
   } else {
     s.enabled = true;  // a lookup is running, so it was on
   }
+  s.auto_on = auto_on_;
+  s.acoustid_on = acoustid_on_;
+  s.acoustid_key = acoustid_key_;
+  s.changes = changes_;
   return s;
 }
 

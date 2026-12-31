@@ -24,7 +24,7 @@ namespace deckhand {
 
 // Global automix settings (library settings `automix.*` and `queue.endless*`).
 struct AutomixSettings {
-  std::string transition_type = "crossfade";  // crossfade | cut | fade | echo_out
+  std::string transition_type = "crossfade";  // crossfade | cut | fade | echo_out | filter
   std::string unsynced_type = "cut";          // used when the tempo gap is too big to sync, or a track has no beat grid
   double transition_beats = 16;               // default transition length
   double mix_out_bars = 16;                   // default mix-out: this many bars before the last audible sound
@@ -99,7 +99,7 @@ struct AutomixStatus {
 };
 
 struct AutomixEvent {
-  std::string type;  // queue.changed | automix.state | automix.transition_start | automix.transition_end | automix.entry_failed | automix.finished
+  std::string type;  // queue.changed | automix.state | automix.action | automix.transition_start | automix.transition_end | automix.entry_failed | automix.finished
   std::map<std::string, std::string> text;
   std::map<std::string, double> num;
 };
@@ -153,6 +153,12 @@ class AutomixService {
   void resume();
   bool skip();                      // start the next transition now (on the next bar)
   void set_listener(std::function<void(const AutomixEvent&)> cb);
+  // A second listener that gets the same events (the API holds the first). The application uses it to light the on-screen
+  // controls automix operates ("automix.action": control, deck, value, seconds) and to keep the action log.
+  void set_monitor(std::function<void(const AutomixEvent&)> cb);
+  // How to mix into queue entry `entry_id` (AutoDJ's choice): type as in AutomixSettings, beats 0 = the default length. It
+  // applies only where neither of the two tracks nor their queue entries set a type or length. entry_id 0 clears it.
+  void set_transition_hint(std::int64_t entry_id, const std::string& type, double beats);
   // The engine's mixer laws (Op::MixerSetting values), so a transition's ideal fader curve is judged against the right law.
   // Call whenever the settings change; the defaults match an engine that was never configured.
   void set_mixer_laws(const mixer::Settings& laws);
