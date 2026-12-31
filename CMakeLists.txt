@@ -659,6 +659,10 @@ if(TARGET test_controller_panel)
   target_link_libraries(test_controller_panel dh_app)
   target_include_directories(test_controller_panel PRIVATE src/app)
 endif()
+# It decodes and exports a path with non-Latin characters: on Windows that needs the UTF-8 manifest the programs ship with.
+if(WIN32 AND TARGET test_decode_robust)
+  target_sources(test_decode_robust PRIVATE ${DH_CONSOLE_RC})
+endif()
 # The keymap test checks the shipped shortcuts against the application's control table, which lives in dh_app.
 if(TARGET test_seq_app)
   target_link_libraries(test_seq_app dh_app)
