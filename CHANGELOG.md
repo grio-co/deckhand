@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure
   for the reason). A track that is on a deck goes first and is separated even while a deck plays; the others wait until
   playback stops. Until now only the REST API could start a separation. The fourth stem is now labelled INST.
+- Scrolling waveforms: a scroll-speed lock. Locked, every deck's waveform has the same zoom and passes at the same
+  speed on screen (a deck playing faster shows that much more of its track), so matched beats line up. A padlock beside
+  the zoom buttons, the backslash key (`deckN.wave_lock`) and a right-click on the waveform switch it; the right-click
+  menu also puts one deck's zoom on every deck and resets the zoom.
+- Right-clicks reach the core (`dh_app_context_click`, `dh_app_window_context_click`); the macOS shell sends them.
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
   picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at

@@ -315,6 +315,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   }
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
   void pointer(dh_ptr_kind kind, float x, float y, int clicks);
+  void context_click(float x, float y);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
   void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
@@ -348,6 +349,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   const dh_frame* window_frame(std::uint32_t id);
   const dh_frame* end_frame();
   void window_pointer(std::uint32_t id, dh_ptr_kind kind, float x, float y, int clicks);
+  void window_context_click(std::uint32_t id, float x, float y);
   void window_scroll(std::uint32_t id, float dy);
   void window_pinch(std::uint32_t id, float magnification);
   void window_open_file(std::uint32_t id, const std::string& path, float x, float y);
@@ -560,6 +562,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- waveform previews in the track list (app_preview_col.cpp)
   struct RowWave {
     std::vector<std::uint8_t> lmh;  // Library::overview
+    float floor[3] = {0, 0, 0};     // each band's quiet level (0..255), for drawing
     std::vector<Cue> cues;
     double fetched = 0;
   };
@@ -693,6 +696,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void open_cue_editor(int deck, int slot, int mem_index);
   void apply_cue_editor(bool remove);
   void set_wave_zoom(int deck, double seconds);
+  // The scroll-speed lock: every deck's scrolling waveform has the same zoom and passes at the same speed on screen.
+  void set_wave_lock(bool on, int from_deck);
+  double wave_window(int deck, double tempo) const;  // seconds of track the scrolling waveform shows
+  void wave_menu_input();  // the waveform's right-click menu: takes the click that picks an entry or closes it
+  void draw_wave_menu();
+  static constexpr float kWaveMenuW = 250;
   void load_prep_settings();
   // Marker under the pointer on a zoomed waveform, for dragging and double-click editing: kind 1 hot cue, 2 memory cue, 3 main cue.
   struct CueHit {
@@ -1104,6 +1113,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // ---- track preparation state
   std::atomic<bool> grid_edit_[kMaxDecks] = {};
   double wave_zoom_[kMaxDecks] = {6.0, 6.0, 6.0, 6.0};       // seconds visible in the scrolling waveform
+  std::atomic<bool> wave_lock_{false};                       // setting ui.wave_lock
+  int wave_menu_deck_ = -1;                                  // the deck whose waveform menu is open, or -1 (UI thread)
+  std::uint32_t wave_menu_win_ = 0;                          // the window it is open in (0 = the main window)
+  float wave_menu_x_ = 0, wave_menu_y_ = 0;
   std::vector<gridedit::Grid> grid_undo_[kMaxDecks];         // state_mutex_
   std::vector<double> tap_times_[kMaxDecks];                 // state_mutex_
   struct CueDrag {

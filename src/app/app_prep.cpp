@@ -44,11 +44,38 @@ void App::load_prep_settings() {
     const double z = std::atof(lib_->setting("ui.wave_zoom." + std::to_string(i + 1), "6").c_str());
     if (z >= kMinZoom && z <= kMaxZoom) wave_zoom_[i] = z;
   }
+  wave_lock_ = lib_->setting("ui.wave_lock", "0") == "1";
+}
+
+// Locked, a waveform shows a stretch of real time: a deck playing faster shows that much more of its track, so every
+// deck's waveform passes at the same speed and matched beats stay the same distance apart.
+double App::wave_window(int deck, double tempo) const {
+  if (deck < 0 || deck >= kMaxDecks) return 6.0;
+  return wave_lock_ ? wave_zoom_[deck] * std::clamp(1.0 + tempo, 0.25, 4.0) : wave_zoom_[deck];
+}
+
+// Switching the lock on gives every deck the zoom of `from_deck`.
+void App::set_wave_lock(bool on, int from_deck) {
+  wave_lock_ = on;
+  lib_->set_setting("ui.wave_lock", on ? "1" : "0");
+  if (on && from_deck >= 0 && from_deck < kMaxDecks) {
+    const double z = wave_zoom_[from_deck];
+    for (int i = 0; i < kMaxDecks; ++i) wave_zoom_[i] = z;  // set_wave_zoom below stores them
+    set_wave_zoom(from_deck, z);
+  }
+  set_status(T(on ? "wave.lock_on" : "wave.lock_off"));
 }
 
 void App::set_wave_zoom(int deck, double seconds) {
   if (deck < 0 || deck >= kMaxDecks) return;
   seconds = std::clamp(seconds, kMinZoom, kMaxZoom);
+  if (wave_lock_) {  // locked: one zoom for every deck
+    for (int i = 0; i < kMaxDecks; ++i) {
+      wave_zoom_[i] = seconds;
+      lib_->set_setting("ui.wave_zoom." + std::to_string(i + 1), fmt("%.3f", seconds));
+    }
+    return;
+  }
   if (std::fabs(seconds - wave_zoom_[deck]) < 1e-9) return;
   wave_zoom_[deck] = seconds;
   lib_->set_setting("ui.wave_zoom." + std::to_string(deck + 1), fmt("%.3f", seconds));
@@ -140,6 +167,10 @@ bool App::prep(int deck, const std::string& action, const PrepArgs& a, std::stri
   if (action == "wave.zoom_in" || action == "wave.zoom_out" || action == "wave.zoom") {
     const double cur = wave_zoom_[deck];
     set_wave_zoom(deck, action == "wave.zoom" ? (a.has_value ? a.value : 6.0) : action == "wave.zoom_in" ? cur / 1.5 : cur * 1.5);
+    return true;
+  }
+  if (action == "wave.lock") {
+    set_wave_lock(a.has_value ? a.value != 0 : !wave_lock_.load(), deck);
     return true;
   }
   error = "unknown action";

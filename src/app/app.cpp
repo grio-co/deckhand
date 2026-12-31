@@ -1322,6 +1322,12 @@ void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
   }
 }
 
+void App::context_click(float x, float y) {
+  raw_.x = x / (scale_ * fit_);
+  raw_.y = y / (scale_ * fit_);
+  raw_.context = true;
+}
+
 void App::apply_tree_selection() {  // browse_mutex_ held
   if (tree_sel_ < 0 || tree_sel_ >= static_cast<int>(tree_.size())) return;
   const TreeItem& item = tree_[static_cast<std::size_t>(tree_sel_)];
@@ -1730,16 +1736,18 @@ const dh_frame* App::frame() {
     in_.magnify = 0;
   }
   any_down_ = raw_.down;
+  wave_menu_input();
 
   if (docked) compose_single();
   else if (skin_ && skin_->loaded() && !legacy_) draw_skin_ui();
   else draw_legacy();
+  draw_wave_menu();
   const float saved_scale = scale_;
   scale_ = eff;  // the overlays and the pointer bookkeeping below work in the same units the layout does
   draw_overlays();
   scale_ = saved_scale;
 
-  raw_.pressed = raw_.released = false;
+  raw_.pressed = raw_.released = raw_.context = false;
   raw_.clicks = 0;
   raw_.scroll = 0;
   raw_.magnify = 0;
@@ -1856,6 +1864,7 @@ void dh_app_modifiers(dh_app* app, uint32_t mods) { app->app.set_modifiers(mods)
 void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
   app->app.pointer(kind, x, y, clicks);
 }
+void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
 void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
 void dh_app_zoom(dh_app* app, float, float, float magnification) { app->app.pinch(magnification); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }
@@ -1881,6 +1890,7 @@ const dh_frame* dh_app_end_frame(dh_app* app) { return app->app.end_frame(); }
 void dh_app_window_pointer(dh_app* app, uint32_t window, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
   app->app.window_pointer(window, kind, x, y, clicks);
 }
+void dh_app_window_context_click(dh_app* app, uint32_t window, float x, float y) { app->app.window_context_click(window, x, y); }
 void dh_app_window_scroll(dh_app* app, uint32_t window, float, float, float, float dy) { app->app.window_scroll(window, dy); }
 void dh_app_window_zoom(dh_app* app, uint32_t window, float, float, float magnification) {
   app->app.window_pinch(window, magnification);

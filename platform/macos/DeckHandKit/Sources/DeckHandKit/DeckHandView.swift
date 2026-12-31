@@ -142,6 +142,11 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     dh_app_pointer(core, kind, 0, Float(p.x) * scale, Float(p.y) * scale, Int32(clicks))
   }
   public override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+  public override func rightMouseDown(with event: NSEvent) {
+    guard let core else { return }
+    let p = convert(event.locationInWindow, from: nil)
+    dh_app_context_click(core, Float(p.x) * scale, Float(p.y) * scale)
+  }
   public override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
   public override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
   public override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }

@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
     for (const char* must : {"ui.load.1", "ui.load.2", "ui.load.3", "ui.load.4", "ui.browse_up", "ui.browse_down", "ui.browse_page_down", "ui.focus_search",
                              "ui.playlist_next", "ui.playlist_prev", "ui.preview_toggle", "ui.preview_seek", "ui.add_to_prepare", "ui.rate", "ui.settings",
                              "ui.shortcuts", "ui.undo_edit", "deck1.play", "deck2.play", "deck1.cue", "deck2.cue", "deck1.sync", "deck1.loop_in",
-                             "deck1.loop_out", "deck1.loop_scale", "deck1.beatjump", "deck1.tempo", "deck1.wave_zoom_in", "deck2.hotcue.8",
+                             "deck1.loop_out", "deck1.loop_scale", "deck1.beatjump", "deck1.tempo", "deck1.wave_zoom_in", "deck1.wave_lock", "deck2.hotcue.8",
                              "deck1.hotcue_clear.8", "deck1.cue_set", "deck1.memory_cue_set", "ui.nudge.1", "ui.nudge.2"}) {
       bool found = false;
       for (const KeyBinding& b : shipped.bindings()) found = found || b.action.control == must;

@@ -119,6 +119,8 @@ void    dh_app_set_display(dh_app* app, float w_px, float h_px, float scale,
    pointer event. Shift gives fine control while dragging knobs and faders, and shift-click stops a sampler slot. */
 void    dh_app_modifiers(dh_app* app, uint32_t mods);
 void    dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x_px, float y_px, int clicks);
+/* A right-click (secondary click) at a point of the main window: opens the menu of what is under it, if it has one. */
+void    dh_app_context_click(dh_app* app, float x_px, float y_px);
 void    dh_app_scroll(dh_app* app, float x_px, float y_px, float dx_px, float dy_px);
 /* Trackpad pinch: the change in magnification since the last call (> 0 spreads). Zooms the waveform under the
    pointer. Shells whose system reports a pinch as Ctrl + wheel need not call it. */
@@ -205,6 +207,7 @@ const dh_frame* dh_app_window_frame(dh_app* app, uint32_t window);  /* NULL when
 const dh_frame* dh_app_end_frame(dh_app* app);                       /* only uploads / releases are set */
 
 void dh_app_window_pointer(dh_app* app, uint32_t window, dh_ptr_kind kind, uint32_t id, float x_px, float y_px, int clicks);
+void dh_app_window_context_click(dh_app* app, uint32_t window, float x_px, float y_px);
 void dh_app_window_scroll(dh_app* app, uint32_t window, float x_px, float y_px, float dx_px, float dy_px);
 void dh_app_window_zoom(dh_app* app, uint32_t window, float x_px, float y_px, float magnification);
 void dh_app_window_open_file(dh_app* app, uint32_t window, const char* path, float x_px, float y_px);

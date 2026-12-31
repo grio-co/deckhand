@@ -22,6 +22,7 @@ struct Input {
   float magnify = 0;  // trackpad pinch since the last frame: > 0 spreads (zoom in)
   bool down = false, pressed = false, released = false;
   int clicks = 0;
+  bool context = false;  // a right-click (or two-finger click) this frame, at x / y
   bool shift = false;
 };
 

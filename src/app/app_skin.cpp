@@ -778,7 +778,8 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     return;
   }
   const TrackAudio& a = *info.audio;
-  const double sr = a.sample_rate, window = wave_zoom_[di];
+  const double sr = a.sample_rate, zoom = wave_zoom_[di], window = wave_window(di, v.tempo);
+  const bool locked = wave_lock_;
   const bool edit = grid_edit_[di];
   const double pos = v.position / sr, pt_per_sec = r.w / window;
   const float cx = r.x + r.w / 2, mid = r.y + r.h / 2, half = r.h / 2 - 7;
@@ -786,18 +787,27 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   const bool inside = r.contains(in_.x, in_.y);
 
   // Zoom: the wheel or a pinch over the waveform, and the two small buttons in its corner (remembered per deck).
-  const Rect zout{r.x + r.w - 42, r.y + 2, 18, 16}, zin{r.x + r.w - 22, r.y + 2, 18, 16};
+  // The padlock beside them locks the scroll speed of all decks (see wave_window); a right-click opens the same as a menu.
+  const Rect zlock{r.x + r.w - 62, r.y + 2, 18, 16}, zout{r.x + r.w - 42, r.y + 2, 18, 16}, zin{r.x + r.w - 22, r.y + 2, 18, 16};
   bool on_button = false;
   if (inside && in_.scroll != 0) {
-    set_wave_zoom(di, window * (in_.scroll > 0 ? 1.0 / 1.25 : 1.25));
+    set_wave_zoom(di, zoom * (in_.scroll > 0 ? 1.0 / 1.25 : 1.25));
     in_.scroll = 0;
   }
   if (inside && in_.magnify != 0) {
-    set_wave_zoom(di, window / std::clamp(1.0 + static_cast<double>(in_.magnify), 0.5, 2.0));
+    set_wave_zoom(di, zoom / std::clamp(1.0 + static_cast<double>(in_.magnify), 0.5, 2.0));
     in_.magnify = 0;
   }
-  if (clicked(zin)) { set_wave_zoom(di, window / 1.5); on_button = true; }
-  if (clicked(zout)) { set_wave_zoom(di, window * 1.5); on_button = true; }
+  if (clicked(zin)) { set_wave_zoom(di, zoom / 1.5); on_button = true; }
+  if (clicked(zout)) { set_wave_zoom(di, zoom * 1.5); on_button = true; }
+  if (clicked(zlock)) { set_wave_lock(!locked, di); on_button = true; }
+  if (inside && in_.context) {
+    wave_menu_deck_ = di;
+    wave_menu_win_ = cur_win_ ? cur_win_->id : 0;
+    wave_menu_x_ = std::min(in_.x, r.x + r.w - kWaveMenuW - 4);
+    wave_menu_y_ = in_.y;
+    in_.context = false;
+  }
 
   dl_.push_clip(r.x + 3, r.y, r.w - 3, r.h);
 
@@ -904,7 +914,16 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
   };
   small_button(zout, "-");
   small_button(zin, "+");
-  dl_.text(zout.x - 6, r.y + 3, fmt("%.1f s", window), 10, th.dim, Align::Right);
+  {  // the padlock: closed and in the accent colour while the scroll speed is locked
+    small_button(zlock, "");
+    const Color ink = locked ? th.accent : th.dim;
+    const float bx = zlock.x + 5, by = zlock.y + 8;
+    dl_.rrect(bx, by, 8, 6, 1, ink);
+    dl_.rect(bx + 5.5f, by - 4, 1.5f, 4, ink);
+    dl_.rect(bx + 1, by - 5, 6, 1.5f, ink);
+    if (locked) dl_.rect(bx + 1, by - 4, 1.5f, 4, ink);  // unlocked, the shackle's left leg is missing: it hangs open
+  }
+  dl_.text(zlock.x - 6, r.y + 3, fmt("%.1f s", window), 10, th.dim, Align::Right);
   if (edit) dl_.text(r.x + 10, r.y + 3, T("grid.editing", {{"bpm", v.bpm}}), 10, th.warn, Align::Left, 0, 1);
 
   // Pointer: drag a cue marker (double-click names it); a paused deck is scrubbed by dragging the waveform.
@@ -970,6 +989,55 @@ void App::draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& in
     } else {
       scrub_deck_ = -1;
     }
+  }
+}
+
+// The scrolling waveform's right-click menu. It is drawn after everything else in its window and takes the next click:
+// on an entry that runs it, anywhere else that only closes the menu.
+namespace {
+const char* const kWaveMenuItems[] = {"wave.menu_lock", "wave.menu_same_zoom", "wave.menu_reset"};
+constexpr int kWaveMenuCount = 3;
+constexpr float kWaveMenuRow = 24;
+}  // namespace
+
+void App::wave_menu_input() {
+  if (wave_menu_deck_ < 0 || wave_menu_win_ != (cur_win_ ? cur_win_->id : 0u)) return;
+  if (!in_.pressed && !in_.context) return;
+  const Rect m{wave_menu_x_, wave_menu_y_, kWaveMenuW, kWaveMenuRow * kWaveMenuCount + 8};
+  const int deck = wave_menu_deck_;
+  wave_menu_deck_ = -1;
+  if (!m.contains(in_.x, in_.y)) {  // a right-click elsewhere may open it again there; a click only closes it
+    in_.pressed = false;
+    in_.clicks = 0;
+    return;
+  }
+  const int row = std::clamp(static_cast<int>((in_.y - m.y - 4) / kWaveMenuRow), 0, kWaveMenuCount - 1);
+  if (in_.pressed) {
+    if (row == 0) {
+      set_wave_lock(!wave_lock_, deck);
+    } else if (row == 1) {  // this deck's zoom on every deck, without locking
+      const double z = wave_zoom_[deck];
+      for (int i = 0; i < kMaxDecks; ++i) set_wave_zoom(i, z);
+    } else {
+      set_wave_zoom(deck, 6.0);
+    }
+  }
+  in_.pressed = in_.context = false;
+  in_.clicks = 0;
+}
+
+void App::draw_wave_menu() {
+  if (wave_menu_deck_ < 0 || wave_menu_win_ != (cur_win_ ? cur_win_->id : 0u)) return;
+  const ui::Theme& th = theme_;
+  const Rect m{wave_menu_x_, wave_menu_y_, kWaveMenuW, kWaveMenuRow * kWaveMenuCount + 8};
+  dl_.rrect(m.x, m.y, m.w, m.h, 5, th.panel);
+  dl_.rrect_outline(m.x, m.y, m.w, m.h, 5, th.line);
+  for (int i = 0; i < kWaveMenuCount; ++i) {
+    const Rect row{m.x + 4, m.y + 4 + kWaveMenuRow * static_cast<float>(i), m.w - 8, kWaveMenuRow};
+    if (row.contains(raw_.x, raw_.y)) dl_.rrect(row.x, row.y, row.w, row.h, 3, th.hover);
+    const bool on = i == 0 && wave_lock_;
+    if (on) dl_.rrect(row.x + 7, row.y + 9, 6, 6, 3, th.accent);
+    dl_.text(row.x + 22, row.y + 5, T(kWaveMenuItems[i]), 12, on ? th.accent : th.text, Align::Left, row.w - 28);
   }
 }
 
