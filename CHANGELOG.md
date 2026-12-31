@@ -51,6 +51,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
   settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
   cannot be used there.
+- Stem models: choose which installed model separates (**Use**), with each one's time and licence shown; STEMS redoes
+  a track made with another model. Source opens a model's web page, **Open models folder** and in-app steps cover adding
+  your own ONNX model, and a refused model says why.
 - Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
   `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
   selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure

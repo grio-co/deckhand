@@ -12,6 +12,7 @@
  ],
  "quality": "Fine-tuned version of htdemucs; slightly better than htdemucs per the upstream README.",
  "speed": "Four model passes per chunk: about four times slower than htdemucs.",
+ "minutes_per_4min": 6,
  "files": [
   {
    "name": "f7e0c4bc-ba3fe64a.th",
