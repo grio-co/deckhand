@@ -69,7 +69,7 @@ struct AutomixPoints {
   std::optional<double> mix_in_ms;           // where the track starts playing when it is mixed in
   std::optional<double> mix_out_ms;          // where the track has been mixed out completely (the transition ends here)
   std::optional<double> transition_beats;    // preferred transition length
-  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out"
+  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out" | "filter"
   std::optional<double> max_play_ms;         // longest time the track plays, counted from its mix-in
   bool empty() const { return !mix_in_ms && !mix_out_ms && !transition_beats && !transition_type && !max_play_ms; }
 };
@@ -648,6 +648,8 @@ class Library {
   bool in_watch_folder(const std::string& dir);      // dir is a watched folder or lies inside one
   // Audio files in dir and below that the library does not hold yet (hidden files and directories are skipped).
   std::vector<std::string> new_files_in(const std::string& dir, const std::function<bool()>& cancelled = {});
+  // True when a file of this name is taken for audio by its extension (what new_files_in looks for).
+  static bool audio_file_name(const std::string& name);
   std::vector<std::int64_t> disk_folder_track_ids(const std::string& dir, bool recursive, const std::string& search,
                                                   SortKey sort = SortKey::Default, bool descending = false);
 

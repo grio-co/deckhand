@@ -4,6 +4,7 @@
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
 #include "cover_art.hpp"
+#include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
@@ -117,7 +118,10 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
   apply_input(false);
   setup_automix();
+  setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
+  meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  sync_tagger();
   apply_mixer_settings();
   loader_ = std::thread([this] { loader_main(); });
   control_ = std::thread([this] { control_main(); });
@@ -153,6 +157,18 @@ App::App(const dh_platform& platform, const dh_config& config)
     for (int i = 0; i < kMaxDecks; ++i)
       if (engine_->deck(i).playing) return true;
     return false;
+  }, [this] {
+    std::vector<std::int64_t> ids;
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (const DeckView v = engine_->deck(i); v.loaded && v.track_id > 0) ids.push_back(v.track_id);
+    return ids;
+  });
+  stems_->set_failed_sink([this](std::int64_t track_id, const std::string& error) {
+    Job j;
+    j.kind = Job::StemsFailed;
+    j.track_id = track_id;
+    j.text = error;
+    post(j);
   });
   stems_->set_ready_sink([this](std::int64_t track_id) {
     Job j;
@@ -539,6 +555,11 @@ void App::control_main() {
       }
     }
     if (automix_) automix_->tick();
+    if (adj_) {
+      adj_->tick();
+      adj_on_ = adj_->status().running;
+      autodj_glow_tick();
+    }
     if (prep_) prep_->tick();
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
@@ -669,6 +690,9 @@ void App::run_job(Library& lib, const Job& j) {
         const DeckView v = engine_->deck(d);
         if (v.loaded && v.track_id == j.track_id && v.stems_state == 0) attach_stems(lib, d, j.track_id);
       }
+      break;
+    case Job::StemsFailed:
+      if (const auto row = lib.track(j.track_id)) set_status(T("status.stems_failed", {{"title", row->title}, {"error", j.text}}));
       break;
     case Job::AddFile: {
       bool fresh = false;
@@ -1179,6 +1203,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     apply_key_sync_settings(*engine_, parse_key_sync_settings(lib.setting("keysync.mode"), lib.setting("keysync.fine"), lib.setting("keysync.limit")), deck);
   }
   attach_stems(lib, deck, track_id);
+  if (auto_separate(lib)) request_stems(lib, {track_id}, false);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
   store_overview(lib, track_id, *audio);  // the track list's preview column
   {
@@ -1199,6 +1224,34 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
   if (file.empty()) return;
   std::string error;
   if (!engine_->stems_attach(deck, track_id, file, error)) DH_LOG(Warn, "deck %d: stems not attached: %s", deck + 1, error.c_str());
+}
+
+void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
+  if (!stems_) return;
+  int queued = 0, ready = 0;
+  for (const std::int64_t id : ids) {
+    const auto row = lib.track(id);
+    if (!row) continue;
+    if (!stems_->stems_file(id).empty()) {
+      ++ready;
+      continue;
+    }
+    std::uint64_t job = 0;
+    std::string error;
+    const std::string label = row->artist.empty() ? row->title : row->artist + " - " + row->title;
+    const StemService::Result res =
+        stems_->enqueue(id, row->path, label, job, error, manual ? StemService::Origin::Manual : StemService::Origin::Auto);
+    if (res != StemService::Result::Ok) {  // the same reason would hold for every other track
+      bool have_model = false;
+      for (const StemModelRow& m : stems_->models()) have_model = have_model || (m.installed && m.usable);
+      set_status(have_model ? T("status.stems_unavailable", {{"why", error}}) : T("status.stems_no_model"));
+      return;
+    }
+    ++queued;
+  }
+  if (!manual) return;
+  if (queued > 0) set_status(T("status.stems_queued", {{"count", queued}}));
+  else if (ready > 0) set_status(T("status.stems_ready_already"));
 }
 
 // Starts or stops recording the master output. Safe from any thread.
@@ -1527,6 +1580,9 @@ void App::refresh_pane_rows() {
   const std::vector<PlaylistNode> nodes = lib_->playlists();
   tree_.clear();
   tree_.push_back({TreeItem::Collection, 0, 0, T("browser.collection"), static_cast<int>(lib_->track_count())});
+  SmartRule gone;  // built in, under the Collection: every track whose file is not where the library has it
+  gone.field = SmartRule::Field::Missing;
+  tree_.push_back({TreeItem::Missing, 0, 1, T("browser.missing"), static_cast<int>(lib_->query_ids({gone}, true).size())});
   const auto add_children = [&](auto&& self, std::int64_t parent, int depth) -> void {
     if (depth > 16) return;
     for (const PlaylistNode& n : nodes) {
@@ -1591,6 +1647,7 @@ void App::refresh_pane_rows() {
     std::vector<std::int64_t> ids = view_ == TreeItem::DiskFolder ? lib_->disk_folder_track_ids(disk_path_, true, search_, sort_, sort_desc_)
                                     : view_ == TreeItem::Folder   ? lib_->folder_track_ids(playlist_id_, search_, sort_, sort_desc_, &sources_)
                                     : view_ == TreeItem::Smart ? lib_->smart_track_ids(playlist_id_, search_, sort_, sort_desc_)
+                                    : view_ == TreeItem::Missing ? lib_->query_ids({gone}, true, search_, sort_, sort_desc_)
                                                            : lib_->track_ids(view_ == TreeItem::Playlist ? playlist_id_ : 0, search_, sort_, sort_desc_);
     double ref_bpm = 0;
     std::string ref_key;
@@ -1661,6 +1718,17 @@ void App::prepare_frame() {
     } else if (ps.generation != plugin_scan_seen_) {
       if (plugin_scan_seen_ != 0 || ps.blocked_now > 0) set_status(T("chain.scan_done", {{"message", ps.last_message}}));
       plugin_scan_seen_ = ps.generation;
+    }
+  }
+  if (meta_) {
+    // The automatic fill wrote tags: show them. A switch was set (here or over the API): tell the background tagger.
+    if (const std::uint64_t n = meta_->changes(); n != meta_changes_seen_) {
+      meta_changes_seen_ = n;
+      rows_dirty_ = true;
+    }
+    if (const std::uint64_t n = meta_->settings_serial(); n != meta_settings_seen_) {
+      meta_settings_seen_ = n;
+      sync_tagger();
     }
   }
   if (rows_dirty_.exchange(false)) refresh_rows();

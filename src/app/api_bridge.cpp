@@ -223,7 +223,7 @@ std::string mix_link_from_body(const Json& b, MixLink& l) {
     if (b["transition_type"].is_null()) l.transition_type.reset();
     else {
       const std::string t = b["transition_type"].is_string() ? b["transition_type"].as_string() : std::string();
-      if (t != "crossfade" && t != "cut" && t != "fade" && t != "echo_out") return "transition_type must be crossfade, cut, fade, echo_out or null";
+      if (!AutomixSettings::valid_type(t)) return "transition_type must be crossfade, cut, fade, echo_out, filter or null";
       l.transition_type = t;
     }
   }
@@ -1015,7 +1015,7 @@ struct ApiBridge::Impl {
       } else if (v.is_string() && AutomixSettings::valid_type(v.as_string())) {
         p.transition_type = v.as_string();
       } else {
-        error = "transition_type must be crossfade, cut, fade, echo_out or null";
+        error = "transition_type must be crossfade, cut, fade, echo_out, filter or null";
         return false;
       }
     } else if (!merge) {
@@ -1114,7 +1114,7 @@ struct ApiBridge::Impl {
       error = std::string(k) + " has an unknown value";
       return false;
     };
-    if (!choice(b, "transition_type", st.transition_type, {"crossfade", "cut", "fade", "echo_out"}) ||
+    if (!choice(b, "transition_type", st.transition_type, {"crossfade", "cut", "fade", "echo_out", "filter"}) ||
         !choice(b, "unsynced_type", st.unsynced_type, {"cut", "fade", "echo_out"}) ||
         !choice(b, "override_mode", st.override_mode, {"yield", "hands_off"}) || !choice(b, "on_empty", st.on_empty, {"finish", "fade"}) ||
         !num("transition_beats", st.transition_beats, 1, 64) || !num("mix_out_bars", st.mix_out_bars, 0, 128) ||
@@ -2691,6 +2691,11 @@ struct ApiBridge::Impl {
     j.set("last_batch", static_cast<double>(st.last_batch));
     j.set("provider", "MusicBrainz");
     j.set("note", st.note);
+    j.set("auto", st.auto_on);
+    j.set("acoustid", st.acoustid_on);
+    j.set("acoustid_key_set", st.acoustid_key);
+    j.set("auto_waiting", static_cast<double>(st.auto_waiting));
+    j.set("auto_filled", static_cast<double>(st.auto_filled));
     Json tr = Json::array();
     for (const MetadataJob::Track& t : m.results()) tr.push_back(metadata_track_json(t));
     j.set("tracks", std::move(tr));
@@ -2946,8 +2951,17 @@ struct ApiBridge::Impl {
     s.add_route("PUT", "/v1/metadata", "admin", [this](const Request& r) {  // the opt-in switch
       MetadataJob* m = host.api_metadata();
       if (!m) return Response::error(404, "metadata fill is not available");
-      if (!r.body["enabled"].is_bool()) return Response::error(400, "enabled must be true or false");
-      m->set_enabled(r.body["enabled"].as_bool());
+      // "enabled" is the lookup itself; "auto" (automatic fill) and "acoustid" (naming files by their sound) are opt-ins on top of it.
+      const Json& b = r.body;
+      for (const char* k : {"enabled", "auto", "acoustid"})
+        if (b.contains(k) && !b[k].is_bool()) return Response::error(400, std::string(k) + " must be true or false");
+      if (b.contains("acoustid_key") && !b["acoustid_key"].is_string()) return Response::error(400, "acoustid_key must be a string");
+      if (!b.contains("enabled") && !b.contains("auto") && !b.contains("acoustid") && !b.contains("acoustid_key"))
+        return Response::error(400, "enabled must be true or false");
+      if (b.contains("enabled")) m->set_enabled(b["enabled"].as_bool());
+      if (b.contains("auto")) m->set_auto_enabled(b["auto"].as_bool());
+      if (b.contains("acoustid")) m->set_acoustid_enabled(b["acoustid"].as_bool());
+      if (b.contains("acoustid_key")) m->set_acoustid_key(b["acoustid_key"].as_string());
       return Response::ok(metadata_json(*m));
     });
     s.add_route("POST", "/v1/metadata/lookup", "library:write", [this](const Request& r) {

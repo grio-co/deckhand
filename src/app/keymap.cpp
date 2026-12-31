@@ -380,9 +380,11 @@ std::vector<UiActionInfo> list_ui_actions() {
   add("ui.queue_add", "trigger", "none", "Add the selected tracks to the end of the play queue");
   add("ui.queue_play_next", "trigger", "none", "Play the selected tracks next (behind earlier play-next entries)");
   add("ui.suggestions", "trigger", "none", "Open or close the suggestions: what goes well after the track on air");
+  add("ui.autodj", "trigger", "none", "Open or close AutoDJ: generated playlists, unattended mixing and the log of what it does");
   add("ui.queue_suggestion", "trigger", "none", "Play the top suggestion next (adds it to the play queue)");
   add("ui.prep", "trigger", "none", "Open or close preparation mode: audition two tracks against each other in the headphones");
   add("ui.add_to_prepare", "trigger", "none", "Add the selected tracks to the playlist named Prepare (if there is one)");
+  add("ui.separate_stems", "trigger", "none", "Separate the stems of the selected tracks");
   add("ui.add_to", "trigger", "none", "Open the add-to-playlist menu for the selected tracks");
   add("ui.rate", "value", "0..5 stars", "Rate the selected track");
   add("ui.rate_up", "trigger", "none", "Give the selected track one more star");

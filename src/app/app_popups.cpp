@@ -193,6 +193,7 @@ void App::track_menu(std::int64_t track_id) {
   items.push_back({T("browser.edit"), ui("ui.edit_track")});
   items.push_back({T("menu.detect_cues"), cues(false), false, true});
   items.push_back({T("menu.redo_cues"), cues(true)});
+  items.push_back({T("menu.stems"), ui("ui.separate_stems")});
   for (int d = 0; d < kMaxDecks; ++d) {
     if (!views_[d].loaded || views_[d].track_id != track_id) continue;
     items.push_back({T("menu.analyse"), [this, d] {

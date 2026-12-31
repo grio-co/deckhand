@@ -21,9 +21,14 @@ stems::CacheConfig cache_config(const std::string& data_dir) {
 }
 }  // namespace
 
-StemService::StemService(std::string data_dir, std::string resource_dir, std::function<bool()> deck_playing)
-    : data_dir_(std::move(data_dir)), resource_dir_(std::move(resource_dir)), deck_playing_(std::move(deck_playing)), cache_(cache_config(data_dir_)) {
+StemService::StemService(std::string data_dir, std::string resource_dir, std::function<bool()> deck_playing, LoadedFn loaded_tracks)
+    : data_dir_(std::move(data_dir)),
+      resource_dir_(std::move(resource_dir)),
+      deck_playing_(std::move(deck_playing)),
+      loaded_tracks_(std::move(loaded_tracks)),
+      cache_(cache_config(data_dir_)) {
   load_index();
+  auto_paused_ = deck_playing_ && deck_playing_();  // known from the start: work queued before the watcher's first look waits too
   watcher_ = std::thread([this] { watch(); });
 }
 
@@ -189,6 +194,7 @@ bool StemService::remove(const std::string& model_id) {
       dropped = std::move(queue_);  // cancels its jobs and joins after the lock is released, so the model files are free
       queue_model_.clear();
       job_track_.clear();
+      live_.clear();
     }
   }
   dropped.reset();
@@ -209,6 +215,7 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
   if (queue_ && queue_->pending() > 0) return true;  // keep working with the current model until it is idle
   old = std::move(queue_);
   job_track_.clear();
+  live_.clear();
   queue_model_ = m.id;
   queue_ = std::make_unique<stems::StemQueue>(
       cache_, m.id, [m](std::string* err) { return stems::open_model(m, 2, err); }, stems::QueueOptions{});
@@ -218,28 +225,44 @@ bool StemService::ensure_queue(std::string& error, std::unique_ptr<stems::StemQu
 }
 
 void StemService::job_changed(const stems::JobInfo& j) {
-  if (j.state == stems::JobState::Done || j.state == stems::JobState::AlreadyCached) {
-    bool save = false;
-    std::int64_t ready_track = 0;
-    std::function<void(std::int64_t)> ready;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      const auto it = job_track_.find(j.id);
-      if (it != job_track_.end() && !j.key.empty()) {
-        track_key_[it->second] = j.key;
-        track_model_[it->second] = queue_model_;
+  const bool stored = j.state == stems::JobState::Done || j.state == stems::JobState::AlreadyCached;
+  bool save = false;
+  std::int64_t track = 0;
+  std::function<void(std::int64_t)> ready;
+  std::function<void(std::int64_t, const std::string&)> fail;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    const auto it = job_track_.find(j.id);
+    if (it != job_track_.end()) {
+      track = it->second;
+      const auto live = live_.find(track);
+      const bool current = live != live_.end() && live->second.job == j.id;
+      if (current && !j.finished()) {
+        live->second.state = j.state;
+        live->second.progress = j.progress;
+      } else if (current) {
+        live_.erase(live);
+      }
+      if (stored && !j.key.empty()) {
+        track_key_[track] = j.key;
+        track_model_[track] = queue_model_;
+        failed_.erase(track);
         save = true;
-        ready_track = it->second;
         ready = ready_;
+      } else if (j.state == stems::JobState::Failed) {
+        failed_[track] = j.error;
+        fail = fail_;
       }
     }
-    if (save) save_index();
-    if (ready && ready_track != 0) ready(ready_track);
   }
+  if (save) save_index();
+  if (ready && track != 0) ready(track);
+  if (fail && track != 0) fail(track, j.error);
   emit("stems.job", std::to_string(j.id), stems::job_state_name(j.state), j.progress, j.error);
 }
 
-StemService::Result StemService::enqueue(std::int64_t track_id, const std::string& path, const std::string& label, std::uint64_t& job, std::string& error) {
+StemService::Result StemService::enqueue(std::int64_t track_id, const std::string& path, const std::string& label, std::uint64_t& job, std::string& error,
+                                         Origin origin) {
   std::string why;
   if (!available(&why)) {
     error = why;
@@ -248,7 +271,13 @@ StemService::Result StemService::enqueue(std::int64_t track_id, const std::strin
   std::unique_ptr<stems::StemQueue> old;  // declared before the lock: destroyed (joined) after it is released
   std::lock_guard<std::mutex> lock(mu_);
   if (!ensure_queue(error, old)) return Result::Unavailable;
+  if (const auto it = live_.find(track_id); it != live_.end()) {
+    it->second.wanted = it->second.wanted || origin == Origin::Manual;
+    job = it->second.job;
+    return Result::Ok;
+  }
   stems::JobSpec spec;
+  spec.urgent = loaded_.count(track_id) != 0;
   spec.label = label.empty() ? path : label;
   spec.load = [path](stems::Audio& out, std::string* err) {
     std::string e;
@@ -269,12 +298,58 @@ StemService::Result StemService::enqueue(std::int64_t track_id, const std::strin
   };
   job = queue_->enqueue(std::move(spec));
   job_track_[job] = track_id;
+  live_[track_id] = Live{job, stems::JobState::Queued, 0, origin == Origin::Manual};
+  failed_.erase(track_id);
   return Result::Ok;
+}
+
+void StemService::cancel_auto() {
+  std::lock_guard<std::mutex> lock(mu_);
+  for (auto it = live_.begin(); it != live_.end();) {
+    if (it->second.wanted) {
+      ++it;
+      continue;
+    }
+    if (queue_) queue_->cancel(it->second.job);
+    it = live_.erase(it);
+  }
+}
+
+void StemService::set_failed_sink(std::function<void(std::int64_t, const std::string&)> fn) {
+  std::lock_guard<std::mutex> lock(mu_);
+  fail_ = std::move(fn);
+}
+
+StemRowState StemService::row_state(std::int64_t id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  StemRowState r;
+  if (const auto it = live_.find(id); it != live_.end()) {
+    const bool waiting = it->second.state == stems::JobState::Queued;
+    r.kind = waiting ? StemRowState::Kind::Queued : StemRowState::Kind::Running;
+    r.progress = it->second.progress;
+  } else if (const auto k = track_key_.find(id); k != track_key_.end() && cache_.has_stems(k->second)) {
+    r.kind = StemRowState::Kind::Ready;
+  } else if (const auto f = failed_.find(id); f != failed_.end()) {
+    r.kind = StemRowState::Kind::Failed;
+    r.error = f->second;
+  }
+  return r;
+}
+
+void StemService::apply_loaded(const std::vector<std::int64_t>& ids) {
+  std::lock_guard<std::mutex> lock(mu_);
+  std::set<std::int64_t> now(ids.begin(), ids.end());
+  if (now == loaded_) return;
+  loaded_ = std::move(now);
+  if (!queue_) return;
+  for (const auto& [track, live] : live_) queue_->set_urgent(live.job, loaded_.count(track) != 0);
 }
 
 bool StemService::cancel_job(std::uint64_t job) {
   std::lock_guard<std::mutex> lock(mu_);
-  return queue_ && queue_->cancel(job);
+  if (!queue_ || !queue_->cancel(job)) return false;
+  std::erase_if(live_, [job](const auto& e) { return e.second.job == job; });
+  return true;
 }
 
 void StemService::pause() {
@@ -293,13 +368,16 @@ void StemService::apply_pause() {
 
 void StemService::apply_pause_locked() {  // mu_ held
   if (!queue_) return;
-  if (user_paused_ || auto_paused_) queue_->pause();
+  if (user_paused_) queue_->pause();
   else queue_->resume();
+  queue_->set_hold(auto_paused_);
 }
 
 void StemService::watch() {
   while (!quit_) {
     for (int i = 0; i < 5 && !quit_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (quit_) return;
+    if (loaded_tracks_) apply_loaded(loaded_tracks_());
     const bool playing = deck_playing_ && deck_playing_();
     if (playing != auto_paused_) {
       auto_paused_ = playing;

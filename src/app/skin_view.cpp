@@ -277,6 +277,7 @@ Target map_binding(std::string_view n) {
     const std::string k = rest(1);
     if (k == "tree" || k == "tracks" || k == "search" || k == "count") return info(k);
     if (k == "add_to") return action("add_to");
+    if (k == "stems") return action("separate_stems");
     if (k == "remove") return action("remove");
     if (k == "can_remove") return info("can_remove");
     if (k == "playlist.add_list") return action("playlist_add_list");
@@ -989,6 +990,7 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
       const float rad = w.kind == skin::Kind::Knob ? std::min(r.w, r.h) / 2 : std::max(st.radius, 4.0f);
       dl_.rrect(r.x, r.y, r.w, r.h, rad, with(0.22f));
       dl_.rrect_outline(r.x - 1, r.y - 1, r.w + 2, r.h + 2, rad + 1, with(0.95f), 2.0f);
+      lit_marks_.push_back({i, r, lit});
     }
   }
 }
@@ -1063,7 +1065,9 @@ void SkinView::frame(SkinHost& host, const Input& in, double now_s) {
   if (active_ >= 0 && in.down && !in.pressed) handle_drag(host, in);
   hot_ = in.down ? -1 : pick(in.x, in.y);
 
+  lit_marks_.clear();
   for (std::size_t i = 0; i < layout_.widgets.size(); ++i) draw_widget(static_cast<int>(i), host, in, now_s, dt_ms, hidden_[i] != 0);
+  for (const LitMark& m : lit_marks_) host.control_lit(slots_[static_cast<std::size_t>(m.widget)].target, m.rect, m.lit);
 }
 
 }  // namespace deckhand::ui

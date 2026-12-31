@@ -435,6 +435,13 @@ void App::do_action(const ui::Target& t) {
       if (sel_ >= 0 && sel_ < static_cast<int>(rows_.size())) id = rows_.id(static_cast<std::size_t>(sel_));
     }
     if (id) request_load(t.deck, id);
+  } else if (n == "separate_stems") {
+    std::vector<std::int64_t> ids;
+    {
+      std::lock_guard<std::mutex> lock(browse_mutex_);
+      ids = selected_ids();
+    }
+    request_stems(*lib_, ids, true);
   } else if (n == "add_to" || n == "edit_track") {
     bool have;
     {
@@ -580,6 +587,7 @@ void App::playlist_action(const std::string& which) {
     }
   } else if (which == "playlist_delete" && cur && cur->kind == TreeItem::DiskFolder && cur->watched) {
     lib_->remove_watch_folder(cur->path);  // stop watching; its tracks stay
+    sync_tagger();
     status_note_ = T("folder.unwatched", {{"name", cur->name}});
     rows_dirty_ = true;
   } else if (which == "playlist_rename" && cur && cur->kind == TreeItem::Smart) {
@@ -1011,6 +1019,8 @@ std::uint32_t App::host_menu(dh_menu_entry* out, std::uint32_t cap) {
   add("pad_mode", T("app.pad_mode"), !flag("has_four"));
   add("pads", T("app.pads") + "\xE2\x80\xA6");
   add("sampler", T("app.sampler"));
+  add("autodj", T("autodj.title") + "\xE2\x80\xA6");
+  e.back().checked = panel_ == Panel::AutoDj;
   {
     std::string rec;
     read_text(target("rec", ui::Target::Type::Action), rec);
@@ -1036,6 +1046,10 @@ std::uint32_t App::host_menu(dh_menu_entry* out, std::uint32_t cap) {
 }
 
 void App::host_menu_run(const std::string& id) {
+  if (id == "autodj") {
+    do_ui_action("ui.autodj", false, 0);
+    return;
+  }
   for (const char* known : {"settings", "learn", "layout", "pad_mode", "pads", "sampler", "rec", "export", "import", "language", "skin"}) {
     if (id != known) continue;
     ui::Target t;

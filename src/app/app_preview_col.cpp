@@ -92,7 +92,7 @@ void App::overview_fill_tick(double now) {
       overview_last_ = last;
       overview_queue_.clear();
       overview_next_ = 0;
-      if (view_ != TreeItem::Collection)
+      if (view_ != TreeItem::Collection && view_ != TreeItem::Missing)  // (a missing file has no waveform to make)
         for (std::size_t i = 0; i < n; ++i) overview_queue_.push_back(rows_.id(i));
     }
   }

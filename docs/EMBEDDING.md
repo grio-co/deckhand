@@ -22,6 +22,8 @@ let session = DeckHandSession(configuration: .init(
 // session.shutdown()                               // at quit
 ```
 
+- **Link the Security framework.** The core keeps the API keys of AI services in the Keychain (service
+  `org.deckhand.DeckHand`), so the host links `Security.framework` next to the frameworks it already links for DeckHand.
 - **One core, one view.** Pop-out moves the same view to a window; closing the window docks it back (`onDock`).
 - **Engine process.** The audio engine is the separate `deckhand-engine` helper (built to `build/deckhand-engine`).
   The host ships it, signs it with its own identity (hardened runtime, no entitlements) and passes its path.

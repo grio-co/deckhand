@@ -177,11 +177,13 @@ void App::open_panel(Panel p) {
   last_focus_ = nullptr;
   confirm_remove_ = false;
   switch (p) {
+    case Panel::AutoDj: autodj_refresh_advisers(); break;
     case Panel::Settings: {
+      ai_ui_.loaded = false;
       output_devices_ = engine_->devices();
       input_devices_ = engine_->input_devices();
       for (const auto& kv : std::vector<std::pair<const char*, const char*>>{{"api.enabled", "1"}, {"api.port", "7373"}, {"stream.files", "0"},
-                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
+                                                                          {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
                                                                           {"sync.allow_unencrypted_audio", "0"}})
@@ -296,6 +298,7 @@ void App::commit_settings() {
       sv_[key] = v;
     }
   };
+  commit_ai_fields();
   numeric("api.port", f_port_);
   numeric("obs.port", f_obs_port_);
   text("obs.host", f_obs_host_, false);
@@ -355,6 +358,7 @@ Rect App::panel_size(float w, float h, std::string& title) {
     case Panel::Shared: m = {0, 0, std::min(640.0f, w - 24), std::min(560.0f, h - 24)}; title = T("shared.title"); break;
     case Panel::Metadata: m = {0, 0, std::min(720.0f, w - 24), std::min(600.0f, h - 24)}; title = T("metadata.title"); break;
     case Panel::Video: m = {0, 0, std::min(720.0f, w - 24), std::min(640.0f, h - 24)}; title = T("video.title"); break;
+    case Panel::AutoDj: m = {0, 0, std::min(760.0f, w - 24), std::min(640.0f, h - 24)}; title = T("autodj.title"); break;
     case Panel::Smart: m = {0, 0, std::min(720.0f, w - 24), std::min(470.0f, h - 24)}; title = T("smart.title"); break;
     case Panel::Tools: m = {0, 0, std::min(640.0f, w - 24), std::min(480.0f, h - 24)}; title = T("tools.title"); break;
     case Panel::Suggest: m = {0, 0, std::min(760.0f, w - 24), std::min(540.0f, h - 24)}; title = T("suggest.title"); break;
@@ -418,6 +422,7 @@ void App::draw_panel_body(const Rect& m, const std::string& title) {
   else if (panel_ == Panel::Shared) draw_shared_panel(m);
   else if (panel_ == Panel::Metadata) draw_metadata_panel(m);
   else if (panel_ == Panel::Video) draw_video_panel(m);
+  else if (panel_ == Panel::AutoDj) draw_autodj(m);
 }
 
 void App::draw_overlays() {
@@ -428,6 +433,7 @@ void App::draw_overlays() {
     panel_fresh_ = false;
   }
   draw_prep_badge();
+  draw_autodj_presence();
   if (panel_ == Panel::None) return;
   const float w = width_px_ / scale_, h = height_px_ / scale_;
   const bool popup = panel_ == Panel::Export || panel_ == Panel::AddTo;
@@ -542,8 +548,8 @@ void App::draw_settings(const Rect& m) {
   if (last_focus_ && last_focus_ != focus_) commit_settings();  // a field lost focus: save it
   last_focus_ = focus_;
   // The tabs, above the scrolling part: every section belongs to one of them.
-  static const char* const kTabs[] = {"settings.tab_general", "settings.tab_audio", "settings.tab_library", "settings.tab_controllers", "settings.tab_video"};
-  constexpr int kTabCount = 5;
+  static const char* const kTabs[] = {"settings.tab_general", "settings.tab_audio", "settings.tab_library", "settings.tab_controllers", "settings.tab_video", "settings.tab_ai"};
+  constexpr int kTabCount = 6;
   {
     const float tw = (m.w - 40 - 4 * static_cast<float>(kTabCount - 1)) / static_cast<float>(kTabCount);
     for (int i = 0; i < kTabCount; ++i) {
@@ -701,6 +707,7 @@ void App::draw_settings(const Rect& m) {
   if (settings_tab_ == 2) draw_sync_section(x, y, rw);
   if (settings_tab_ == 2) draw_backup_section(x, y, rw);
   if (settings_tab_ == 2) draw_foreign_section(x, y, rw);
+  if (settings_tab_ == 5) draw_ai_section(x, y, rw);
 
   if (settings_tab_ == 2) {
   ui_heading(x, y, T("settings.library"));
@@ -730,6 +737,20 @@ void App::draw_settings(const Rect& m) {
     if (ui_toggle({x, y, rw, 24}, T("settings.cue_order"), cue_in_order)) {
       sv_["cue.suggest_order"] = cue_in_order ? "rank" : "position";
       save_setting("cue.suggest_order", sv_["cue.suggest_order"]);
+    }
+    y += line;
+    const bool stem_separate = sv_["stems.auto_separate"] == "1";
+    if (ui_toggle({x, y, rw, 24}, T("settings.stems_auto_separate"), stem_separate)) {
+      sv_["stems.auto_separate"] = stem_separate ? "0" : "1";
+      save_setting("stems.auto_separate", sv_["stems.auto_separate"]);
+      if (stem_separate) {
+        if (stems_) stems_->cancel_auto();  // switched off: take back what nobody asked for
+      } else {  // switched on: the tracks already on the decks too
+        std::vector<std::int64_t> ids;
+        for (int d = 0; d < kMaxDecks; ++d)
+          if (views_[d].loaded && views_[d].track_id > 0) ids.push_back(views_[d].track_id);
+        request_stems(*lib_, ids, false);
+      }
     }
     y += line;
     const bool stem_auto = sv_["stems.auto_attach"] != "0";

@@ -4502,7 +4502,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {from_track: {type: integer, format: int64}, from_ms: {type: number}, to_track: {type: integer, format: int64}, to_ms: {type: number}, transition_beats: {type: [number, "null"]}, transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, null]}, label: {type: string}}}
+            schema: {type: object, properties: {from_track: {type: integer, format: int64}, from_ms: {type: number}, to_track: {type: integer, format: int64}, to_ms: {type: number}, transition_beats: {type: [number, "null"]}, transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, filter, null]}, label: {type: string}}}
       responses:
         "201":
           description: Created.
@@ -4547,7 +4547,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, properties: {from_track: {type: integer, format: int64}, from_ms: {type: number}, to_track: {type: integer, format: int64}, to_ms: {type: number}, transition_beats: {type: [number, "null"]}, transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, null]}, label: {type: string}}}
+            schema: {type: object, properties: {from_track: {type: integer, format: int64}, from_ms: {type: number}, to_track: {type: integer, format: int64}, to_ms: {type: number}, transition_beats: {type: [number, "null"]}, transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, filter, null]}, label: {type: string}}}
       responses:
         "200":
           description: Done.
@@ -5215,7 +5215,7 @@ components:
         mix_in_ms: {type: [number, "null"], description: Where the track starts playing when mixed in (default the main cue, else the analysis load cue).}
         mix_out_ms: {type: [number, "null"], description: Where the track is completely mixed out (default N bars before the last audible sound).}
         transition_beats: {type: [number, "null"], minimum: 1, maximum: 64}
-        transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, null]}
+        transition_type: {type: [string, "null"], enum: [crossfade, cut, fade, echo_out, filter, null]}
         max_play_ms: {type: [number, "null"], description: Longest the track plays, counted from the mix-in.}
         effective:
           type: object
@@ -5261,7 +5261,7 @@ components:
     AutomixSettings:
       type: object
       properties:
-        transition_type: {type: string, enum: [crossfade, cut, fade, echo_out]}
+        transition_type: {type: string, enum: [crossfade, cut, fade, echo_out, filter]}
         unsynced_type: {type: string, enum: [cut, fade, echo_out], description: Used when the tempo gap is above max_sync_gap_pct or a track has no beat grid.}
         transition_beats: {type: number, minimum: 1, maximum: 64}
         mix_out_bars: {type: number, minimum: 0, maximum: 128, description: Default mix-out is this many bars before the last audible sound.}

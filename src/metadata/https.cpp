@@ -138,7 +138,7 @@ bool connect_to(const http::Url& u, Clk::time_point deadline, Conn& c, std::stri
 }
 
 // One request on one connection. Returns false with *err on transport failure.
-bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::time_point deadline, std::size_t cap,
+bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& req, Clk::time_point deadline, std::size_t cap,
                 http::Head* head, std::string* body, std::string* err) {
   Conn c;
   if (!connect_to(u, deadline, c, err)) return false;
@@ -167,7 +167,6 @@ bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::ti
     *err = "certificate not trusted";
     return false;
   }
-  const std::string req = http::build_request(u, ua);
   for (std::size_t sent = 0; sent < req.size();) {
     const int w = SSL_write(c.ssl, req.data() + sent, static_cast<int>(req.size() - sent));
     if (w > 0) {
@@ -264,14 +263,16 @@ class HttpsTransport : public Transport {
       }
       http::Head head;
       std::string body, err;
-      if (!fetch_once(ctx, u, rq.user_agent, deadline, rq.max_bytes, &head, &body, &err)) {
+      const bool plain = rq.body.empty() && rq.headers.empty() && (rq.method.empty() || rq.method == "GET");
+      const std::string wire = plain ? http::build_request(u, rq.user_agent) : http::build_request(u, rq.user_agent, rq.method, rq.headers, rq.body);
+      if (!fetch_once(ctx, u, wire, deadline, rq.max_bytes, &head, &body, &err)) {
         out.error = err;
         break;
       }
       if (head.status >= 301 && head.status <= 308 && head.status != 304 && head.status != 306) {
         const auto loc = head.headers.find("location");
         const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second);
-        if (next.empty() || hop == 3) {
+        if (next.empty() || hop == 3 || !plain) {  // a request that carries a body or a key is not sent anywhere else
           out.error = "redirect refused";
           break;
         }

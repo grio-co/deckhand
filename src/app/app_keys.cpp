@@ -265,7 +265,7 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     const int step = n == "playlist_next" ? 1 : -1;
     for (int i = tree_sel_ + step; i >= 0 && i < static_cast<int>(tree_.size()); i += step) {
       const TreeItem::Kind k = tree_[static_cast<std::size_t>(i)].kind;
-      if (k == TreeItem::Playlist || k == TreeItem::Smart || k == TreeItem::Collection) {
+      if (k == TreeItem::Playlist || k == TreeItem::Smart || k == TreeItem::Collection || k == TreeItem::Missing) {
         tree_sel_ = i;
         apply_tree_selection();
         break;
@@ -317,6 +317,8 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
     }
   } else if (n == "add_to") {
     action("add_to");
+  } else if (n == "separate_stems") {
+    action("separate_stems");
   } else if (n == "rate" || n == "rate_up" || n == "rate_down") {
     std::vector<std::int64_t> ids;
     int current = 0;
@@ -359,6 +361,9 @@ void App::do_ui_action(const std::string& name, bool has_value, double value) {
   } else if (n == "suggestions") {
     if (panel_ == Panel::Suggest) close_panel();
     else open_panel(Panel::Suggest);
+  } else if (n == "autodj") {
+    if (panel_ == Panel::AutoDj) close_panel();
+    else open_panel(Panel::AutoDj);
   } else if (n == "prep") {
     if (panel_ == Panel::PrepMode) close_panel();
     else open_panel(Panel::PrepMode);

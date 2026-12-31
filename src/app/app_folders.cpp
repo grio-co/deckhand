@@ -8,6 +8,7 @@
 #include <set>
 
 #include "app_impl.hpp"
+#include "deckhand/app/metadata_job.hpp"
 #include "deckhand/core/utf8_path.hpp"
 
 namespace deckhand {
@@ -68,6 +69,7 @@ void App::add_music_folder(const std::string& dir_in) {
     rows_dirty_ = true;
   }
   set_status(T(fresh ? "folder.watching" : "folder.already", {{"name", last_part(dir)}}));
+  sync_tagger();
   request_scan(dir);
 }
 
@@ -113,16 +115,20 @@ void App::scan_job(Library& lib) {
       }
     }
   }
+  std::vector<std::int64_t> added;
   for (int n = 0; n < 20 && !scan_todo_.empty() && !quit_.load(); ++n) {
     try {
       bool fresh = false;
-      add_track_file(lib, scan_todo_.front(), &fresh);
+      const std::int64_t id = add_track_file(lib, scan_todo_.front(), &fresh);
       scan_added_ += fresh ? 1 : 0;
+      if (fresh) added.push_back(id);
     } catch (const std::exception& e) {
       DH_LOG(Warn, "could not add %s: %s", scan_todo_.front().c_str(), e.what());
     }
     scan_todo_.pop_front();
   }
+  // Automatic fill (docs/METADATA.md): the job drops them again unless both opt-ins are on.
+  if (meta_ && !added.empty()) meta_->enqueue_auto(added);
   if (quit_.load()) scan_todo_.clear();
   bool more = !scan_todo_.empty();
   if (more) {

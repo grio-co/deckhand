@@ -70,6 +70,9 @@ class SkinHost {
   virtual double beat_age_ms(const Target&) = 0;
   // How brightly to light the widget bound to this control because it was just used (0 = not at all, 1 = fully).
   virtual float activity(const Target&) { return 0.0f; }
+  // Called at the end of a frame, on top of every widget, for each control that was drawn lit (activity above zero):
+  // the host may draw more there (AutoDJ's sparkles).
+  virtual void control_lit(const Target&, const skin::Rect&, float /*lit*/) {}
   virtual void draw_custom(const skin::ResolvedWidget&, const Target&, const skin::Style&, const skin::Rect&) = 0;
 };
 
@@ -155,6 +158,12 @@ class SkinView {
   skin::Layout layout_;
   std::vector<Slot> slots_;
   std::vector<char> hidden_;       // per widget: its own show= is false, or an ancestor's is
+  struct LitMark {
+    int widget = 0;
+    skin::Rect rect;
+    float lit = 0;
+  };
+  std::vector<LitMark> lit_marks_;  // the controls drawn lit this frame
   std::vector<char> node_hidden_;  // per skin node, as last handed to the layout solver
   struct Tex {
     std::uint32_t id = 0;

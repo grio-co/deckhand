@@ -24,6 +24,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Background analysis runs up to three tracks at once on a machine with the cores for it (one while a deck plays).
 - Library backups: DeckHand checks the library at start and keeps a copy from each of the last 7 days it ran. Settings >
   Library lists the copies, makes one on demand and restores one (at the next start; the current library is saved first).
+- Missing files: a built-in list under the Collection in the playlist tree shows every track whose file is not where
+  the library has it, with its count.
 - Right-click menus: on a track (load to a deck, pre-listen, play next, queue, add to a playlist, edit, detect cues,
   redo detected cues, analyse again), a playlist or folder (new, rename, delete), a deck's waveform and controls
   (detect or redo cues, analyse again, grid edit, scroll-speed lock), a hot cue pad (delete, loop, set), a sampler pad
@@ -42,6 +44,40 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   the zoom buttons, the backslash key (`deckN.wave_lock`) and a right-click on the waveform switch it; the right-click
   menu also puts one deck's zoom on every deck and resets the zoom.
 - Right-clicks reach the core (`dh_app_context_click`, `dh_app_window_context_click`); the macOS shell sends them.
+- AutoDJ (Mod+Alt+G, or "AutoDJ" on the play queue tab): builds its own playlists from the analysis of the library
+  (tempo, key, energy and rating, along an energy curve you choose: rises and falls, builds up, peaks in the middle or
+  stays level, for 30 minutes to 3 hours), keeps each as an ordinary playlist in the folder "AutoDJ" (a new one every
+  time, never overwriting), and plays it unattended through automix. Tracks under a minute (samples, loops) and tracks
+  whose file is gone are left out. For every pair of tracks it chooses the transition:
+  a long crossfade when the energy drops or both are quiet, a filter sweep when the next track hits harder or the keys
+  clash, an echo out or a fade when the tempos are too far apart or there is no beat grid. A track's or queue entry's
+  own transition still wins. Controls `automix.autodj`, `automix.autodj_start`, `automix.autodj_stop`,
+  `automix.autodj_generate`.
+- New automix transition `filter`: the outgoing track's filter sweeps up while the next comes in, and is open again
+  afterwards (global setting, per track, per queue entry and per mix link).
+- The controls automix operates light up on screen while it moves them (faders, bass, filter, tempo, play, effect,
+  crossfader), for as long as a ramp runs, and the AutoDJ panel shows a running log: every move with its time, deck and
+  length, every track pick and transition with the reason, and when you take a control over. The same lines go to the
+  log file, and each move is the WebSocket event `automix.action`.
+- While AutoDJ is on, the edge of the DeckHand window glows and sparkles, every control it presses or turns sparkles
+  with more sparkles dripping off it, and a box in the bottom right corner shows "AutoDJ: ON", who decides on each
+  deck (the rules or which agent and model, and when an agent is being asked), what it is doing right now, the next
+  track and transition, and the reason for that decision in its maker's own words.
+- Settings > AI: an optional agent per deck that advises AutoDJ (Claude, OpenAI, Gemini, or any OpenAI-compatible
+  server at an https address of your own). The agent picks the next track for its deck from the rules' best candidates
+  and the transition from DeckHand's own list, with its reason in the log; a slow, failed or invalid answer leaves the
+  choice to the built-in rules, and no agent ever moves a control itself. Off until switched on: when on, only title,
+  artist, tempo, key, genre and energy of the playing track and of up to eight candidates are sent. API keys are kept
+  in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
+  settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
+  cannot be used there.
+- Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
+  `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
+  selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure
+  for the reason). A track that is on a deck goes first and is separated even while a deck plays; the others wait until
+  playback stops. Until now only the REST API could start a separation. The fourth stem is now labelled INST.
+- Settings, Library, "Metadata fill": a bar shows how far the background tagger is through the watched folders, with its last
+  problem, and the AcoustID key can be typed in (shown as dots, never shown again once saved).
 - Track list: a Preview column shows every track's whole waveform with its hot cues (coloured) and memory cues, the
   pre-listen position and where the decks holding it are. A click in the waveform pre-listens from that point. The
   picture is stored when a track is loaded or pre-listened, and made for the tracks of the playlist or folder that is open in the list (one at
@@ -60,6 +96,15 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - DDJ-FLX4: SMART CFX (96 00, SHIFT 96 08) steps the effect the CFX knobs drive on both decks. The mapping had no rule
   for it although the test notes said so. The platter shows the effect's name while it is not the plain filter.
 - The cover stored in a file's ID3v2 tag (MP3) is shown on the platter of the deck the track is loaded on.
+- Automatic metadata fill (off by default, a second opt-in on top of the MusicBrainz lookup): tracks that watched folders
+  bring in are looked up by themselves; matches of 90 % or better fill empty fields as undoable batches, weaker ones wait
+  for review, and so does a sure match whose release is not the album the track already names. Settings, `deckhandctl metadata auto on|off`, `PUT /v1/metadata {"auto": true}`. docs/METADATA.md.
+- Naming tracks without an artist or title by their sound (off by default, a third opt-in): the `fpcalc` helper, when
+  installed, makes a fingerprint and AcoustID names the recording. Needs your own AcoustID application key. Not tried against
+  the real service.
+- `deckhand-tagger`, a background program that looks up the watched folders' files while DeckHand is closed and keeps the
+  answers for DeckHand to apply; it never opens the library, follows DeckHand's opt-ins, and serves the answers on a local,
+  token-protected API (docs/TAGGER.md). `scripts/install-tagger-macos.sh` runs it at login on macOS.
 - Watched music folders: drop a folder on the window, or click "+" on the Folders row of the playlist tree, and its
   audio files (sub-folders included) are added to the library. Every watched folder is scanned again when DeckHand
   starts and when it is opened in the tree, so new files come in by themselves; a green dot marks it, and Delete on it

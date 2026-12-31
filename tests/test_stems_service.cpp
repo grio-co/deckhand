@@ -8,11 +8,14 @@
 #include <fstream>
 #include <future>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
 #include "check.hpp"
 #include "deckhand/app/stems_service.hpp"
+#include "deckhand/stems/cache.hpp"
+#include "deckhand/stems/stems.hpp"
 
 namespace fs = std::filesystem;
 using namespace deckhand;
@@ -67,6 +70,71 @@ void test_first_enqueue(const fs::path& data) {
   CHECK(result.get());
   fs::remove_all(data);
 }
+// Requests as the application makes them, with a tiny real model: what runs while a deck plays, one job per track,
+// taking back the automatic ones, and what a row shows.
+void test_requests(const fs::path& data) {
+  fs::remove_all(data);
+  fs::create_directories(data / "models");
+  const fs::path model = data / "models" / "gain4.onnx";
+  fs::copy_file(fs::path(DH_STEMS_TEST_DIR) / "gain4_bsct.onnx", model);
+  std::string sha;
+  CHECK(stems::sha256_file(model, sha));
+  std::ofstream(data / "models" / "gain4.dhstems.json")
+      << R"({"format":"deckhand-stems-model/1","id":"gain4","name":"test","file":"gain4.onnx","licence":"test","source_url":"test","sha256":")" << sha
+      << R"(","sample_rate":44100,"segment_frames":4096,"channels":2,"input":{"name":"mix","layout":"BTC"},)"
+      << R"("output":{"name":"stems","layout":"BSCT"},"stems":["drums","bass","other","vocals"]})";
+  const auto write = [&](const char* name, float level) {
+    stems::Audio a;
+    a.sample_rate = 44100;
+    a.l.assign(20000, level);
+    a.r.assign(20000, -level);
+    const fs::path p = data / name;
+    std::string e;
+    CHECK(stems::write_wav(p.string(), a, 16, &e));
+    return p.string();
+  };
+
+  std::mutex m;
+  std::condition_variable cv;
+  std::set<std::int64_t> ready, failed, on_decks;
+  bool playing = true;
+  StemService svc(
+      data.string(), DH_RESOURCE_DIR, [&] { std::lock_guard<std::mutex> l(m); return playing; },
+      [&] { std::lock_guard<std::mutex> l(m); return std::vector<std::int64_t>(on_decks.begin(), on_decks.end()); });
+  svc.set_ready_sink([&](std::int64_t id) { std::lock_guard<std::mutex> l(m); ready.insert(id); cv.notify_all(); });
+  svc.set_failed_sink([&](std::int64_t id, const std::string&) { std::lock_guard<std::mutex> l(m); failed.insert(id); cv.notify_all(); });
+  const auto wait_for = [&](std::set<std::int64_t>& set, std::int64_t id) {
+    std::unique_lock<std::mutex> l(m);
+    return cv.wait_for(l, std::chrono::seconds(60), [&] { return set.count(id) != 0; });
+  };
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));  // one tick of the watcher: "a deck is playing"
+
+  std::uint64_t a = 0, b = 0, c = 0, again = 0;
+  std::string error;
+  using Origin = StemService::Origin;
+  using Kind = StemRowState::Kind;
+  CHECK(svc.row_state(1).kind == Kind::None);
+  CHECK(svc.enqueue(1, write("a.wav", 0.1f), "a", a, error, Origin::Auto) == StemService::Result::Ok);
+  CHECK(svc.enqueue(2, write("b.wav", 0.2f), "b", b, error, Origin::Auto) == StemService::Result::Ok);
+  CHECK(svc.enqueue(3, write("c.wav", 0.3f), "c", c, error) == StemService::Result::Ok);
+  CHECK(svc.enqueue(3, write("c.wav", 0.3f), "c", again, error, Origin::Auto) == StemService::Result::Ok && again == c);
+  CHECK(svc.row_state(1).kind == Kind::Queued && svc.row_state(3).kind == Kind::Queued);
+
+  { std::lock_guard<std::mutex> l(m); on_decks = {1}; }  // track 1 goes onto a deck
+  CHECK(wait_for(ready, 1));
+  CHECK(svc.row_state(1).kind == Kind::Ready && !svc.stems_file(1).empty());
+  CHECK(svc.row_state(2).kind == Kind::Queued && svc.row_state(3).kind == Kind::Queued);  // not on a deck: they wait
+
+  svc.cancel_auto();  // the automatic setting was switched off: 2 goes, 3 was asked for
+  CHECK(svc.row_state(2).kind == Kind::None && svc.row_state(3).kind == Kind::Queued);
+  { std::lock_guard<std::mutex> l(m); playing = false; }
+  CHECK(wait_for(ready, 3));
+  CHECK(svc.row_state(3).kind == Kind::Ready && svc.stems_file(2).empty());
+
+  CHECK(svc.enqueue(4, (data / "gone.wav").string(), "gone", a, error) == StemService::Result::Ok);
+  CHECK(wait_for(failed, 4));
+  CHECK(svc.row_state(4).kind == Kind::Failed && !svc.row_state(4).error.empty());
+}
 }  // namespace
 
 int main() {
@@ -92,6 +160,8 @@ int main() {
   }
   CHECK(svc.install("demucs-htdemucs", false, error) == StemService::Result::NeedLicence);
   test_first_enqueue(fs::temp_directory_path() / "deckhand_test_stems_enqueue");
+  test_requests(fs::temp_directory_path() / "deckhand_test_stems_requests");
+  fs::remove_all(fs::temp_directory_path() / "deckhand_test_stems_requests");
 
   // A recipe combines installed models: with its parts missing the install is refused (409), naming what is missing.
   const auto recipe_rows = svc.models();
