@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Files that are not on this computer (a network share, an external drive) can be copied here. Settings, Library,
   "Files not on this computer": three ways (a local copy that can be given up again, moving the library here for good,
   or only the playlists and folders marked "Keep on this computer"), the folder for the copies, an automatic step that
