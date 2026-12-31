@@ -186,7 +186,7 @@ void App::open_panel(Panel p) {
                                                                           {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
-                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}})
+                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}, {"load_cue_mode", "first_downbeat"}})
         sv_[kv.first] = lib_->setting(kv.first, kv.second);
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
@@ -747,6 +747,24 @@ void App::draw_settings(const Rect& m) {
       if (!analyse_add && analyser_) analyser_->enqueue_unanalysed();  // switched on: catch up with what was added meanwhile
     }
     y += line;
+    dl_.text(x, y, T("settings.load_cue"), 12, th.text);  // where the playhead is after a load
+    y += 18;
+    {
+      static const char* const kModes[] = {"first_downbeat", "file_start", "first_sound", "first_hot_cue"};
+      static const char* const kNames[] = {"settings.load_cue_downbeat", "settings.load_cue_start", "settings.load_cue_sound", "settings.load_cue_hot"};
+      const float bw = (rw - 12) / 4;
+      std::string cur = sv_["load_cue_mode"];
+      if (cur != "file_start" && cur != "first_sound" && cur != "first_hot_cue") cur = "first_downbeat";
+      for (int i = 0; i < 4; ++i) {
+        if (ui_button({x + (bw + 4) * static_cast<float>(i), y, bw, 24}, T(kNames[i]), cur == kModes[i]) && cur != kModes[i]) {
+          sv_["load_cue_mode"] = kModes[i];
+          save_setting("load_cue_mode", sv_["load_cue_mode"]);
+        }
+      }
+    }
+    y += line;
+    dl_.text(x, y, skin_->fit(T("settings.load_cue_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+    y += 22;
     const bool cue_in_order = sv_["cue.suggest_order"] != "rank";  // off: by usefulness (load, mix in, first drop, ...)
     if (ui_toggle({x, y, rw, 24}, T("settings.cue_order"), cue_in_order)) {
       sv_["cue.suggest_order"] = cue_in_order ? "rank" : "position";
@@ -1381,7 +1399,13 @@ void App::draw_learn(const Rect& m) {
   if (ui_button({x, y, 150, 26}, T("learn.save"), can_save, th.good) && can_save) {
     const std::string device = hub_->learn_device();
     std::string error;
-    if (hub_->learn_commit() && save_user_mapping(device, {learn_line_}, data_dir_ + "/controllers", &error)) {
+    const std::string header = hub_->learn_header();  // read before the commit, which resets the learn state
+    if (learn_line_.rfind("in hid ", 0) == 0 && header.empty()) {  // a file without the hid line would not load again
+      hub_->learn_cancel();
+      set_status(T("learn.hid_unsaved"));
+      learn_line_.clear();
+      learn_action_.clear();
+    } else if (hub_->learn_commit() && save_user_mapping(device, {learn_line_}, data_dir_ + "/controllers", &error, header)) {
       learn_saved_ = true;
       learn_note_ = T("learn.saved", {{"path", data_dir_ + "/controllers"}});
       learn_line_.clear();

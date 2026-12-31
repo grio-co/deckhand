@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
   playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
   playing deck. Cues, keys and loudness stay.
+### Added (experimental where noted in docs/EXPERIMENTAL.md)
+- Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
+- `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
+- Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
 
 ### Fixed
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).

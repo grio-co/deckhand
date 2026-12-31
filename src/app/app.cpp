@@ -4,6 +4,8 @@
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
 #include "session_record.hpp"
+#include "crash_report.hpp"
+#include "diagnostics_devices.hpp"
 #include "cover_art.hpp"
 #include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
@@ -59,6 +61,8 @@ App::App(const dh_platform& platform, const dh_config& config)
   log::set_level(static_cast<log::Level>(std::clamp(config.log_level, 0, 4)));
   log::set_file(data_dir_ + "/deckhand.log");
   DH_LOG(Info, "DeckHand starting; data in %s", data_dir_.c_str());
+  const std::vector<std::string> crashes = crash_report::take(data_dir_);
+  crash_report::install(data_dir_, "app");
 
   const std::string db_path = data_dir_ + "/library.db";
   std::string restore_status;  // the key of the line to show once the language is loaded
@@ -68,6 +72,14 @@ App::App(const dh_platform& platform, const dh_config& config)
     DH_LOG(Error, "the library was not restored: %s", e.what());
     restore_status = "backup.restore_failed";
   }
+  bool version_copied = true;  // false: not recorded, so that the copy is tried again next time
+  try {
+    const std::string copy = backup_before_new_version(db_path, crash_report::app_version());
+    if (!copy.empty()) DH_LOG(Info, "new DeckHand version: the library was copied first, to %s", copy.c_str());
+  } catch (const std::exception& e) {
+    version_copied = false;
+    DH_LOG(Error, "the library was not copied before this new version: %s", e.what());
+  }
   try {
     lib_ = std::make_unique<Library>(db_path);
   } catch (const std::exception& e) {
@@ -75,6 +87,8 @@ App::App(const dh_platform& platform, const dh_config& config)
     if (copies.empty()) throw;
     throw std::runtime_error(std::string(e.what()) + " (to restore the newest copy, run: deckhandctl restore \"" + copies.front().path + "\")");
   }
+
+  if (version_copied) lib_->set_setting("app.version", crash_report::app_version());
 
   if (!resource_dir_.empty()) {
     i18n_.load_builtin(resource_dir_ + "/lang/en.dhlang");
@@ -222,6 +236,19 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
   request_scan({});  // watched music folders: add what appeared since the last run
   if (!restore_status.empty()) set_status(T(restore_status));
+  if (diagnostics::device_watch_enabled(data_dir_)) {
+    const std::vector<std::string> gone = diagnostics::observe_devices(
+        data_dir_, {crash_report::os_description(), hub_->connected(), engine_->devices()});
+    if (!gone.empty()) {
+      std::string names;
+      for (const std::string& n : gone) names += (names.empty() ? "" : ", ") + n;
+      set_status(T("diag.devices_gone", {{"devices", names}}));
+    }
+  }
+  for (const std::string& report : crashes) {
+    DH_LOG(Warn, "crash report from an earlier run: %s", report.c_str());
+    set_status(T("crash.report", {{"path", report}}));
+  }
   start_backup_job(true, false);  // check the library and take the day's copy, off the UI thread
   pads_load_config(*lib_);
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
@@ -250,6 +277,9 @@ App::~App() {
   if (control_.joinable()) control_.join();
   session_record::remove(data_dir_);  // closed properly: nothing to restore
   session_record::mark_closed(data_dir_);
+  // Devices plugged in during this run count as seen. The system version cannot have changed since the start.
+  if (diagnostics::device_watch_enabled(data_dir_))
+    diagnostics::observe_devices(data_dir_, {crash_report::os_description(), hub_->connected(), engine_->devices()});
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
   hid_.reset();
@@ -758,6 +788,7 @@ void App::run_job(Library& lib, const Job& j) {
     }
     case Job::ScanFolder: scan_job(lib); break;
     case Job::ImportForeign: foreign_import_job(lib, j); break;
+    case Job::Duplicates: duplicates_job(lib); break;
     case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
@@ -1205,6 +1236,13 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
       info.hot_label[c.slot] = c.label;
       info.hot_color[c.slot] = c.color;
     }
+  }
+  // "First hot cue": the earliest one in the track; without one the load cue above stays. A saved main cue still wins.
+  if (lib.setting("load_cue_mode") == "first_hot_cue" && !lib.track_cues(track_id).main_cue_ms) {
+    double first = -1;
+    for (int i = 0; i < kHotCues; ++i)
+      if (loaded->hot_cue[i] >= 0 && (first < 0 || loaded->hot_cue[i] < first)) first = loaded->hot_cue[i];
+    if (first >= 0) loaded->cue_point = first;
   }
   std::sort(loaded->memory_cues.begin(), loaded->memory_cues.end());
   std::sort(info.mem.begin(), info.mem.end(), [](const MemCue& a, const MemCue& b) { return a.frame < b.frame; });
@@ -1667,9 +1705,9 @@ void App::refresh_pane_rows() {
   const std::vector<PlaylistNode> nodes = lib_->playlists();
   tree_.clear();
   tree_.push_back({TreeItem::Collection, 0, 0, T("browser.collection"), static_cast<int>(lib_->track_count())});
-  SmartRule gone;  // built in, under the Collection: every track whose file is not where the library has it
-  gone.field = SmartRule::Field::Missing;
-  tree_.push_back({TreeItem::Missing, 0, 1, T("browser.missing"), static_cast<int>(lib_->query_ids({gone}, true).size())});
+  // Built in, under the Collection: every track whose file is not where the library has it. The files are looked at by
+  // the local worker (app_local.cpp), never here: a share that does not answer must not stop the UI.
+  tree_.push_back({TreeItem::Missing, 0, 1, T("browser.missing"), static_cast<int>(missing_ids_.size())});
   const auto add_children = [&](auto&& self, std::int64_t parent, int depth) -> void {
     if (depth > 16) return;
     for (const PlaylistNode& n : nodes) {
@@ -1734,8 +1772,8 @@ void App::refresh_pane_rows() {
     std::vector<std::int64_t> ids = view_ == TreeItem::DiskFolder ? lib_->disk_folder_track_ids(disk_path_, true, search_, sort_, sort_desc_)
                                     : view_ == TreeItem::Folder   ? lib_->folder_track_ids(playlist_id_, search_, sort_, sort_desc_, &sources_)
                                     : view_ == TreeItem::Smart ? lib_->smart_track_ids(playlist_id_, search_, sort_, sort_desc_)
-                                    : view_ == TreeItem::Missing ? lib_->query_ids({gone}, true, search_, sort_, sort_desc_)
                                                            : lib_->track_ids(view_ == TreeItem::Playlist ? playlist_id_ : 0, search_, sort_, sort_desc_);
+    if (view_ == TreeItem::Missing) std::erase_if(ids, [&](std::int64_t id) { return missing_ids_.count(id) == 0; });
     double ref_bpm = 0;
     std::string ref_key;
     if (compat_on_ && compat_reference(ref_bpm, ref_key)) {  // keep what mixes with the reference: same / adjacent wheel keys, tempo within 6 % (or half / double)
@@ -1819,6 +1857,7 @@ void App::prepare_frame() {
       sync_tagger();
     }
   }
+  apply_local_marks();
   if (rows_dirty_.exchange(false)) refresh_rows();
 
   for (int i = 0; i < kMaxDecks; ++i) views_[i] = engine_->deck(i);

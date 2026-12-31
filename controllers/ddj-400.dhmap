@@ -1,0 +1,431 @@
+# DeckHand controller mapping: DDJ-400
+# Source: https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-400/DDJ-400_MIDI_Message_List_E1.pdf  (the maker's published MIDI list)
+# Untested on hardware.
+# experimental, not tested on hardware
+# Source (the maker's published MIDI message list): https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-400/DDJ-400_MIDI_Message_List_E1.pdf
+# Controls the list does not give, or that have no matching action, are left out. Jog resolution and
+# audio channel layout are not in the list.
+
+name  "DDJ-400"
+match "DDJ-400"
+
+# Vinyl mode on for both decks (set from the computer).
+init 90 17 7F
+init 91 17 7F
+
+# ---- deck 1 ----
+in button 90 0B play deck=1
+in button 90 0C cue deck=1
+in button 90 48 seek_start deck=1
+in button 90 58 sync deck=1
+in button 90 60 tempo_range deck=1
+in button 90 36 jog_touch deck=1
+in button 90 67 jog_touch deck=1
+in button 90 10 loop_in deck=1
+in button 90 11 loop_out deck=1
+in button 90 4D loop_toggle deck=1 beats=4
+in button 90 50 reloop deck=1
+in button 90 51 cue_call deck=1 dir=-1
+in button 90 53 cue_call deck=1 dir=1
+in button 90 54 pfl deck=1
+in button 90 3F modifier name=shift deck=1
+in rel B0 22 jog deck=1 surface=top
+in rel B0 23 jog deck=1 surface=side
+in rel B0 29 jog deck=1 surface=side scale=8
+in rel B0 21 jog deck=1 surface=side
+in abs14 B0 00 20 tempo deck=1
+in abs14 B0 04 24 trim deck=1
+in abs14 B0 07 27 eq_high deck=1
+in abs14 B0 0B 2B eq_mid deck=1
+in abs14 B0 0F 2F eq_low deck=1
+in abs14 B0 13 33 fader deck=1
+in abs14 B6 17 37 filter deck=1
+in button 96 46 load deck=1
+out 90 0B playing deck=1 blink=1
+out 90 0C cue deck=1 blink=1
+out 90 58 sync deck=1
+out 90 54 pfl deck=1
+out 90 10 loop deck=1
+out 90 11 loop deck=1
+out 9F 00 loaded deck=1
+out B0 02 level deck=1
+in button 90 1B pad_mode deck=1 mode=hotcue
+out 90 1B pad_mode deck=1 mode=hotcue
+in button 90 69 pad_mode deck=1 mode=keyboard
+out 90 69 pad_mode deck=1 mode=keyboard
+in button 90 6D pad_mode deck=1 mode=beatloop
+out 90 6D pad_mode deck=1 mode=beatloop
+in button 90 1E pad_mode deck=1 mode=padfx1
+out 90 1E pad_mode deck=1 mode=padfx1
+in button 90 20 pad_mode deck=1 mode=beatjump
+out 90 20 pad_mode deck=1 mode=beatjump
+in button 90 6B pad_mode deck=1 mode=padfx2
+out 90 6B pad_mode deck=1 mode=padfx2
+in button 90 22 pad_mode deck=1 mode=sampler
+out 90 22 pad_mode deck=1 mode=sampler
+in button 90 6F pad_mode deck=1 mode=keyshift
+out 90 6F pad_mode deck=1 mode=keyshift
+in button 97 00 hotcue deck=1 slot=1 userpad=1
+out 97 00 hotcue deck=1 slot=1 userpad=1
+in button 98 00 hotcue_clear deck=1 slot=1 userpad=1
+in button 97 60 beatloop deck=1 beats=0.25
+out 97 60 loop_beats deck=1 beats=0.25
+in button 97 20 beatjump deck=1 beats=-1 userpad=1
+out 97 20 loaded deck=1
+in button 97 30 sampler deck=1 slot=1
+out 97 30 sampler_playing deck=1 slot=1 mode=sampler
+in button 98 30 sampler_stop deck=1 slot=1
+in button 97 40 keyboard deck=1 slot=1 semitones=0
+out 97 40 key_shift deck=1 slot=1 mode=keyboard
+in button 97 70 keyshift deck=1 slot=1 semitones=-4
+out 97 70 key_shift deck=1 slot=1 mode=keyshift
+in button 97 10 padfx deck=1 slot=1 pad=1 effect=echo beats=1
+out 97 10 fx_on deck=1 slot=1 effect=echo mode=padfx1
+in button 97 50 padfx deck=1 slot=1 pad=1 effect=roll beats=0.5
+out 97 50 fx_on deck=1 slot=1 effect=roll mode=padfx2
+in button 97 01 hotcue deck=1 slot=2 userpad=2
+out 97 01 hotcue deck=1 slot=2 userpad=2
+in button 98 01 hotcue_clear deck=1 slot=2 userpad=2
+in button 97 61 beatloop deck=1 beats=0.5
+out 97 61 loop_beats deck=1 beats=0.5
+in button 97 21 beatjump deck=1 beats=1 userpad=2
+out 97 21 loaded deck=1
+in button 97 31 sampler deck=1 slot=2
+out 97 31 sampler_playing deck=1 slot=2 mode=sampler
+in button 98 31 sampler_stop deck=1 slot=2
+in button 97 41 keyboard deck=1 slot=2 semitones=1
+out 97 41 key_shift deck=1 slot=2 mode=keyboard
+in button 97 71 keyshift deck=1 slot=2 semitones=-3
+out 97 71 key_shift deck=1 slot=2 mode=keyshift
+in button 97 11 padfx deck=1 slot=1 pad=2 effect=ping_pong beats=1
+out 97 11 fx_on deck=1 slot=1 effect=ping_pong mode=padfx1
+in button 97 51 padfx deck=1 slot=1 pad=2 effect=transform beats=0.5
+out 97 51 fx_on deck=1 slot=1 effect=transform mode=padfx2
+in button 97 02 hotcue deck=1 slot=3 userpad=3
+out 97 02 hotcue deck=1 slot=3 userpad=3
+in button 98 02 hotcue_clear deck=1 slot=3 userpad=3
+in button 97 62 beatloop deck=1 beats=1
+out 97 62 loop_beats deck=1 beats=1
+in button 97 22 beatjump deck=1 beats=-2 userpad=3
+out 97 22 loaded deck=1
+in button 97 32 sampler deck=1 slot=3
+out 97 32 sampler_playing deck=1 slot=3 mode=sampler
+in button 98 32 sampler_stop deck=1 slot=3
+in button 97 42 keyboard deck=1 slot=3 semitones=2
+out 97 42 key_shift deck=1 slot=3 mode=keyboard
+in button 97 72 keyshift deck=1 slot=3 semitones=-2
+out 97 72 key_shift deck=1 slot=3 mode=keyshift
+in button 97 12 padfx deck=1 slot=1 pad=3 effect=reverb beats=1
+out 97 12 fx_on deck=1 slot=1 effect=reverb mode=padfx1
+in button 97 52 padfx deck=1 slot=1 pad=3 effect=pitch beats=1
+out 97 52 fx_on deck=1 slot=1 effect=pitch mode=padfx2
+in button 97 03 hotcue deck=1 slot=4 userpad=4
+out 97 03 hotcue deck=1 slot=4 userpad=4
+in button 98 03 hotcue_clear deck=1 slot=4 userpad=4
+in button 97 63 beatloop deck=1 beats=2
+out 97 63 loop_beats deck=1 beats=2
+in button 97 23 beatjump deck=1 beats=2 userpad=4
+out 97 23 loaded deck=1
+in button 97 33 sampler deck=1 slot=4
+out 97 33 sampler_playing deck=1 slot=4 mode=sampler
+in button 98 33 sampler_stop deck=1 slot=4
+in button 97 43 keyboard deck=1 slot=4 semitones=3
+out 97 43 key_shift deck=1 slot=4 mode=keyboard
+in button 97 73 keyshift deck=1 slot=4 semitones=-1
+out 97 73 key_shift deck=1 slot=4 mode=keyshift
+in button 97 13 padfx deck=1 slot=1 pad=4 effect=spiral beats=1
+out 97 13 fx_on deck=1 slot=1 effect=spiral mode=padfx1
+in button 97 53 padfx deck=1 slot=1 pad=4 effect=crusher beats=1
+out 97 53 fx_on deck=1 slot=1 effect=crusher mode=padfx2
+in button 97 04 hotcue deck=1 slot=5 userpad=5
+out 97 04 hotcue deck=1 slot=5 userpad=5
+in button 98 04 hotcue_clear deck=1 slot=5 userpad=5
+in button 97 64 beatloop deck=1 beats=4
+out 97 64 loop_beats deck=1 beats=4
+in button 97 24 beatjump deck=1 beats=-4 userpad=5
+out 97 24 loaded deck=1
+in button 97 34 sampler deck=1 slot=5
+out 97 34 sampler_playing deck=1 slot=5 mode=sampler
+in button 98 34 sampler_stop deck=1 slot=5
+in button 97 44 keyboard deck=1 slot=5 semitones=4
+out 97 44 key_shift deck=1 slot=5 mode=keyboard
+in button 97 74 keyshift deck=1 slot=5 semitones=0
+out 97 74 key_shift deck=1 slot=5 mode=keyshift
+in button 97 14 padfx deck=1 slot=1 pad=5 effect=low_cut_echo beats=1
+out 97 14 fx_on deck=1 slot=1 effect=low_cut_echo mode=padfx1
+in button 97 54 padfx deck=1 slot=1 pad=5 effect=vinyl_brake beats=1
+out 97 54 fx_on deck=1 slot=1 effect=vinyl_brake mode=padfx2
+in button 97 05 hotcue deck=1 slot=6 userpad=6
+out 97 05 hotcue deck=1 slot=6 userpad=6
+in button 98 05 hotcue_clear deck=1 slot=6 userpad=6
+in button 97 65 beatloop deck=1 beats=8
+out 97 65 loop_beats deck=1 beats=8
+in button 97 25 beatjump deck=1 beats=4 userpad=6
+out 97 25 loaded deck=1
+in button 97 35 sampler deck=1 slot=6
+out 97 35 sampler_playing deck=1 slot=6 mode=sampler
+in button 98 35 sampler_stop deck=1 slot=6
+in button 97 45 keyboard deck=1 slot=6 semitones=5
+out 97 45 key_shift deck=1 slot=6 mode=keyboard
+in button 97 75 keyshift deck=1 slot=6 semitones=1
+out 97 75 key_shift deck=1 slot=6 mode=keyshift
+in button 97 15 padfx deck=1 slot=1 pad=6 effect=filter_sweep beats=4
+out 97 15 fx_on deck=1 slot=1 effect=filter_sweep mode=padfx1
+in button 97 55 padfx deck=1 slot=1 pad=6 effect=backspin beats=1
+out 97 55 fx_on deck=1 slot=1 effect=backspin mode=padfx2
+in button 97 06 hotcue deck=1 slot=7 userpad=7
+out 97 06 hotcue deck=1 slot=7 userpad=7
+in button 98 06 hotcue_clear deck=1 slot=7 userpad=7
+in button 97 66 beatloop deck=1 beats=16
+out 97 66 loop_beats deck=1 beats=16
+in button 97 26 beatjump deck=1 beats=-8 userpad=7
+out 97 26 loaded deck=1
+in button 97 36 sampler deck=1 slot=7
+out 97 36 sampler_playing deck=1 slot=7 mode=sampler
+in button 98 36 sampler_stop deck=1 slot=7
+in button 97 46 keyboard deck=1 slot=7 semitones=6
+out 97 46 key_shift deck=1 slot=7 mode=keyboard
+in button 97 76 keyshift deck=1 slot=7 semitones=2
+out 97 76 key_shift deck=1 slot=7 mode=keyshift
+in button 97 16 padfx deck=1 slot=1 pad=7 effect=flanger beats=4
+out 97 16 fx_on deck=1 slot=1 effect=flanger mode=padfx1
+in button 97 56 padfx deck=1 slot=1 pad=7 effect=echo beats=0.25
+out 97 56 fx_on deck=1 slot=1 effect=echo mode=padfx2
+in button 97 07 hotcue deck=1 slot=8 userpad=8
+out 97 07 hotcue deck=1 slot=8 userpad=8
+in button 98 07 hotcue_clear deck=1 slot=8 userpad=8
+in button 97 67 beatloop deck=1 beats=32
+out 97 67 loop_beats deck=1 beats=32
+in button 97 27 beatjump deck=1 beats=8 userpad=8
+out 97 27 loaded deck=1
+in button 97 37 sampler deck=1 slot=8
+out 97 37 sampler_playing deck=1 slot=8 mode=sampler
+in button 98 37 sampler_stop deck=1 slot=8
+in button 97 47 keyboard deck=1 slot=8 semitones=7
+out 97 47 key_shift deck=1 slot=8 mode=keyboard
+in button 97 77 keyshift deck=1 slot=8 semitones=3
+out 97 77 key_shift deck=1 slot=8 mode=keyshift
+in button 97 17 padfx deck=1 slot=1 pad=8 effect=phaser beats=4
+out 97 17 fx_on deck=1 slot=1 effect=phaser mode=padfx1
+in button 97 57 padfx deck=1 slot=1 pad=8 effect=ping_pong beats=0.25
+out 97 57 fx_on deck=1 slot=1 effect=ping_pong mode=padfx2
+
+# ---- deck 2 ----
+in button 91 0B play deck=2
+in button 91 0C cue deck=2
+in button 91 48 seek_start deck=2
+in button 91 58 sync deck=2
+in button 91 60 tempo_range deck=2
+in button 91 36 jog_touch deck=2
+in button 91 67 jog_touch deck=2
+in button 91 10 loop_in deck=2
+in button 91 11 loop_out deck=2
+in button 91 4D loop_toggle deck=2 beats=4
+in button 91 50 reloop deck=2
+in button 91 51 cue_call deck=2 dir=-1
+in button 91 53 cue_call deck=2 dir=1
+in button 91 54 pfl deck=2
+in button 91 3F modifier name=shift deck=2
+in rel B1 22 jog deck=2 surface=top
+in rel B1 23 jog deck=2 surface=side
+in rel B1 29 jog deck=2 surface=side scale=8
+in rel B1 21 jog deck=2 surface=side
+in abs14 B1 00 20 tempo deck=2
+in abs14 B1 04 24 trim deck=2
+in abs14 B1 07 27 eq_high deck=2
+in abs14 B1 0B 2B eq_mid deck=2
+in abs14 B1 0F 2F eq_low deck=2
+in abs14 B1 13 33 fader deck=2
+in abs14 B6 18 38 filter deck=2
+in button 96 47 load deck=2
+out 91 0B playing deck=2 blink=1
+out 91 0C cue deck=2 blink=1
+out 91 58 sync deck=2
+out 91 54 pfl deck=2
+out 91 10 loop deck=2
+out 91 11 loop deck=2
+out 9F 01 loaded deck=2
+out B1 02 level deck=2
+in button 91 1B pad_mode deck=2 mode=hotcue
+out 91 1B pad_mode deck=2 mode=hotcue
+in button 91 69 pad_mode deck=2 mode=keyboard
+out 91 69 pad_mode deck=2 mode=keyboard
+in button 91 6D pad_mode deck=2 mode=beatloop
+out 91 6D pad_mode deck=2 mode=beatloop
+in button 91 1E pad_mode deck=2 mode=padfx1
+out 91 1E pad_mode deck=2 mode=padfx1
+in button 91 20 pad_mode deck=2 mode=beatjump
+out 91 20 pad_mode deck=2 mode=beatjump
+in button 91 6B pad_mode deck=2 mode=padfx2
+out 91 6B pad_mode deck=2 mode=padfx2
+in button 91 22 pad_mode deck=2 mode=sampler
+out 91 22 pad_mode deck=2 mode=sampler
+in button 91 6F pad_mode deck=2 mode=keyshift
+out 91 6F pad_mode deck=2 mode=keyshift
+in button 99 00 hotcue deck=2 slot=1 userpad=1
+out 99 00 hotcue deck=2 slot=1 userpad=1
+in button 9A 00 hotcue_clear deck=2 slot=1 userpad=1
+in button 99 60 beatloop deck=2 beats=0.25
+out 99 60 loop_beats deck=2 beats=0.25
+in button 99 20 beatjump deck=2 beats=-1 userpad=1
+out 99 20 loaded deck=2
+in button 99 30 sampler deck=2 slot=1
+out 99 30 sampler_playing deck=2 slot=1 mode=sampler
+in button 9A 30 sampler_stop deck=2 slot=1
+in button 99 40 keyboard deck=2 slot=1 semitones=0
+out 99 40 key_shift deck=2 slot=1 mode=keyboard
+in button 99 70 keyshift deck=2 slot=1 semitones=-4
+out 99 70 key_shift deck=2 slot=1 mode=keyshift
+in button 99 10 padfx deck=2 slot=1 pad=1 effect=echo beats=1
+out 99 10 fx_on deck=2 slot=1 effect=echo mode=padfx1
+in button 99 50 padfx deck=2 slot=1 pad=1 effect=roll beats=0.5
+out 99 50 fx_on deck=2 slot=1 effect=roll mode=padfx2
+in button 99 01 hotcue deck=2 slot=2 userpad=2
+out 99 01 hotcue deck=2 slot=2 userpad=2
+in button 9A 01 hotcue_clear deck=2 slot=2 userpad=2
+in button 99 61 beatloop deck=2 beats=0.5
+out 99 61 loop_beats deck=2 beats=0.5
+in button 99 21 beatjump deck=2 beats=1 userpad=2
+out 99 21 loaded deck=2
+in button 99 31 sampler deck=2 slot=2
+out 99 31 sampler_playing deck=2 slot=2 mode=sampler
+in button 9A 31 sampler_stop deck=2 slot=2
+in button 99 41 keyboard deck=2 slot=2 semitones=1
+out 99 41 key_shift deck=2 slot=2 mode=keyboard
+in button 99 71 keyshift deck=2 slot=2 semitones=-3
+out 99 71 key_shift deck=2 slot=2 mode=keyshift
+in button 99 11 padfx deck=2 slot=1 pad=2 effect=ping_pong beats=1
+out 99 11 fx_on deck=2 slot=1 effect=ping_pong mode=padfx1
+in button 99 51 padfx deck=2 slot=1 pad=2 effect=transform beats=0.5
+out 99 51 fx_on deck=2 slot=1 effect=transform mode=padfx2
+in button 99 02 hotcue deck=2 slot=3 userpad=3
+out 99 02 hotcue deck=2 slot=3 userpad=3
+in button 9A 02 hotcue_clear deck=2 slot=3 userpad=3
+in button 99 62 beatloop deck=2 beats=1
+out 99 62 loop_beats deck=2 beats=1
+in button 99 22 beatjump deck=2 beats=-2 userpad=3
+out 99 22 loaded deck=2
+in button 99 32 sampler deck=2 slot=3
+out 99 32 sampler_playing deck=2 slot=3 mode=sampler
+in button 9A 32 sampler_stop deck=2 slot=3
+in button 99 42 keyboard deck=2 slot=3 semitones=2
+out 99 42 key_shift deck=2 slot=3 mode=keyboard
+in button 99 72 keyshift deck=2 slot=3 semitones=-2
+out 99 72 key_shift deck=2 slot=3 mode=keyshift
+in button 99 12 padfx deck=2 slot=1 pad=3 effect=reverb beats=1
+out 99 12 fx_on deck=2 slot=1 effect=reverb mode=padfx1
+in button 99 52 padfx deck=2 slot=1 pad=3 effect=pitch beats=1
+out 99 52 fx_on deck=2 slot=1 effect=pitch mode=padfx2
+in button 99 03 hotcue deck=2 slot=4 userpad=4
+out 99 03 hotcue deck=2 slot=4 userpad=4
+in button 9A 03 hotcue_clear deck=2 slot=4 userpad=4
+in button 99 63 beatloop deck=2 beats=2
+out 99 63 loop_beats deck=2 beats=2
+in button 99 23 beatjump deck=2 beats=2 userpad=4
+out 99 23 loaded deck=2
+in button 99 33 sampler deck=2 slot=4
+out 99 33 sampler_playing deck=2 slot=4 mode=sampler
+in button 9A 33 sampler_stop deck=2 slot=4
+in button 99 43 keyboard deck=2 slot=4 semitones=3
+out 99 43 key_shift deck=2 slot=4 mode=keyboard
+in button 99 73 keyshift deck=2 slot=4 semitones=-1
+out 99 73 key_shift deck=2 slot=4 mode=keyshift
+in button 99 13 padfx deck=2 slot=1 pad=4 effect=spiral beats=1
+out 99 13 fx_on deck=2 slot=1 effect=spiral mode=padfx1
+in button 99 53 padfx deck=2 slot=1 pad=4 effect=crusher beats=1
+out 99 53 fx_on deck=2 slot=1 effect=crusher mode=padfx2
+in button 99 04 hotcue deck=2 slot=5 userpad=5
+out 99 04 hotcue deck=2 slot=5 userpad=5
+in button 9A 04 hotcue_clear deck=2 slot=5 userpad=5
+in button 99 64 beatloop deck=2 beats=4
+out 99 64 loop_beats deck=2 beats=4
+in button 99 24 beatjump deck=2 beats=-4 userpad=5
+out 99 24 loaded deck=2
+in button 99 34 sampler deck=2 slot=5
+out 99 34 sampler_playing deck=2 slot=5 mode=sampler
+in button 9A 34 sampler_stop deck=2 slot=5
+in button 99 44 keyboard deck=2 slot=5 semitones=4
+out 99 44 key_shift deck=2 slot=5 mode=keyboard
+in button 99 74 keyshift deck=2 slot=5 semitones=0
+out 99 74 key_shift deck=2 slot=5 mode=keyshift
+in button 99 14 padfx deck=2 slot=1 pad=5 effect=low_cut_echo beats=1
+out 99 14 fx_on deck=2 slot=1 effect=low_cut_echo mode=padfx1
+in button 99 54 padfx deck=2 slot=1 pad=5 effect=vinyl_brake beats=1
+out 99 54 fx_on deck=2 slot=1 effect=vinyl_brake mode=padfx2
+in button 99 05 hotcue deck=2 slot=6 userpad=6
+out 99 05 hotcue deck=2 slot=6 userpad=6
+in button 9A 05 hotcue_clear deck=2 slot=6 userpad=6
+in button 99 65 beatloop deck=2 beats=8
+out 99 65 loop_beats deck=2 beats=8
+in button 99 25 beatjump deck=2 beats=4 userpad=6
+out 99 25 loaded deck=2
+in button 99 35 sampler deck=2 slot=6
+out 99 35 sampler_playing deck=2 slot=6 mode=sampler
+in button 9A 35 sampler_stop deck=2 slot=6
+in button 99 45 keyboard deck=2 slot=6 semitones=5
+out 99 45 key_shift deck=2 slot=6 mode=keyboard
+in button 99 75 keyshift deck=2 slot=6 semitones=1
+out 99 75 key_shift deck=2 slot=6 mode=keyshift
+in button 99 15 padfx deck=2 slot=1 pad=6 effect=filter_sweep beats=4
+out 99 15 fx_on deck=2 slot=1 effect=filter_sweep mode=padfx1
+in button 99 55 padfx deck=2 slot=1 pad=6 effect=backspin beats=1
+out 99 55 fx_on deck=2 slot=1 effect=backspin mode=padfx2
+in button 99 06 hotcue deck=2 slot=7 userpad=7
+out 99 06 hotcue deck=2 slot=7 userpad=7
+in button 9A 06 hotcue_clear deck=2 slot=7 userpad=7
+in button 99 66 beatloop deck=2 beats=16
+out 99 66 loop_beats deck=2 beats=16
+in button 99 26 beatjump deck=2 beats=-8 userpad=7
+out 99 26 loaded deck=2
+in button 99 36 sampler deck=2 slot=7
+out 99 36 sampler_playing deck=2 slot=7 mode=sampler
+in button 9A 36 sampler_stop deck=2 slot=7
+in button 99 46 keyboard deck=2 slot=7 semitones=6
+out 99 46 key_shift deck=2 slot=7 mode=keyboard
+in button 99 76 keyshift deck=2 slot=7 semitones=2
+out 99 76 key_shift deck=2 slot=7 mode=keyshift
+in button 99 16 padfx deck=2 slot=1 pad=7 effect=flanger beats=4
+out 99 16 fx_on deck=2 slot=1 effect=flanger mode=padfx1
+in button 99 56 padfx deck=2 slot=1 pad=7 effect=echo beats=0.25
+out 99 56 fx_on deck=2 slot=1 effect=echo mode=padfx2
+in button 99 07 hotcue deck=2 slot=8 userpad=8
+out 99 07 hotcue deck=2 slot=8 userpad=8
+in button 9A 07 hotcue_clear deck=2 slot=8 userpad=8
+in button 99 67 beatloop deck=2 beats=32
+out 99 67 loop_beats deck=2 beats=32
+in button 99 27 beatjump deck=2 beats=8 userpad=8
+out 99 27 loaded deck=2
+in button 99 37 sampler deck=2 slot=8
+out 99 37 sampler_playing deck=2 slot=8 mode=sampler
+in button 9A 37 sampler_stop deck=2 slot=8
+in button 99 47 keyboard deck=2 slot=8 semitones=7
+out 99 47 key_shift deck=2 slot=8 mode=keyboard
+in button 99 77 keyshift deck=2 slot=8 semitones=3
+out 99 77 key_shift deck=2 slot=8 mode=keyshift
+in button 99 17 padfx deck=2 slot=1 pad=8 effect=phaser beats=4
+out 99 17 fx_on deck=2 slot=1 effect=phaser mode=padfx1
+in button 99 57 padfx deck=2 slot=1 pad=8 effect=ping_pong beats=0.25
+out 99 57 fx_on deck=2 slot=1 effect=ping_pong mode=padfx2
+
+# ---- mixer and browse ----
+in abs14 B6 1F 3F crossfader
+in abs14 B6 08 28 master_level
+in abs14 B6 0C 2C head_mix
+in abs14 B6 0D 2D head_level
+in rel2 B6 40 browse
+in rel2 B6 64 browse scale=10
+in button 96 41 browse_press
+in button 96 63 master_cue
+out 96 63 master_cue
+
+# ---- beat FX (effect slot 1) ----
+in button 94 10 fx_assign unit=1 target=deck1
+in button 94 11 fx_assign unit=1 target=deck2
+in button 94 14 fx_assign unit=1 target=master
+in button 94 63 fx_select unit=assigned slot=1 dir=1
+in button 94 64 fx_select unit=assigned slot=1 dir=-1
+in button 94 4A fx_time unit=assigned slot=1 dir=-1
+in button 94 4B fx_time unit=assigned slot=1 dir=1
+in abs14 B4 02 22 fx_wet unit=assigned slot=1
+in button 94 47 fx_on unit=assigned slot=1
+out 94 47 fx_on unit=assigned slot=1

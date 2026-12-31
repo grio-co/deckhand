@@ -4,6 +4,20 @@ DeckHand copies its library before a new version upgrades it, into `backups/` be
 (`library-<UTC time>-upgrade.db`; the newest five are kept). If the copy cannot be made, the library is not upgraded
 and DeckHand reports why.
 
+### Going back to an older DeckHand
+
+When a newer DeckHand first opens an existing library, it copies it first, named after the version that used it last
+(`library-<UTC time>-v<old version>-upgrade.db`, `vunknown` for versions that did not record one). These count among the
+five "before an update" copies. To go back: quit DeckHand, install the old version, then restore that copy with
+`deckhandctl restore FILE` or from Settings > Library. Changes made in the newer version since then are not in the copy.
+Only the application does this (not `deckhandctl`), and it goes by the version number in the build.
+
+## Crash reports
+
+If DeckHand or its audio engine crashes, a small text file is written to the data folder: version, operating system,
+signal or exception and stack addresses. Nothing is uploaded. At the next start it is moved to `crash-reports/` (newest
+ten kept) and the status line says where it is.
+
 By hand (add `--data DIR` for a non-default data folder):
 
     deckhandctl backup              # copy now (safe while DeckHand runs)

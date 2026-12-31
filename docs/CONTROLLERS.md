@@ -21,7 +21,8 @@ One directive per line; `#` starts a comment; bytes are hex; decks and slots cou
 
 Input kinds: `button` (non-zero = press, zero or note-off = release), `abs` (7-bit),
 `abs14` (MSB and LSB controller numbers), `rel` (0x40 = no movement), `rel2` (0x01.. clockwise,
-0x7F.. counter-clockwise).
+0x7F.. counter-clockwise), and `bend` (pitch bend, `in bend E0 tempo deck=1`: status byte only, the two
+data bytes are the 14-bit position).
 
 Other directives: `defaults pickup=1 deadzone=0.03` (soft takeover and centre dead zone for every
 absolute control, see below). Annotated examples that use every directive:
