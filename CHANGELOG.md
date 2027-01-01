@@ -12,6 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
   playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
   playing deck. Cues, keys and loudness stay.
+### Fixed
+- Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
+
 ### Added (experimental where noted in docs/EXPERIMENTAL.md)
 - Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
 - `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
