@@ -161,7 +161,7 @@ struct StemBatch {
 
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
-              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
+              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks, Duplicates,
               ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign, StemsList } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
@@ -806,9 +806,24 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void local_main();                                         // the worker
   std::vector<TrackRow> local_candidates(Library& lib);
   void request_local(const std::vector<std::int64_t>& ids);  // any thread
-  void request_local_list(std::int64_t id, bool folder);
+  void request_local_list(std::int64_t id, bool folder);      // any thread: the worker reads the list
+  // Work over many files, done by the worker so that the UI thread never waits for a share or a drive.
+  struct LocalCmd {
+    enum Kind { CopyList, CopyFolder, CopyIds, CopyAll, Restore, RestoreAll } kind = CopyAll;
+    std::int64_t id = 0;            // CopyList / CopyFolder
+    std::vector<std::int64_t> ids;  // CopyIds / Restore
+  };
+  void local_post(LocalCmd c);                             // any thread
+  void local_run(Library& lib, const LocalCmd& c);         // the worker
+  // What the worker found out about the files of the library, for the marks in the tree and the table.
+  struct LocalMarks {
+    std::set<std::int64_t> lists, missing;  // playlists with a file elsewhere; tracks whose file is gone
+    std::map<std::string, bool> dirs;       // directory -> not on this computer
+  };
+  void local_scan(Library& lib);                           // the worker
+  void apply_local_marks();                                // UI thread; takes browse_mutex_
   bool track_remote(const TrackRow& t);                      // cached per refresh
-  void local_refresh_marks();
+  void local_refresh_marks();                              // asks the worker for a new scan
   void draw_remote_mark(float x, float y, Color c);
   void draw_local_settings(float x, float& y, float rw);
   std::thread local_thread_;
@@ -818,7 +833,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::set<std::int64_t> local_failed_;      // local_mu_: not retried by the automatic step
   bool local_manual_ = false;                // local_mu_: the queue holds something asked for by hand
   std::atomic<int> local_left_{0};
-  std::map<std::string, bool> remote_dir_;   // per directory, cleared on refresh
+  std::deque<LocalCmd> local_cmds_;          // local_mu_
+  bool local_marks_wanted_ = false;          // local_mu_
+  std::optional<LocalMarks> local_marks_out_;  // local_mu_: a finished scan the UI has not taken yet
+  std::set<std::int64_t> missing_ids_;       // UI thread (browse_mutex_): from the last scan
+  std::map<std::string, bool> remote_dir_;   // per directory, replaced by each scan
   std::set<std::int64_t> remote_lists_;      // playlists that hold a file that is not here
   bool compat_reference(double& bpm, std::string& key);     // the track the compatible filter is about
   void drop_rows_on_playlist(std::int64_t playlist_id);     // browse_mutex_ held
@@ -869,6 +888,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void draw_relink(const Rect& m);
   void draw_tools(const Rect& m);  // app_tools.cpp: stem models, trash, edit history, duplicates
   void tools_reload();
+  void duplicates_job(Library& lib);  // loader thread: hashes some files and looks for duplicates
   // ---- suggestions and preparation mode (app_next.cpp) ----
   void draw_suggest(const Rect& m);
   void draw_prep_mode(const Rect& m);
@@ -1367,6 +1387,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<DeletedTrack> tools_trash_;
   std::vector<TrackEditRecord> tools_edits_;
   std::vector<DuplicateGroup> tools_dups_;
+  struct DupResult {
+    std::vector<DuplicateGroup> groups;
+    int left = 0;  // files still to hash
+  };
+  std::optional<DupResult> dups_result_;  // state_mutex_: from the loader thread, taken by the Library tools panel
   std::string tools_licence_id_, tools_install_seen_;
   std::string status_note_;  // UI thread; shown via set_status on the next frame
   double now_ = 0;

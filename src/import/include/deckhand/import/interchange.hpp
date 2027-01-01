@@ -76,6 +76,18 @@ InterchangeStats import_traktor_nml(Library& lib, const std::string& path, const
 // loops and beat grid Serato keeps inside MP3, AIFF, WAV and FLAC files. Those files are only read.
 InterchangeStats import_serato(Library& lib, const std::string& folder, const InterchangeImportOptions& options = {});
 
+// EXPERIMENTAL (see docs/EXPERIMENTAL.md): Serato play history, from community notes, never checked on real files.
+struct SeratoPlay {
+  std::string path, title, artist;
+  std::int64_t started_at_ms = 0, played_ms = 0;
+  int deck = 0;  // 1..4, 0 unknown
+};
+// The plays of one session file's bytes. Anything unreadable is left out; garbage gives an empty list.
+std::vector<SeratoPlay> parse_serato_session(const std::string& bytes);
+// A .session file, a folder of them, "_Serato_" or the folder holding it. Only plays of tracks already in the library
+// are added to the history; running it again adds nothing twice.
+InterchangeStats import_serato_history(Library& lib, const std::string& path, const InterchangeImportOptions& options = {});
+
 // ---- M3U8 -------------------------------------------------------------------------------------------------------
 // A folder id exports every playlist below it, flattened, in tree order.
 InterchangeExportStats export_playlist_m3u8(Library& lib, std::int64_t playlist_id, const std::string& path,

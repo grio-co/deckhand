@@ -517,9 +517,21 @@ bool parse_line(Mapping& m, const std::string& line, std::string& why) {
       if (!parse_args(t, i + 1, a, why)) return false;
       if (!make_field(a, r.hid, why)) return false;
     } else {
-      if (t.size() < 5 || !lookup(kInKinds, t[1], kind)) { why = "expected: in <kind> <status> <data1> <action>"; return false; }
+      const bool bend = t.size() > 1 && t[1] == "bend";
+      if (bend) kind = int(InKind::Bend);
+      if (t.size() < (bend ? 4u : 5u) || (!bend && !lookup(kInKinds, t[1], kind))) {
+        why = "expected: in <kind> <status> <data1> <action>, or in bend <status> <action>";
+        return false;
+      }
       r.kind = static_cast<InKind>(kind);
-      if (!hex_byte(t[i++], r.status) || !hex_byte(t[i++], r.data1)) { why = "bad status or data byte"; return false; }
+      if (!hex_byte(t[i++], r.status)) { why = "bad status or data byte"; return false; }
+      if (bend) {
+        if ((r.status & 0xF0) != 0xE0) { why = "bend needs a pitch bend status (E0..EF)"; return false; }
+        r.data1 = 0;
+      } else if (!hex_byte(t[i++], r.data1)) {
+        why = "bad status or data byte";
+        return false;
+      }
       if (r.kind == InKind::Abs14 && (i >= t.size() || !hex_byte(t[i++], r.data1_lsb))) { why = "abs14 needs MSB and LSB"; return false; }
       if (i >= t.size() || !lookup(kActions, t[i], action)) { why = "unknown action"; return false; }
       r.action = static_cast<Action>(action);
@@ -678,7 +690,7 @@ void line_keys(const std::string& line, std::string& control, std::string& actio
   const std::vector<std::string> t = tokens(line);
   control.clear();
   action.clear();
-  if (t.size() < 5 || (t[0] != "in" && t[0] != "out")) return;
+  if (t.size() < 4 || (t[0] != "in" && t[0] != "out")) return;
   std::size_t first = 4;  // first token after the address
   if (t[1] == "hid") {  // field tokens (key=value) identify the control; then kind (in) / state (out)
     std::size_t k = 2;
@@ -686,6 +698,9 @@ void line_keys(const std::string& line, std::string& control, std::string& actio
     for (; k < t.size() && t[k].find('=') != std::string::npos; ++k) control += " " + t[k];
     first = t[0] == "in" ? k + 1 : k;
     if (first >= t.size()) { control.clear(); return; }
+  } else if (t[0] == "in" && t[1] == "bend") {
+    control = "in " + upper(t[2]) + " BEND";
+    first = 3;
   } else if (t[0] == "in") {
     control = "in " + upper(t[2]) + " " + upper(t[3]);
     first = t[1] == "abs14" ? 5 : 4;
@@ -1368,7 +1383,8 @@ void ControllerHub::handle(Active& a, std::uint8_t status, std::uint8_t d1, std:
     status = static_cast<std::uint8_t>(0x90 | (status & 0x0F));
     d2 = 0;
   }
-  const auto range = a.map->index.equal_range(static_cast<std::uint16_t>(status << 8 | d1));
+  const std::uint8_t key1 = (status & 0xF0) == 0xE0 ? 0 : d1;  // pitch bend: d1 is part of the value
+  const auto range = a.map->index.equal_range(static_cast<std::uint16_t>(status << 8 | key1));
   for (auto it = range.first; it != range.second; ++it) {
     const std::size_t idx = it->second;
     const InRule r = effective(a, a.map->in[idx]);
@@ -1376,6 +1392,9 @@ void ControllerHub::handle(Active& a, std::uint8_t status, std::uint8_t d1, std:
       case InKind::Button: dispatch_button(a, idx, r, d2 > 0); break;
       case InKind::Abs:
         if (allowed(a, r)) value(a, idx, r, static_cast<float>(d2) / 127.0f);
+        break;
+      case InKind::Bend:
+        if (allowed(a, r)) value(a, idx, r, static_cast<float>((d2 << 7) | d1) / 16383.0f);
         break;
       case InKind::Abs14: {
         (d1 == r.data1 ? a.msb : a.lsb)[idx] = d2;

@@ -67,7 +67,7 @@ XTrack traktor_track(const XNode& e, int& ignored) {
     t.genre = i->str("GENRE");
     t.comment = i->str("COMMENT");
     t.key = i->str("KEY");
-    if (parse_num(i->attr("RANKING"), v) && v > 0) t.rating = std::clamp(static_cast<int>(std::lround(v / 51.0)), 0, 5);
+    if (parse_num(i->attr("RANKING"), v) && v > 0) t.rating = std::clamp(static_cast<int>(std::lround(std::min(v, 255.0) / 51.0)), 0, 5);
     if (parse_num(i->attr("PLAYTIME"), v) && v > 0 && v < 1e6) t.duration_ms = std::llround(v * 1000.0);
     if (parse_num(i->attr("BITRATE"), v) && v > 0 && v < 1e10) t.bitrate = static_cast<int>(v / 1000.0);
     if (parse_num(i->attr("PLAYCOUNT"), v) && v > 0 && v < 1e7) t.play_count = static_cast<int>(v);
@@ -90,6 +90,7 @@ XTrack traktor_track(const XNode& e, int& ignored) {
     parse_num(c.attr("LEN"), len);
     parse_num(c.attr("TYPE"), type);
     parse_num(c.attr("HOTCUE"), hot);
+    if (!(type >= 0 && type < 100)) type = -1;  // out of int range must not reach the casts below
     if (static_cast<int>(type) == 4) {  // the grid anchor: a beat that is the first of a bar
       if (t.grid.empty() && bpm > 0) {
         BeatSection b;
@@ -163,6 +164,7 @@ std::string utf16be(const std::string& d, std::size_t at, std::size_t n) {
         i += 2;
       }
     }
+    if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;  // an unpaired surrogate would make invalid UTF-8
     if (cp != 0) append_utf8(out, cp);
   }
   return out;
@@ -398,7 +400,136 @@ InterchangeStats apply_foreign(Library& lib, const InterchangeImportOptions& opt
   return st;
 }
 
+// ---- Serato: play history (experimental) -----------------------------------------------------------------------------
+// History/Sessions/<n>.session holds the same tagged chunks as a crate: "oent" entries, each with an "adat" chunk of
+// [u32 field id][u32 length][value] fields. There is no published specification: the ids below come from community
+// notes and have not been checked against real files.
+constexpr std::uint32_t kPlayPath = 2, kPlayTitle = 6, kPlayArtist = 7, kPlayStart = 28, kPlayEnd = 29, kPlayDeck = 31,
+                        kPlaySeconds = 45;
+constexpr std::uint32_t kLastSaneTime = 4102444800u;  // 2100-01-01
+constexpr std::uint32_t kMaxPlaySeconds = 24 * 3600;
+
 }  // namespace
+
+std::vector<SeratoPlay> parse_serato_session(const std::string& d) {
+  std::vector<SeratoPlay> out;
+  serato_fields(d, 0, d.size(), [&](const std::string& tag, std::size_t p, std::size_t n) {
+    if (tag != "oent") return;
+    serato_fields(d, p, p + n, [&](const std::string& inner, std::size_t q, std::size_t m) {
+      if (inner != "adat") return;
+      SeratoPlay play;
+      std::uint32_t start = 0, end = 0, seconds = 0;
+      for (std::size_t at = q, stop = q + m; stop - at >= 8;) {
+        const std::uint32_t id = be32(d, at);
+        const std::size_t len = be32(d, at + 4);
+        at += 8;
+        if (len > stop - at) break;
+        const std::uint32_t number = len == 4 ? be32(d, at) : 0;
+        if (id == kPlayPath) play.path = utf16be(d, at, len);
+        else if (id == kPlayTitle) play.title = utf16be(d, at, len);
+        else if (id == kPlayArtist) play.artist = utf16be(d, at, len);
+        else if (id == kPlayStart) start = number;
+        else if (id == kPlayEnd) end = number;
+        else if (id == kPlayDeck && number >= 1 && number <= 4) play.deck = static_cast<int>(number);
+        else if (id == kPlaySeconds) seconds = number;
+        at += len;
+      }
+      if (play.path.empty() || start == 0 || start >= kLastSaneTime) return;
+      if ((seconds == 0 || seconds > kMaxPlaySeconds) && end > start) seconds = end - start;
+      if (seconds > kMaxPlaySeconds) seconds = 0;
+      if (play.path.size() > 2 && play.path[1] == ':') std::replace(play.path.begin(), play.path.end(), '\\', '/');
+      else if (play.path[0] != '/') play.path.insert(play.path.begin(), '/');
+      play.started_at_ms = static_cast<std::int64_t>(start) * 1000;
+      play.played_ms = static_cast<std::int64_t>(seconds) * 1000;
+      out.push_back(std::move(play));
+    });
+  });
+  return out;
+}
+
+InterchangeStats import_serato_history(Library& lib, const std::string& path, const InterchangeImportOptions& opt) {
+  InterchangeStats st;
+  st.dry_run = opt.dry_run;
+  try {
+    const fs::path given = from_utf8(path);
+    std::error_code ec;
+    std::vector<fs::path> files;
+    if (fs::is_regular_file(given, ec)) {
+      files.push_back(given);
+    } else {
+      for (const fs::path& dir : {given / "_Serato_" / "History" / "Sessions", given / "History" / "Sessions", given}) {
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+          if (it->path().extension() == ".session") files.push_back(it->path());
+        if (!files.empty()) break;
+      }
+      std::sort(files.begin(), files.end());
+    }
+    EditScope import_scope("import");
+    Transaction tx(lib.db());
+    Db& db = lib.db();
+    const auto mapped = [&](const char* entity, const std::string& key) {
+      Stmt s(db, "SELECT local_id FROM import_map WHERE source = 'serato-history' AND entity = ?1 AND source_id = ?2");
+      s.bind(1, entity).bind(2, key);
+      return s.step() ? s.i64(0) : std::int64_t{0};
+    };
+    const auto remember = [&](const char* entity, const std::string& key, std::int64_t id) {
+      Stmt s(db, "INSERT OR REPLACE INTO import_map(source, source_id, entity, local_id) VALUES ('serato-history', ?1, ?2, ?3)");
+      s.bind(1, key).bind(2, entity).bind(3, id);
+      s.run();
+    };
+    for (const fs::path& file : files) {
+      std::error_code e2;
+      if (fs::file_size(file, e2) > kMaxForeignBytes || e2) continue;
+      const std::u8string full = file.u8string(), name = file.filename().u8string();
+      std::string bytes, error;
+      if (!read_file(std::string(full.begin(), full.end()), bytes, error)) {
+        if (st.warnings.size() < 50) st.warnings.push_back(error);
+        continue;
+      }
+      std::vector<SeratoPlay> plays = parse_serato_session(bytes);
+      if (plays.empty()) continue;
+      std::stable_sort(plays.begin(), plays.end(),
+                       [](const SeratoPlay& a, const SeratoPlay& b) { return a.started_at_ms < b.started_at_ms; });
+      const std::string session_key = std::string(name.begin(), name.end()) + ":" + std::to_string(plays.front().started_at_ms);
+      std::int64_t session = mapped("session", session_key);
+      for (const SeratoPlay& play : plays) {
+        ++st.tracks_in_file;
+        const auto track = lib.track_id_for_path(play.path);
+        if (!track) {  // not in the library: nothing to attach the play to; a later run picks it up
+          ++st.tracks_skipped;
+          if (st.missing_paths.size() < 200) st.missing_paths.push_back(play.path);
+          continue;
+        }
+        const std::string key = std::to_string(play.started_at_ms) + ":" + std::to_string(play.deck) + ":" + play.path;
+        if (mapped("play", key)) continue;  // imported before
+        if (!session) {
+          Stmt i(db, "INSERT INTO history_sessions(started_at) VALUES (?1)");
+          i.bind(1, plays.front().started_at_ms);
+          i.run();
+          session = db.last_insert_id();
+          remember("session", session_key, session);
+        }
+        const std::string deck = play.deck ? std::string(1, static_cast<char>('A' + play.deck - 1)) : std::string("import");
+        const std::int64_t id = lib.add_history(session, *track, deck, play.started_at_ms);
+        lib.set_history_played(id, play.played_ms);
+        remember("play", key, id);
+        ++st.history_entries;
+      }
+    }
+    if (st.tracks_in_file == 0) {
+      st.error = "no plays found in " + path + " (looked for Serato .session files)";
+      return st;
+    }
+    if (st.history_entries > 0) lib.rebuild_transitions();
+    if (!opt.dry_run) tx.commit();
+    st.ok = true;
+  } catch (const std::exception& e) {
+    st = InterchangeStats{};
+    st.dry_run = opt.dry_run;
+    st.error = std::string("import failed, nothing was changed: ") + e.what();
+  }
+  return st;
+}
 
 InterchangeStats import_traktor_nml(Library& lib, const std::string& path, const InterchangeImportOptions& opt) {
   InterchangeStats st;

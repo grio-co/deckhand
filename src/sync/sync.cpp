@@ -1,5 +1,7 @@
 #include "deckhand/sync/sync.hpp"
 
+#include <utility>
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -383,6 +385,97 @@ std::string SyncEngine::fingerprint_file(const std::string& path) {
   return "f1-" + hex_of(size) + "-" + h.hex();
 }
 
+namespace {
+// Where the audio itself lies in a file, leaving out the tag blocks that taggers rewrite: ID3 and APE tags, FLAC
+// metadata blocks, and everything but the sample chunk of WAV / AIFF / MP4. A format not listed (Ogg rewrites its
+// audio pages when retagged) counts as audio throughout.
+std::pair<std::uint64_t, std::uint64_t> audio_range(std::ifstream& in, std::uint64_t size) {
+  const auto read = [&](std::uint64_t at, unsigned char* out, std::size_t n) {
+    if (at > size || size - at < n) return false;
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(at));
+    in.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));
+    return static_cast<std::size_t>(in.gcount()) == n;
+  };
+  const auto is = [](const unsigned char* p, const char* tag) { return std::memcmp(p, tag, std::strlen(tag)) == 0; };
+  const auto be = [](const unsigned char* p, int n) {
+    std::uint64_t v = 0;
+    for (int i = 0; i < n; ++i) v = v << 8 | p[i];
+    return v;
+  };
+  const auto le = [](const unsigned char* p, int n) {
+    std::uint64_t v = 0;
+    for (int i = n - 1; i >= 0; --i) v = v << 8 | p[i];
+    return v;
+  };
+  std::uint64_t begin = 0, end = size;
+  unsigned char h[32];
+  while (read(begin, h, 10) && is(h, "ID3") && !((h[6] | h[7] | h[8] | h[9]) & 0x80)) {
+    const std::uint64_t n = std::uint64_t(h[6]) << 21 | std::uint64_t(h[7]) << 14 | std::uint64_t(h[8]) << 7 | h[9];
+    begin += 10 + n + ((h[5] & 0x10) ? 10 : 0);
+  }
+  if (end >= 128 && read(end - 128, h, 3) && is(h, "TAG")) end -= 128;
+  if (end >= 32 && read(end - 32, h, 32) && is(h, "APETAGEX")) {
+    const std::uint64_t n = le(h + 12, 4) + ((le(h + 20, 4) & 0x80000000u) ? 32 : 0);
+    if (n <= end) end -= n;
+  }
+  if (!read(begin, h, 12)) return {std::min(begin, end), end};
+  if (is(h, "fLaC")) {
+    std::uint64_t at = begin + 4;
+    while (read(at, h, 4)) {
+      at += 4 + be(h + 1, 3);
+      if (h[0] & 0x80) break;  // the last metadata block
+    }
+    begin = at;
+  } else if ((is(h, "RIFF") && is(h + 8, "WAVE")) || (is(h, "FORM") && (is(h + 8, "AIFF") || is(h + 8, "AIFC")))) {
+    const bool wav = is(h, "RIFF");
+    for (std::uint64_t at = begin + 12; read(at, h, 8);) {
+      const std::uint64_t n = wav ? le(h + 4, 4) : be(h + 4, 4);
+      if (is(h, wav ? "data" : "SSND")) return {at + 8, std::min(at + 8 + n, size)};
+      at += 8 + n + (n & 1);
+    }
+  } else if (is(h + 4, "ftyp")) {
+    for (std::uint64_t at = begin; read(at, h, 8);) {
+      std::uint64_t n = be(h, 4), head = 8;
+      const bool mdat = is(h + 4, "mdat");
+      if (n == 1 && read(at + 8, h + 8, 8)) n = be(h + 8, 8), head = 16;
+      else if (n == 0) n = size - at;
+      if (n < head || n > size - at) break;
+      if (mdat) return {at + head, at + n};
+      at += n;
+    }
+  }
+  return {std::min(begin, end), end};
+}
+
+// Like fingerprint_file, over the audio only: equal before and after a file is retagged. "" if unreadable.
+std::string audio_only_hash(const std::string& path) {
+  std::error_code ec;
+  const auto size = fs::file_size(fs::path(path), ec);
+  if (ec) return {};
+  std::ifstream in(fs::path(path), std::ios::binary);
+  if (!in) return {};
+  const auto [begin, end] = audio_range(in, size);
+  const std::uint64_t length = end - begin;
+  if (!length) return {};
+  constexpr std::uint64_t kWin = 64 * 1024;
+  Hash128 h;
+  std::vector<char> buf(kWin);
+  const auto window = [&](std::uint64_t at, std::uint64_t len) {
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(begin + at));
+    in.read(buf.data(), static_cast<std::streamsize>(len));
+    h.add(buf.data(), static_cast<std::size_t>(in.gcount()));
+  };
+  if (length <= 4 * kWin) {
+    for (std::uint64_t at = 0; at < length; at += kWin) window(at, std::min(kWin, length - at));
+  } else {
+    for (const std::uint64_t at : {length / 4, length / 2, length / 4 * 3}) window(at, kWin);
+  }
+  return "a1-" + hex_of(length) + "-" + h.hex();
+}
+}  // namespace
+
 // ==== engine ==================================================================================================
 
 struct SyncEngine::Impl {
@@ -445,6 +538,8 @@ struct SyncEngine::Impl {
         "CREATE TABLE IF NOT EXISTS sync_track(track_id INTEGER PRIMARY KEY, fp TEXT NOT NULL, path TEXT,"
         " size INTEGER NOT NULL DEFAULT 0, mtime INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_sync_track_fp ON sync_track(fp);"
+        // Local only: the hash of each file's audio without its tags, so that retagging keeps the track's identity.
+        "CREATE TABLE IF NOT EXISTS sync_audio_id(track_id INTEGER PRIMARY KEY, afp TEXT NOT NULL);"
         "CREATE TABLE IF NOT EXISTS sync_files(dev TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL,"
         " status INTEGER NOT NULL, PRIMARY KEY(dev, name));"
         "CREATE TABLE IF NOT EXISTS sync_ana(fp TEXT NOT NULL, comp TEXT NOT NULL, h TEXT NOT NULL, PRIMARY KEY(fp, comp));");
@@ -625,6 +720,19 @@ struct SyncEngine::Impl {
     s.bind(1, id).bind(2, c.fp).bind(3, c.path).bind(4, c.size).bind(5, c.mtime).bind(6, static_cast<std::int64_t>(c.missing));
     s.run();
   }
+  // Empty with a host-supplied fingerprint (its paths need not be readable files) and for unreadable files.
+  std::string audio_hash(const std::string& path) { return cfg.fingerprint ? std::string() : audio_only_hash(path); }
+  std::string stored_audio_hash(std::int64_t id) {
+    Stmt s(db, "SELECT afp FROM sync_audio_id WHERE track_id = ?1");
+    s.bind(1, id);
+    return s.step() ? s.text(0) : std::string();
+  }
+  void save_audio_hash(std::int64_t id, const std::string& afp) {
+    if (afp.empty()) return;  // keep the last one known
+    Stmt s(db, "INSERT OR REPLACE INTO sync_audio_id(track_id, afp) VALUES (?1,?2)");
+    s.bind(1, id).bind(2, afp);
+    s.run();
+  }
   static std::int64_t mtime_of(const std::string& path, std::int64_t& size) {
     std::error_code ec;
     size = static_cast<std::int64_t>(fs::file_size(fs::path(path), ec));
@@ -688,11 +796,13 @@ struct SyncEngine::Impl {
     c.path = path;
     c.mtime = mtime_of(path, c.size);
     save_track_cache(id, c);
+    save_audio_hash(id, audio_hash(path));
     return true;
   }
 
   void capture_tracks(std::unordered_map<std::string, std::int64_t>& fp2id_out) {
     db.exec("DELETE FROM sync_track WHERE track_id NOT IN (SELECT id FROM tracks)");
+    db.exec("DELETE FROM sync_audio_id WHERE track_id NOT IN (SELECT track_id FROM sync_track)");
     auto cache = load_track_cache();
     std::vector<LiveTrack> live;
     {
@@ -725,11 +835,15 @@ struct SyncEngine::Impl {
         const std::int64_t mt = mtime_of(t.path, size);
         if (size == it->second.size && mt == it->second.mtime) {
           t.fp = it->second.fp;
+          if (stored_audio_hash(t.id).empty()) save_audio_hash(t.id, audio_hash(t.path));  // libraries from before
           continue;
         }
       }
       std::string fp;
       if (exists || cfg.fingerprint) fp = compute_fp(t.path);
+      // Only the tags changed: the same track, under the name the other devices know it by.
+      const std::string afp = exists ? audio_hash(t.path) : std::string();
+      if (have && !afp.empty() && afp == stored_audio_hash(t.id)) fp = it->second.fp;
       if (fp.empty() && have) fp = it->second.fp;  // offline drive: keep the identity we already know
       if (fp.empty()) continue;                      // never seen readable: not synced yet
       TC c;
@@ -741,6 +855,7 @@ struct SyncEngine::Impl {
         c.mtime = it->second.mtime;
       }
       save_track_cache(t.id, c);
+      save_audio_hash(t.id, afp);
       t.fp = fp;
     }
     // Group by fingerprint: the best row is canonical, the others are aliases of it.
@@ -839,7 +954,9 @@ struct SyncEngine::Impl {
       const std::string prefix = fp + "#";
       const auto& cs = st.ent[State::idx('C')];
       for (auto it = cs.lower_bound(prefix); it != cs.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
-        if (!seen.count(it->first.substr(prefix.size())) && st.alive('C', it->first)) put('C', it->first, "_del", Val::integer(1));
+        // A cue whose "kind" has not arrived yet (partial transfer) was never written here: its absence is no removal.
+        if (!seen.count(it->first.substr(prefix.size())) && st.alive('C', it->first) && st.find('C', it->first, "kind"))
+          put('C', it->first, "_del", Val::integer(1));
       }
     }
     // Tracks that were alive in the merged state but are gone from this library.
@@ -884,7 +1001,10 @@ struct SyncEngine::Impl {
       }
       put('P', eid, "name", Val::text(r.name), back);
       put('P', eid, "is_folder", Val::integer(r.folder ? 1 : 0), back);
-      put('P', eid, "parent", Val::text(r.parent ? pm.l2e[r.parent] : std::string()), back);
+      // A parent that has not arrived yet (partial transfer) shows as top level here: that is not a move.
+      const std::string known = st.text('P', eid, "parent");
+      if (back || r.parent || known.empty() || st.entity('P', known))
+        put('P', eid, "parent", Val::text(r.parent ? pm.l2e[r.parent] : std::string()), back);
     }
     // Order within each parent.
     Tree tree = build_tree(st);
@@ -1424,7 +1544,8 @@ struct SyncEngine::Impl {
       };
       const auto done = [&](const F& f) {
         const auto k = known.find({device, f.name});
-        return k != known.end() && k->second.first == f.size;
+        // Only a file read completely is done: a sync tool may give a file its full size before all of its content.
+        return k != known.end() && k->second.first == f.size && k->second.second == 1;
       };
       std::uint64_t cover = 0;  // logs older than the newest complete snapshot are covered by it
       for (auto it = files.rbegin(); it != files.rend(); ++it) {
@@ -1513,8 +1634,10 @@ struct SyncEngine::Impl {
         if (st.merge(rec.kind, rec.eid, rec.field, rec.st, rec.v)) ++r.records_applied;
       }
       if (skip) continue;  // not recorded as read, so it is tried again once the passphrase matches
-      if (f.pf.unsupported) r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem);
-      else if (!f.pf.complete) {
+      if (f.pf.unsupported) {
+        ++r.files_skipped;
+        r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem);
+      } else if (!f.pf.complete) {
         ++r.files_corrupt;
         r.warnings.push_back(f.dev + "/" + f.name + ": " + f.pf.problem + "; " + std::to_string(f.pf.regs.size()) +
                              " valid records used");
@@ -1559,14 +1682,22 @@ struct SyncEngine::Impl {
         case 'Q': dirty_q.insert(eid); break;
       }
     }
-    if (!dirty_t.empty()) materialize_tracks(dirty_t);
+    std::set<std::string> created_t;
+    if (!dirty_t.empty()) materialize_tracks(dirty_t, created_t);
+    // Cues can arrive before their track (files transferred one by one): write them now that the track exists.
+    const auto& all_cues = st.ent[State::idx('C')];
+    for (const auto& fp : created_t) {
+      const std::string prefix = fp + "#";
+      for (auto it = all_cues.lower_bound(prefix); it != all_cues.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+        dirty_c.insert(it->first);
+    }
     Maps maps = track_maps();
     for (const auto& eid : dirty_c) materialize_cue(eid, maps);
     std::set<std::int64_t> fresh_playlists;
     if (dirty_p) materialize_playlists(fresh_playlists);
     if (dirty_p || !dirty_q.empty()) materialize_smart(dirty_q, dirty_p);
     if (dirty_p || !dirty_e_pl.empty() || !dirty_t.empty()) materialize_entries(dirty_e_pl, dirty_t, fresh_playlists, maps);
-    if (dirty_hs) materialize_history(maps);
+    if (dirty_hs || !dirty_t.empty()) materialize_history(maps);
     materialize_links();
     materialize_analysis();
     for (const auto& key : dirty_g) {
@@ -1575,7 +1706,7 @@ struct SyncEngine::Impl {
     }
   }
 
-  void materialize_tracks(const std::set<std::string>& fps) {
+  void materialize_tracks(const std::set<std::string>& fps, std::set<std::string>& created) {
     EditScope sync_scope("sync");  // field changes arriving from the other device are journalled as sync edits
     Maps maps = track_maps();
     std::unordered_map<std::string, std::vector<std::int64_t>> all_ids;
@@ -1606,6 +1737,7 @@ struct SyncEngine::Impl {
       const bool existed = id != 0;
       if (!id) id = create_track_row(fp, e);
       if (!id) continue;
+      if (!existed) created.insert(fp);
       const Library::FieldValues before = existed ? lib.edit_snapshot(id) : Library::FieldValues();
       std::string sql = "UPDATE tracks SET ";
       std::vector<const Val*> vals;
@@ -1711,15 +1843,25 @@ struct SyncEngine::Impl {
       if (s.step()) row = s.i64(0);
     }
     if (!st.alive('C', eid)) {
+      std::vector<Cue> before = lib.cues(tid);
       if (row) {
         Stmt d(db, "DELETE FROM cues WHERE id = ?1");
         d.bind(1, row);
         d.run();
       }
+      if (kind.t == Val::Text) {  // removed elsewhere before this library ever had it: remember that too
+        Cue gone;
+        gone.slot = key[0] == 's' ? static_cast<int>(std::strtol(key.c_str() + 1, nullptr, 10)) : -1;
+        gone.start_ms = start.t == Val::Real ? start.d : key[0] == 's' ? 0.0 : std::strtod(key.c_str() + 2, nullptr);
+        before.push_back(gone);
+      }
+      lib.note_removed_cues(tid, before);  // so importing the same file again does not bring it back
       return;
     }
-    const std::string k = kind.t == Val::Text ? kind.s : key[0] == 'l' ? "loop" : key[0] == 's' ? "hot" : "memory";
+    if (kind.t != Val::Text) return;  // the rest of this cue has not arrived yet
+    const std::string k = kind.s;
     if (row) {
+      const std::vector<Cue> before = lib.cues(tid);
       Stmt u(db, "UPDATE cues SET kind = ?1, start_ms = ?2, end_ms = ?3, label = ?4, color = ?5 WHERE id = ?6");
       u.bind(1, k);
       bind_opt(u, 2, start.t == Val::Null ? Val::real(0) : start);
@@ -1728,6 +1870,7 @@ struct SyncEngine::Impl {
       bind_opt(u, 5, color);
       u.bind(6, row);
       u.run();
+      lib.note_removed_cues(tid, before);  // a moved cue: the old position stays removed, as for a move made here
     } else {
       Stmt i(db, "INSERT INTO cues(track_id, kind, slot, start_ms, end_ms, label, color) VALUES (?1,?2,?3,?4,?5,?6,?7)");
       i.bind(1, tid).bind(2, k);
@@ -1870,6 +2013,12 @@ struct SyncEngine::Impl {
         Stmt u(db, "UPDATE history SET played_ms = ?1 WHERE id = ?2 AND played_ms != ?1");
         u.bind(1, played).bind(2, have->second);
         u.run();
+        const auto late = maps.fp2id.find(st.text('H', eid, "trk"));  // the play arrived before its track
+        if (late != maps.fp2id.end()) {
+          Stmt t(db, "UPDATE history SET track_id = ?1 WHERE id = ?2 AND track_id IS NULL");
+          t.bind(1, late->second).bind(2, have->second);
+          t.run();
+        }
         continue;
       }
       const auto sess = sm.e2l.find(st.text('H', eid, "sess"));
@@ -2716,7 +2865,9 @@ struct SyncEngine::Impl {
       } else {
         fs::remove(part, e3);
       }
-      if (compute_fp(dest.string()) != w.fp || !link_track(w.id, w.fp, dest.string())) {
+      // The bytes were checked against the stored object's own hash. They need not match the track's name, which stays
+      // the same when a file is retagged before it was uploaded.
+      if (!link_track(w.id, w.fp, dest.string())) {
         ++rep.failed;
         rep.warnings.push_back(base + ": the copied file does not match its track");
         continue;

@@ -7,6 +7,14 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ### Fixed
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
+- Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
+
+### Added (experimental where noted in docs/EXPERIMENTAL.md)
+- Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
+- `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
+- Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
+
+### Fixed
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
 - Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
 - Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
