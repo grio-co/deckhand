@@ -87,6 +87,7 @@ status.sample_loaded = Sampler {slot}: {title}
 fx.on = ON
 
 # Skins, paneles, ajustes, sampler, MIDI learn, detalles de la pista
+app.add_files = Añadir…
 app.settings = Ajustes
 app.sampler = Sampler
 app.learn = MIDI learn
@@ -1244,3 +1245,13 @@ session.restored = DeckHand no se cerró correctamente la última vez. Los plato
 crash.report = DeckHand se cerró por un fallo. El informe está en {path}
 diag.devices_gone = Experimental: desaparecido desde la actualización del sistema: {devices}
 menu.stems_list = Separar las pistas (stems) de todas las canciones
+
+# Page tabs of the phone layouts.
+page.decks = Platos
+page.mixer = Mezcla
+page.fx = FX
+page.library = Biblioteca
+touch.shift = Mayús
+touch.menu = Menú
+status.menu_mode = Toca un control para abrir su menú
+settings.tips_touch = Mostrar consejos cuando el puntero del trackpad descansa sobre un control

@@ -87,6 +87,7 @@ status.sample_loaded = サンプラー {slot}: {title}
 fx.on = ON
 
 # スキン、パネル、設定、サンプラー、MIDIラーン、トラック詳細
+app.add_files = 追加…
 app.settings = 設定
 app.sampler = サンプラー
 app.learn = MIDIラーン
@@ -1244,3 +1245,13 @@ session.restored = 前回DeckHandは正しく終了しませんでした。デ�
 crash.report = DeckHand は以前にクラッシュしました。レポート: {path}
 diag.devices_gone = 実験的機能: システム更新後に見つからなくなったデバイス: {devices}
 menu.stems_list = すべての曲のステムを分離
+
+# Page tabs of the phone layouts.
+page.decks = デッキ
+page.mixer = ミキサー
+page.fx = FX
+page.library = ライブラリ
+touch.shift = Shift
+touch.menu = メニュー
+status.menu_mode = コントロールをタップするとメニューが開きます
+settings.tips_touch = トラックパッドのポインタを合わせるとヒントを表示

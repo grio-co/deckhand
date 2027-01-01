@@ -79,8 +79,42 @@ them in [CHANGELOG.md](CHANGELOG.md).
 - [ ] USB export: run `deckhandctl compare-export` against a reference stick (docs/EXPORT.md says how to make one),
       then the player test (docs/hardware/CDJ-TEST-SHEET.md); 11 format details are still undocumented guesses
 - [ ] Vendored dependencies for portable builds; CI does not yet run the shell screenshot checks
-- [ ] iOS app: feature parity with the desktop build is the goal (owner, 2026-11-26); pull request
-      open; merge main into the iOS branch, touch layout, `design/icon/ios/AppIcon.appiconset`
+- [ ] iOS app: feature parity with the desktop build (owner, 2026-11-26); see "iOS and iPadOS parity" below (every gap there is closed or marked blocked; not yet run on a device)
+
+## iOS and iPadOS parity (gaps against the desktop build, listed 2026-12-27)
+Already there: the shared core UI and features in iPad landscape, the app icon, bundled skins / languages / controller
+maps / keymaps / stem manifests, CoreMIDI controllers, Bluetooth MIDI pairing, AirPlay / Bluetooth audio routes.
+
+Layout and touch
+- [x] iPhone layouts (portrait and landscape): the desktop skin is scaled down until decks collapse and labels truncate
+- [x] iPad portrait layout: deck buttons and library toolbar truncate to "..."
+- [x] Double tap (double click: load a track, reset a knob, edit a cue); the shell always sends single clicks (unit test only)
+- [x] Swipe to scroll the library, tree and panel lists; press and hold, then drag, to move tracks
+- [x] Pinch to zoom the waveform; two-finger pan to scroll (unit test only)
+- [x] Multi-touch: two controls at once (crossfader and a knob); the core follows one pointer (unit test only)
+- [x] iPad trackpad / mouse (hover, scroll wheel) and hardware keyboard modifiers (compiled; not exercised)
+- [x] Shortcuts with no touch equivalent (shift-click to stop a sampler slot, multi-select): a Shift button on the touch layouts
+- [x] Bluetooth buttons are native overlays on top of the status bar: use the core's own settings button
+
+Files
+- [x] Folder and file choosers (sync folder, relink, video source, export "Other folder..."): a folder export tried in the simulator
+- [x] Export to a USB stick through the Files picker (tried with a folder on the device; no real stick)
+- [x] "Add files" through the Files picker, "Open in DeckHand" from other apps, drag and drop from Files (the last two not exercised)
+
+Audio, video, system
+- [x] Microphone / talk-over and audio capture (the built-in mic opens in the simulator; not listened to)
+- [x] Keep a recording safe in the background (the audio background mode keeps the engine running; the core is closed properly on quit; not exercised on a device)
+- [x] Video output on an external display (not tried: no external display here)
+- [x] Stem model download (NSURLSession; no model downloaded on iOS yet)
+- [x] OpenSSL for iOS: API / remote control server (answers in the simulator), metadata lookup and sync encryption (built; not exercised on iOS)
+
+Blocked or not possible on iOS
+- Lighting (Art-Net / sACN): needs Apple's multicast networking entitlement, requested by the account owner
+- Audio Unit / VST3 plug-ins: iOS only hosts AUv3 app extensions, a different host; VST3 cannot be loaded
+- HID controllers: iOS has no IOHID access (MIDI controllers work)
+- Separate audio engine process: iOS does not allow helper processes
+- Importing another app's installed library: its database is in that app's own sandbox; the desktop build looks for it
+  at a fixed path, which does not exist on iOS
 
 ## Target feature set (owner's list, 2026-11-26: parity with the leading club-standard prep and
 ## performance software, and more). `[x]` exists, `[~]` partly or in progress, `[ ]` not started.
