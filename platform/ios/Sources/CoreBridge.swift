@@ -27,6 +27,23 @@ final class CoreBridge {
         guard let url = files?.chooseBlocking(types) else { return false }
         return Self.copy(url.path, into: out, cap: cap)
     }
+    /// Web links go to the browser; a folder in Documents is shown in the Files app.
+    private static func openExternally(_ target: String) -> Bool {
+        let url: URL?
+        if target.hasPrefix("https://") {
+            url = URL(string: target)
+        } else {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: target, isDirectory: &isFolder), isFolder.boolValue else { return false }
+            var parts = URLComponents(url: URL(fileURLWithPath: target, isDirectory: true), resolvingAgainstBaseURL: false)
+            parts?.scheme = "shareddocuments"
+            url = parts?.url
+        }
+        guard let url else { return false }
+        UIApplication.shared.open(url)
+        return true
+    }
+
     private static func copy(_ s: String, into out: UnsafeMutablePointer<CChar>, cap: UInt32) -> Bool {
         let bytes = s.utf8CString
         guard bytes.count <= Int(cap) else { return false }
@@ -64,6 +81,9 @@ final class CoreBridge {
            video_output_present: { _, bgra, width, height, stride in
             guard let bgra else { return }
             VideoOutput.shared.present(bgra, width: Int(width), height: Int(height), stride: Int(stride))
+        }, open_external: { _, target in
+            guard let target else { return false }
+            return CoreBridge.openExternally(String(cString: target))
         })
         app = dataDir.withCString { d in
             resourceDir.withCString { r in
