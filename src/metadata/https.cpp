@@ -262,7 +262,7 @@ class HttpsTransport : public Transport {
       }
       if (head.status >= 301 && head.status <= 308 && head.status != 304 && head.status != 306) {
         const auto loc = head.headers.find("location");
-        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second);
+        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second, plain ? rq.redirect_hosts : std::vector<std::string>());
         if (next.empty() || hop == 3 || !plain) {  // a request that carries a body or a key is not sent anywhere else
           out.error = "redirect refused";
           break;

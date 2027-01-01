@@ -136,6 +136,7 @@ App::App(const dh_platform& platform, const dh_config& config)
   setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
   meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  meta_->set_covers_dir(metadata::covers_dir(data_dir_));
   sync_tagger();
   apply_mixer_settings();
   // read before the control thread starts writing this run's record
@@ -1313,6 +1314,10 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   attach_stems(lib, deck, track_id);
   if (auto_separate(lib)) request_stems(lib, {track_id}, false);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  if (!info.art) {  // ... or the cover the metadata fill keeps for a file it could not, or may not, write one into
+    const std::string kept = metadata::Covers(metadata::covers_dir(data_dir_), nullptr).file_for_track(row->path);
+    if (!kept.empty()) info.art = load_picture_disc(kept);
+  }
   store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);

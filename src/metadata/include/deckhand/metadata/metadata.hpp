@@ -69,6 +69,9 @@ struct HttpRequest {
   std::string body;
   int timeout_ms = 15000;
   std::size_t max_bytes = 2u << 20;  // response size cap
+  // A redirect is followed to the same host only, unless the other host is one of these or a sub-domain of one (cover
+  // pictures are served from archive.org's download servers). Only for a plain GET, which carries nothing but its URL.
+  std::vector<std::string> redirect_hosts;
 };
 struct HttpResponse {
   int status = 0;            // 0 = no response (see error)
@@ -105,6 +108,7 @@ class RateLimitedClient {
   RateLimitedClient(std::shared_ptr<Transport> t, std::shared_ptr<Clock> c, std::string user_agent, RatePolicy p = {});
   HttpResponse get(const std::string& url, const std::atomic<bool>* cancel = nullptr);
   int requests_made() const { return requests_; }
+  void set_redirect_hosts(std::vector<std::string> hosts) { redirect_hosts_ = std::move(hosts); }  // HttpRequest::redirect_hosts of every request
 
  private:
   std::shared_ptr<Transport> t_;
@@ -114,6 +118,7 @@ class RateLimitedClient {
   std::int64_t last_start_ = 0;
   bool started_ = false;
   int requests_ = 0;
+  std::vector<std::string> redirect_hosts_;
 };
 
 // ---- provider --------------------------------------------------------------------------------------------------------------
@@ -246,6 +251,7 @@ struct TrackProposals {
   double confidence = 0;
   std::string matched;  // "artist - title" the database holds
   std::string album;    // the release the proposals come from ("" = none matched)
+  std::string release_id;  // ... and its id on the database, for the cover (cover.hpp)
   std::vector<Proposal> proposals;
 };
 struct FillOptions {

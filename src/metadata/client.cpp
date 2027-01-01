@@ -59,6 +59,7 @@ HttpResponse RateLimitedClient::get(const std::string& url, const std::atomic<bo
     HttpRequest q;
     q.url = url;
     q.user_agent = ua_;
+    q.redirect_hosts = redirect_hosts_;
     r = t_->get(q);
     if (r.status != 503 && r.status != 429) return r;
     if (attempt >= p_.max_retries) {
