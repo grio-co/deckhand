@@ -436,6 +436,8 @@ class Library {
   // Memory cues and saved loops (kind Memory / Loop without a slot), replaced as a set. Hot cues are not touched.
   std::vector<Cue> memory_cues(std::int64_t track_id);
   void replace_memory_cues(std::int64_t track_id, const std::vector<Cue>& cues);
+  // True when a cue of this slot (-1 = memory) at this position was removed here; importers then leave it out.
+  bool cue_was_removed(std::int64_t track_id, const Cue& cue);
   // Grid lock: analysis (and re-analysis) leaves a locked grid alone; hand edits lock it.
   bool grid_locked(std::int64_t track_id);
   void set_grid_locked(std::int64_t track_id, bool locked);
@@ -660,6 +662,10 @@ class Library {
   // True when the substring search index exists. SQLite builds without FTS5 (some distribution
   // packages) run without it: search falls back to a scan and the schema stays at version 2.
   bool search_indexed() const { return fts_; }
+
+  // Remembers those of `before` that the track no longer has (see cue_was_removed). For writers of the cues table
+  // that bypass the calls above, such as sync.
+  void note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before);
 
  private:
   void migrate();

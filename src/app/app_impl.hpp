@@ -52,6 +52,8 @@
 #include "deckhand/app/seq_store.hpp"
 #include "deckhand/app/prep_mode.hpp"
 #include "deckhand/app/stems_service.hpp"
+#include "deckhand/power/sleep_guard.hpp"
+#include "session_record.hpp"
 #include "deckhand/app/capture_service.hpp"
 #include "deckhand/app/video_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
@@ -149,10 +151,18 @@ struct DeckInfo {
   }
 };
 
+// The tracks of one "separate stems" request and what came of them so far.
+struct StemBatch {
+  std::vector<std::int64_t> ids;
+  std::size_t next = 0;  // the first track not looked at yet
+  int queued = 0, ready = 0, later = 0;
+  bool switching = false;  // another model was picked while the queue still works with the old one
+};
+
 struct Job {
   enum Kind { Load, Reattach, AddFile, Import, SaveMainCue, SaveHotCue, ClearHotCue, HistoryStart, HistoryUpdate, Export, RecFinish, LoadSample, Sync, SyncInfo, RestoreSamples,
-              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks,
-              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign } kind = Load;
+              SaveGrid, SaveMemCues, SaveHotStyle, SaveTrackColor, Reanalyse, PreviewLoad, SuggestCues, SyncCues, StemsReady, VerifyStick, SeqSave, RefreshLinks, Duplicates,
+              ExportCheck, FollowCues, SharedOp, ScanFolder, FillOverviews, StemsFailed, ImportForeign, StemsList } kind = Load;
   int deck = -1;
   std::int64_t track_id = 0;
   std::string path;
@@ -167,6 +177,7 @@ struct Job {
   bool flag = false;                  // SaveGrid: lock the grid; PreviewLoad: start playing; ExportCheck: show the report even when it is clean
   std::int64_t batch = 0;             // FollowCues: the journal batch of the grid edit
   std::shared_ptr<ApiExportRequest> export_req;  // Export: every option (null = the panel / settings)
+  std::shared_ptr<StemBatch> stems;               // StemsList
 };
 
 struct TreeItem {
@@ -551,6 +562,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   // Separates the stems of the tracks that have none yet. manual: the user asked (says what happened); otherwise the
   // automatic setting (stems.auto_separate) did, and only a problem is reported.
   void request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual);
+  // The same, asked for by the user for any number of tracks: the loader thread does it a few tracks at a time, so
+  // neither the screen nor a deck load waits for a whole folder. Any thread.
+  void post_stems(std::vector<std::int64_t> ids);
+  // Looks at the next `limit` tracks of the batch. False: separation is not possible (the status says why).
+  bool stems_step(Library& lib, StemBatch& batch, bool manual, std::size_t limit);
+  void stems_report(const StemBatch& batch);
   bool auto_separate(Library& lib) { return lib.setting("stems.auto_separate", "0") == "1"; }
   int pad_bank_[kMaxDecks] = {};  // 0: pads 1-8, 1: 9-16 (skin pad grids with fewer than 16 pads)
   // ---- performance pads (app_pads.cpp). UI thread unless noted.
@@ -789,9 +806,24 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void local_main();                                         // the worker
   std::vector<TrackRow> local_candidates(Library& lib);
   void request_local(const std::vector<std::int64_t>& ids);  // any thread
-  void request_local_list(std::int64_t id, bool folder);
+  void request_local_list(std::int64_t id, bool folder);      // any thread: the worker reads the list
+  // Work over many files, done by the worker so that the UI thread never waits for a share or a drive.
+  struct LocalCmd {
+    enum Kind { CopyList, CopyFolder, CopyIds, CopyAll, Restore, RestoreAll } kind = CopyAll;
+    std::int64_t id = 0;            // CopyList / CopyFolder
+    std::vector<std::int64_t> ids;  // CopyIds / Restore
+  };
+  void local_post(LocalCmd c);                             // any thread
+  void local_run(Library& lib, const LocalCmd& c);         // the worker
+  // What the worker found out about the files of the library, for the marks in the tree and the table.
+  struct LocalMarks {
+    std::set<std::int64_t> lists, missing;  // playlists with a file elsewhere; tracks whose file is gone
+    std::map<std::string, bool> dirs;       // directory -> not on this computer
+  };
+  void local_scan(Library& lib);                           // the worker
+  void apply_local_marks();                                // UI thread; takes browse_mutex_
   bool track_remote(const TrackRow& t);                      // cached per refresh
-  void local_refresh_marks();
+  void local_refresh_marks();                              // asks the worker for a new scan
   void draw_remote_mark(float x, float y, Color c);
   void draw_local_settings(float x, float& y, float rw);
   std::thread local_thread_;
@@ -801,7 +833,11 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::set<std::int64_t> local_failed_;      // local_mu_: not retried by the automatic step
   bool local_manual_ = false;                // local_mu_: the queue holds something asked for by hand
   std::atomic<int> local_left_{0};
-  std::map<std::string, bool> remote_dir_;   // per directory, cleared on refresh
+  std::deque<LocalCmd> local_cmds_;          // local_mu_
+  bool local_marks_wanted_ = false;          // local_mu_
+  std::optional<LocalMarks> local_marks_out_;  // local_mu_: a finished scan the UI has not taken yet
+  std::set<std::int64_t> missing_ids_;       // UI thread (browse_mutex_): from the last scan
+  std::map<std::string, bool> remote_dir_;   // per directory, replaced by each scan
   std::set<std::int64_t> remote_lists_;      // playlists that hold a file that is not here
   bool compat_reference(double& bpm, std::string& key);     // the track the compatible filter is about
   void drop_rows_on_playlist(std::int64_t playlist_id);     // browse_mutex_ held
@@ -852,6 +888,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void draw_relink(const Rect& m);
   void draw_tools(const Rect& m);  // app_tools.cpp: stem models, trash, edit history, duplicates
   void tools_reload();
+  void duplicates_job(Library& lib);  // loader thread: hashes some files and looks for duplicates
   // ---- suggestions and preparation mode (app_next.cpp) ----
   void draw_suggest(const Rect& m);
   void draw_prep_mode(const Rect& m);
@@ -1047,6 +1084,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   Field f_ai_model_, f_ai_url_, f_ai_key_;
   std::int64_t load_failed_[kMaxDecks] = {};  // track id whose load failed, per deck; state_mutex_
   std::thread signal_thread_;
+  bool had_output_ = false, output_was_lost_ = false;  // control thread
+  std::vector<session_record::Deck> recorded_decks_;  // control thread: what session.decks says
+  power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   mixer::Settings laws_;  // the laws the engine has (state_mutex_)
   std::unique_ptr<MetadataJob> meta_;
@@ -1339,9 +1379,19 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   PhrasePoints prep_mix_[2];
   int tools_tab_ = 0, tools_dup_left_ = 0, tools_dup_confirm_ = -1;
   std::vector<StemModelRow> tools_models_;
+  std::vector<StemLocalModel> tools_local_models_;  // added to the models folder by hand
+  std::vector<std::string> tools_model_problems_;   // manifests DeckHand refuses, with the reason
+  std::string tools_model_in_use_;
+  bool tools_stem_help_ = false;                    // the "add your own model" instructions are open
+  void reload_stem_models();
   std::vector<DeletedTrack> tools_trash_;
   std::vector<TrackEditRecord> tools_edits_;
   std::vector<DuplicateGroup> tools_dups_;
+  struct DupResult {
+    std::vector<DuplicateGroup> groups;
+    int left = 0;  // files still to hash
+  };
+  std::optional<DupResult> dups_result_;  // state_mutex_: from the loader thread, taken by the Library tools panel
   std::string tools_licence_id_, tools_install_seen_;
   std::string status_note_;  // UI thread; shown via set_status on the next frame
   double now_ = 0;

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "app_impl.hpp"
+#include "open_external.hpp"
 
 namespace deckhand {
 
@@ -41,31 +42,56 @@ std::string human_bytes(std::uint64_t b) {
   else std::snprintf(buf, sizeof buf, "%.0f MB", static_cast<double>(b) / (1ull << 20));
   return buf;
 }
+std::string path_utf8(const std::filesystem::path& p) {
+  const std::u8string u = p.u8string();
+  return std::string(u.begin(), u.end());
+}
 }  // namespace
+
+void App::reload_stem_models() {
+  if (!stems_) return;
+  tools_models_ = stems_->models();
+  tools_model_problems_.clear();
+  tools_local_models_ = stems_->local_models(&tools_model_problems_);
+  tools_model_in_use_ = stems_->model_in_use();
+}
+
+void App::duplicates_job(Library& lib) {
+  DupResult r;
+  r.left = static_cast<int>(lib.hash_pending(50).remaining);  // bounded work per visit
+  DuplicateOptions o;
+  o.limit = 40;
+  r.groups = lib.find_duplicates(o);
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  dups_result_ = std::move(r);
+}
 
 void App::tools_reload() {
   tools_licence_id_.clear();
   tools_dup_confirm_ = -1;
   switch (tools_tab_) {
     case 0:
-      if (stems_) tools_models_ = stems_->models();
+      tools_stem_help_ = false;
+      reload_stem_models();
       break;
     case 1: tools_trash_ = lib_->deleted_tracks(); break;
     case 2: tools_edits_ = lib_->recent_edits(40); break;
     case 5: light_fields_loaded_ = false; break;
-    case 3: {
-      const HashProgress hp = lib_->hash_pending(50);  // bounded work per visit
-      tools_dup_left_ = hp.remaining;
-      DuplicateOptions o;
-      o.limit = 40;
-      tools_dups_ = lib_->find_duplicates(o);
-      break;
-    }
+    case 3: post_kind(Job::Duplicates); break;  // hashing reads files: on the loader thread
   }
   panel_scroll_ = 0;
 }
 
 void App::draw_tools(const Rect& m) {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (dups_result_) {
+      tools_dups_ = std::move(dups_result_->groups);
+      tools_dup_left_ = dups_result_->left;
+      tools_dup_confirm_ = -1;
+      dups_result_.reset();
+    }
+  }
   const ui::Theme& th = theme_;
   const float x = m.x + 20, rw = m.w - 40;
   float y = m.y + 46;
@@ -94,7 +120,7 @@ void App::draw_tools(const Rect& m) {
     const StemInstallState in = stems_ ? stems_->install_state() : StemInstallState{};
     if (in.state != tools_install_seen_) {  // finished or started: re-read what is installed
       tools_install_seen_ = in.state;
-      if (stems_) tools_models_ = stems_->models();
+      reload_stem_models();
       if (in.state == "failed") status_note_ = T("tools.install_failed", {{"message", in.error}});
     }
     if (!avail) {
@@ -127,8 +153,49 @@ void App::draw_tools(const Rect& m) {
         if (ui_button({lx + 208, cy, 110, 28}, T("learn.cancel"), false)) tools_licence_id_.clear();
         cy += 40;
       }
+    } else if (tools_stem_help_) {
+      const std::string folder = stems_ ? path_utf8(stems_->models_folder()) : std::string();
+      for (const char* key : {"tools.help_intro", "tools.help_step1", "tools.help_step2", "tools.help_step3", "tools.help_step4", "tools.help_more"}) {
+        for (const std::string& l : wrap(dl_, T(key), 11, rw)) {
+          dl_.text(lx, cy, l, 11, th.text, Align::Left, rw);
+          cy += 15;
+        }
+        cy += 6;
+      }
+      dl_.text(lx, cy, skin_->fit(folder, 10, 0, rw), 10, th.dim, Align::Left, rw);
+      cy += 22;
+      if (ui_button({lx, cy, 170, 28}, T("tools.open_folder"), false) && !open_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
+      if (ui_button({lx + 178, cy, 110, 28}, T("tools.back"), false)) {
+        tools_stem_help_ = false;
+        reload_stem_models();
+      }
+      cy += 40;
     } else {
-      if (tools_models_.empty()) empty();
+      if (ui_button({lx, cy, 190, 26}, T("tools.add_own"), false)) tools_stem_help_ = true;
+      if (ui_button({lx + 198, cy, 170, 26}, T("tools.open_folder"), false) && stems_) {
+        const std::string folder = path_utf8(stems_->models_folder());
+        if (!open_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
+      }
+      cy += 34;
+      const float ub = 72, sb = 72, name_w = rw - bw - ub - sb - 24;
+      const auto use_button = [&](const std::string& id) {
+        const bool in_use = id == tools_model_in_use_;
+        if (ui_button({x + rw - bw - ub - 8, cy + 3, ub, 26}, T(in_use ? "tools.in_use" : "tools.use"), in_use) && !in_use && stems_) {
+          save_setting("stems.model", id);
+          stems_->set_model(id);
+          tools_model_in_use_ = stems_->model_in_use();
+        }
+      };
+      const auto source_button = [&](const std::string& url) {
+        if (url.rfind("https://", 0) != 0) return;
+        if (ui_button({x + rw - bw - ub - sb - 16, cy + 3, sb, 26}, T("tools.source"), false) && !open_external(url))
+          status_note_ = T("tools.open_failed", {{"target", url}});
+      };
+      const auto two_lines = [&](const std::string& name, const std::string& sub) {
+        dl_.text(lx, cy + 1, skin_->fit(name, 12, 1, name_w), 12, th.text, Align::Left, name_w, 1);
+        dl_.text(lx, cy + 17, skin_->fit(sub, 10, 0, name_w), 10, th.dim, Align::Left, name_w);
+      };
+      if (tools_models_.empty() && tools_local_models_.empty()) empty();
       for (const StemModelRow& r : tools_models_) {
         // A recipe combines installed models: list them, and offer the install only when they are all there.
         std::string needs;
@@ -144,16 +211,24 @@ void App::draw_tools(const Rect& m) {
           if (!have) needs_met = false;
           needs += (needs.empty() ? "" : ", ") + name;
         }
-        const std::string sub = r.installed ? T("tools.installed", {{"size", human_bytes(r.installed_bytes)}})
-                                : !r.entry.requires_ids.empty() ? T("tools.requires", {{"names", needs}})
-                                : T("tools.download", {{"size", human_bytes(r.entry.total_bytes())}});
-        dl_.text(lx, cy + 1, skin_->fit(r.entry.name, 12, 1, lw), 12, th.text, Align::Left, lw, 1);
-        dl_.text(lx, cy + 17, skin_->fit(sub, 10, 0, lw), 10, th.dim, Align::Left, lw);
+        std::string sub = r.installed ? T("tools.installed", {{"size", human_bytes(r.installed_bytes)}})
+                          : !r.entry.requires_ids.empty() ? T("tools.requires", {{"names", needs}})
+                          : T("tools.download", {{"size", human_bytes(r.entry.total_bytes())}});
+        if (r.entry.minutes_per_4min > 0) {
+          char minutes[16];
+          std::snprintf(minutes, sizeof minutes, "%g", r.entry.minutes_per_4min);
+          sub += "  -  " + T("tools.model_time", {{"minutes", minutes}});
+        }
+        if (r.entry.restriction == "research-only") sub += "  -  " + T("tools.research_only");
+        else if (r.entry.restriction == "permissive-declared") sub += "  -  " + r.entry.weights_licence;
+        two_lines(r.entry.name, sub);
+        source_button(r.entry.upstream_url);
+        if (r.installed && r.usable) use_button(r.entry.id);
         const Rect b{x + rw - bw, cy + 3, bw, 26};
         if (r.installed) {
           if (ui_button(b, T("tools.remove"), false) && stems_) {
             stems_->remove(r.entry.id);
-            tools_models_ = stems_->models();
+            reload_stem_models();
             break;
           }
         } else if (in.state == "running" && in.id == r.entry.id) {
@@ -167,6 +242,21 @@ void App::draw_tools(const Rect& m) {
         }
         cy += row_h;
       }
+      for (const StemLocalModel& m : tools_local_models_) {
+        two_lines(m.name, m.file_present ? T("tools.own_model", {{"licence", m.licence}}) : T("tools.own_model_no_file"));
+        source_button(m.source_url);
+        if (m.file_present) use_button(m.id);
+        cy += row_h;
+      }
+      for (const std::string& problem : tools_model_problems_) {
+        for (const std::string& l : wrap(dl_, T("tools.model_refused", {{"why", problem}}), 11, rw)) {
+          dl_.text(lx, cy, l, 11, th.warn, Align::Left, rw);
+          cy += 15;
+        }
+        cy += 4;
+      }
+      dl_.text(lx, cy + 2, skin_->fit(T("tools.model_note"), 10, 0, rw), 10, th.dim, Align::Left, rw);
+      cy += 20;
     }
   } else if (tools_tab_ == 1) {
     if (tools_trash_.empty()) empty();
