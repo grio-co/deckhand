@@ -8,7 +8,9 @@
 #include <sstream>
 #include <system_error>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 
@@ -90,7 +92,12 @@ bool is_local(const std::string& path) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
   };
-  return root.empty() || low(root) == low(sys);
+  if (root.empty() || low(root) == low(sys)) return true;
+  // Another drive letter: a disk fixed in (or to) this computer is local; a mapped share, a memory stick or card, a disc
+  // and a letter with nothing behind it are not. A USB hard disk reports as fixed, so it counts as local here.
+  const std::wstring drive = p.root_name().wstring() + L"\\";
+  const UINT type = GetDriveTypeW(drive.c_str());
+  return type == DRIVE_FIXED || type == DRIVE_RAMDISK;
 #else
   struct stat a {}, b {};
   if (::stat(existing_parent(fs::path(path)).c_str(), &a) != 0) return true;

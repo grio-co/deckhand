@@ -80,7 +80,18 @@ final class ShellView: NSView {
   }
   private func sendModifiers(_ event: NSEvent) { dh_app_modifiers(shell.core, shell.modifiers(event)) }
 
+  /// True from a Control-click until its button is released: the Mac's other way to right-click, so its release and
+  /// drags are not a click's.
+  private var controlClick = false
   override func mouseDown(with event: NSEvent) {
+    controlClick = event.modifierFlags.contains(.control)
+    if controlClick {
+      // Without Control, which on a row would add it to the selection where a right-click picks it.
+      dh_app_modifiers(shell.core, shell.modifiers(event) & ~UInt32(DH_MOD_CONTROL))
+      let (x, y) = pixels(event)
+      dh_app_window_context_click(shell.core, windowID, x, y)
+      return
+    }
     sendModifiers(event)
     let (x, y) = pixels(event)
     let hit = dh_app_hit_test(shell.core, windowID, x, y)
@@ -99,6 +110,7 @@ final class ShellView: NSView {
     dh_app_window_context_click(shell.core, windowID, x, y)
   }
   override func mouseDragged(with event: NSEvent) {
+    if controlClick { return }
     sendModifiers(event)
     if dragging {
       let g = desktopPoint(NSEvent.mouseLocation)
@@ -111,6 +123,10 @@ final class ShellView: NSView {
   }
   override func mouseUp(with event: NSEvent) {
     sendModifiers(event)
+    if controlClick {
+      controlClick = false
+      return
+    }
     if dragging {
       dragging = false
       let g = desktopPoint(NSEvent.mouseLocation)
