@@ -35,6 +35,7 @@
 #include <thread>
 
 #include "deckhand/core/utf8_path.hpp"
+#include "crash_report.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
@@ -1206,6 +1207,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  deckhand::crash_report::install(o.data_dir, "engine");  // picked up by the application at its next start
   Host host(std::move(o));
   std::string error;
   if (!host.init(error)) {

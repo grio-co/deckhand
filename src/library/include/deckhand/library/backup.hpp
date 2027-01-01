@@ -24,6 +24,10 @@ struct LibraryBackup {
 // Copies the library (including changes still in its write-ahead log) into `backups/` beside it, checks the copy and
 // returns its path. Safe while the library is open.
 std::string backup_library(const std::string& db_path, const std::string& reason = "manual");
+// Call before the library is opened. When `app_version` is newer than the one recorded in it (setting "app.version"), or
+// none is recorded, takes an "upgrade" copy named after the old version (...-v<old>-upgrade.db, "vunknown" when none) and
+// returns its path; otherwise "". The caller records the version once the library is open.
+std::string backup_before_new_version(const std::string& db_path, const std::string& app_version);
 // The copies beside this library, newest first. Files that are not readable libraries are skipped.
 std::vector<LibraryBackup> library_backups(const std::string& db_path);
 // Replaces the library with a copy. Nothing may have the library open (quit DeckHand first). The replaced library is

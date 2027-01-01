@@ -56,6 +56,16 @@ void App::reload_stem_models() {
   tools_model_in_use_ = stems_->model_in_use();
 }
 
+void App::duplicates_job(Library& lib) {
+  DupResult r;
+  r.left = static_cast<int>(lib.hash_pending(50).remaining);  // bounded work per visit
+  DuplicateOptions o;
+  o.limit = 40;
+  r.groups = lib.find_duplicates(o);
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  dups_result_ = std::move(r);
+}
+
 void App::tools_reload() {
   tools_licence_id_.clear();
   tools_dup_confirm_ = -1;
@@ -67,19 +77,21 @@ void App::tools_reload() {
     case 1: tools_trash_ = lib_->deleted_tracks(); break;
     case 2: tools_edits_ = lib_->recent_edits(40); break;
     case 5: light_fields_loaded_ = false; break;
-    case 3: {
-      const HashProgress hp = lib_->hash_pending(50);  // bounded work per visit
-      tools_dup_left_ = hp.remaining;
-      DuplicateOptions o;
-      o.limit = 40;
-      tools_dups_ = lib_->find_duplicates(o);
-      break;
-    }
+    case 3: post_kind(Job::Duplicates); break;  // hashing reads files: on the loader thread
   }
   panel_scroll_ = 0;
 }
 
 void App::draw_tools(const Rect& m) {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (dups_result_) {
+      tools_dups_ = std::move(dups_result_->groups);
+      tools_dup_left_ = dups_result_->left;
+      tools_dup_confirm_ = -1;
+      dups_result_.reset();
+    }
+  }
   const ui::Theme& th = theme_;
   const float x = m.x + 20, rw = m.w - 40;
   float y = m.y + 46;

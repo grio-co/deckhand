@@ -662,10 +662,12 @@ class Library {
   // packages) run without it: search falls back to a scan and the schema stays at version 2.
   bool search_indexed() const { return fts_; }
 
+  // Remembers those of `before` that the track no longer has (see cue_was_removed). For writers of the cues table
+  // that bypass the calls above, such as sync.
+  void note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before);
+
  private:
   void migrate();
-  // Remembers those of `before` that the track no longer has.
-  void note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before);
   void journal_record(std::int64_t track_id, const std::string& field, const std::optional<std::string>& old_value,
                       const std::optional<std::string>& new_value);
   void tracked(std::int64_t track_id, const char* source, const std::function<void()>& change);
