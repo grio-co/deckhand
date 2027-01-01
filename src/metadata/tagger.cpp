@@ -104,6 +104,8 @@ Json TaggerConfig::to_json() const {
   j.set("min_confidence", min_confidence);
   j.set("settle_seconds", settle_seconds);
   j.set("scan_interval_seconds", scan_interval_seconds);
+  j.set("covers", covers);
+  j.set("embed_covers", embed_covers);
   return j;
 }
 
@@ -118,12 +120,15 @@ TaggerConfig TaggerConfig::from_json(const Json& j) {
   c.settle_seconds = static_cast<int>(std::clamp<std::int64_t>(j["settle_seconds"].as_int(c.settle_seconds), 5, 3600));
   // Never tighter than every 30 s: a folder watch that polls faster only burns the disk.
   c.scan_interval_seconds = static_cast<int>(std::clamp<std::int64_t>(j["scan_interval_seconds"].as_int(c.scan_interval_seconds), 30, 3600));
+  c.covers = j["covers"].as_bool(true);
+  c.embed_covers = j["embed_covers"].as_bool(true);
   return c;
 }
 
 bool TaggerConfig::operator==(const TaggerConfig& o) const {
   return enabled == o.enabled && folders == o.folders && acoustid == o.acoustid && acoustid_key == o.acoustid_key &&
-         min_confidence == o.min_confidence && settle_seconds == o.settle_seconds && scan_interval_seconds == o.scan_interval_seconds;
+         min_confidence == o.min_confidence && settle_seconds == o.settle_seconds && scan_interval_seconds == o.scan_interval_seconds &&
+         covers == o.covers && embed_covers == o.embed_covers;
 }
 
 bool load_tagger_config(const std::string& file, TaggerConfig& out, std::string* error) {
@@ -153,6 +158,8 @@ bool sync_tagger_config(Library& lib, const std::string& data_dir, std::string* 
   c.folders = lib.watch_folders();
   c.acoustid = lib.setting(kSettingAcoustId, "0") == "1";
   c.acoustid_key = lib.setting(kSettingAcoustIdKey);
+  c.covers = covers_enabled(lib);
+  c.embed_covers = covers_embed(lib);
   std::error_code ec;
   const bool exists = std::filesystem::exists(utf8_path(file), ec);
   if (exists && c == before) return true;
@@ -239,6 +246,11 @@ Json stored_to_json(const StoredLookup& s) {
   j.set("artist", s.artist);
   j.set("title", s.title);
   j.set("lookup", lookup_to_json(s.lookup));
+  if (!s.cover.empty()) {
+    j.set("cover", s.cover);
+    j.set("cover_message", s.cover_message);
+    j.set("cover_tried", s.cover_tried);
+  }
   return j;
 }
 
@@ -251,6 +263,9 @@ StoredLookup stored_from_json(const Json& j) {
   s.artist = j["artist"].as_string();
   s.title = j["title"].as_string();
   s.lookup = lookup_from_json(j["lookup"]);
+  s.cover = cover_state_name(cover_state_from_name(j["cover"].as_string()));
+  s.cover_message = j["cover_message"].as_string();
+  s.cover_tried = j["cover_tried"].as_int();
   return s;
 }
 
@@ -387,12 +402,26 @@ StoredLookup Tagger::look(const FileInfo& f, const std::atomic<bool>* cancel) {
   return s;
 }
 
+// A matched file that is still the one looked up, and whose cover is not settled: never tried, failed a while ago, or kept in
+// the store only while embedding has since been switched on.
+bool Tagger::wants_cover(const StoredLookup& s, std::int64_t t) const {
+  if (s.lookup.status != Status::Ok || s.lookup.best.release_id.empty()) return false;
+  switch (cover_state_from_name(s.cover)) {
+    case CoverState::Unknown: return true;
+    case CoverState::Failed: return t - s.cover_tried >= kRetryErrorAfterSeconds;
+    case CoverState::Stored: return config_.embed_covers && is_mp3_name(s.path);
+    default: return false;
+  }
+}
+
 Tagger::Pass Tagger::run_once(int max_files, const std::atomic<bool>* cancel) {
   Pass pass;
   if (!config_.enabled || !provider_) return pass;
   const std::int64_t t = now();
+  std::vector<FileInfo> all;
   for (const std::string& dir : config_.folders) {
     const std::vector<FileInfo> files = hooks_.list ? hooks_.list(dir) : list_audio_files(dir, cancel);
+    all.insert(all.end(), files.begin(), files.end());
     for (const FileInfo& f : files) {
       if (cancel && cancel->load()) return pass;
       ++pass.seen;
@@ -411,6 +440,29 @@ Tagger::Pass Tagger::run_once(int max_files, const std::atomic<bool>* cancel) {
       pass.matched += s.lookup.status == Status::Ok ? 1 : 0;
       store_.put(std::move(s));
     }
+  }
+  if (!covers_ || !config_.covers) return pass;
+  for (const FileInfo& f : all) {
+    if (pass.covers >= max_files || (cancel && cancel->load())) break;
+    const StoredLookup* have = store_.find(f.path);
+    if (!have || have->size != f.size || have->mtime != f.mtime || !wants_cover(*have, t)) continue;
+    StoredLookup s = *have;
+    const Covers::Outcome o = covers_->cover(f.path, s.lookup.best.release_id, config_.embed_covers, cancel);
+    if (cancel && cancel->load()) break;
+    s.cover = cover_state_name(o.state);
+    s.cover_message = o.message;
+    s.cover_tried = t;
+    if (o.state == CoverState::Embedded) {
+      // The file is now larger and newer: it is still the file this answer is for.
+      FileInfo now_is;
+      if (file_info(f.path, now_is)) {
+        s.size = now_is.size;
+        s.mtime = now_is.mtime;
+      }
+      ++pass.embedded;
+    }
+    ++pass.covers;
+    store_.put(std::move(s));
   }
   return pass;
 }

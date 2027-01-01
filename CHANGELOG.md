@@ -63,6 +63,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   MIDI button in Settings. Multi-touch, pinch and double tap are covered by unit tests only, not tried on a device.
 - iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
 - iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
+- Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
+  the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
+  MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;
+  the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
+  "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
+  a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
 - macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
   keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
