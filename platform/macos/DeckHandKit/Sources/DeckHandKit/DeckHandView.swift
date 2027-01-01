@@ -182,14 +182,27 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     let p = convert(event.locationInWindow, from: nil)
     dh_app_pointer(core, kind, 0, Float(p.x) * scale, Float(p.y) * scale, Int32(clicks))
   }
-  public override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+  /// True from a Control-click until its button is released: the Mac's other way to right-click, so its release and
+  /// drags are not a click's.
+  private var controlClick = false
+  public override func mouseDown(with event: NSEvent) {
+    controlClick = event.modifierFlags.contains(.control)
+    guard controlClick else { return pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+    // Without Control, which on a row would add it to the selection where a right-click picks it.
+    if let core { dh_app_modifiers(core, modifiers(event) & ~UInt32(DH_MOD_CONTROL)) }
+    rightMouseDown(with: event)
+  }
   public override func rightMouseDown(with event: NSEvent) {
     guard let core else { return }
     let p = convert(event.locationInWindow, from: nil)
     dh_app_context_click(core, Float(p.x) * scale, Float(p.y) * scale)
   }
-  public override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
-  public override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
+  public override func mouseUp(with event: NSEvent) {
+    guard controlClick else { return pointer(DH_PTR_UP, event, clicks: 0) }
+    controlClick = false
+    if let core { dh_app_modifiers(core, modifiers(event)) }
+  }
+  public override func mouseDragged(with event: NSEvent) { if !controlClick { pointer(DH_PTR_MOVE, event, clicks: 0) } }
   public override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
 
   public override func magnify(with event: NSEvent) {

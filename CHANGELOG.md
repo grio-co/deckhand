@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- On the Mac a Control-click opens the same menu as a right-click, in DeckHand's own window and inside Rig.
 - DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
   deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
   General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
