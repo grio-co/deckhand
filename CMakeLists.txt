@@ -498,6 +498,10 @@ else()
 endif()
 add_executable(deckhand-engine ${enginehost_srcs} ${DH_CONSOLE_RC})
 target_link_libraries(deckhand-engine dh_midi dh_audio dh_platform dh_log)
+# The crash reporter is one application source that the engine process shares (src/app/crash_report.hpp).
+target_sources(deckhand-engine PRIVATE src/app/crash_report.cpp)
+target_include_directories(deckhand-engine PRIVATE src/app)
+set_source_files_properties(src/app/crash_report.cpp PROPERTIES COMPILE_DEFINITIONS DH_APP_VERSION="${PROJECT_VERSION}")
 
 add_executable(deckhandctl src/cli/main.cpp ${DH_CONSOLE_RC})
 target_link_libraries(deckhandctl dh_library dh_import dh_audio dh_services dh_api dh_platform)
@@ -524,6 +528,8 @@ foreach(t ${test_srcs})
 endforeach()
 target_link_libraries(test_session_record dh_app)
 target_link_libraries(test_session_marker dh_app)
+target_link_libraries(test_crash_report dh_app)
+target_link_libraries(test_diagnostics_devices dh_app)
 target_link_libraries(test_stems_damaged dh_stems)
 target_link_libraries(test_capture_service dh_app)
 if(TARGET test_control_used)
@@ -719,6 +725,7 @@ target_compile_definitions(test_stems_graph PRIVATE DH_STEMS_TEST_DIR="${CMAKE_S
 add_test(NAME test_stems_graph COMMAND test_stems_graph WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # The export glue test needs the services module as well.
 target_link_libraries(test_usb_export dh_services)
+target_link_libraries(test_export_cache dh_services)
 
 # ---- Linux platform tests (decoder, ALSA sequencer, text rasteriser) -------------------------
 if(UNIX AND NOT APPLE)

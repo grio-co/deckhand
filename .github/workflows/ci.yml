@@ -192,3 +192,33 @@ jobs:
           name: ctest-logs-windows
           path: build-windows/Testing/Temporary/
           if-no-files-found: ignore
+
+  # EXPERIMENTAL (docs/EXPERIMENTAL.md): cross-builds for Windows on ARM and never blocks a merge. Nothing is run: the
+  # runner is x64. ONNX Runtime is off (no ARM64 build of it is fetched).
+  windows-arm64:
+    name: Windows ARM64 (experimental, build only)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.vcpkg-bincache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-bin-${{ runner.os }}-arm64-windows-static-v1
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          & "$vcpkg\vcpkg.exe" install openssl:arm64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S . -B build-arm64 -A ARM64 "-DCMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" `
+            "-DVCPKG_TARGET_TRIPLET=arm64-windows-static" "-DCMAKE_PREFIX_PATH=$vcpkg\installed\arm64-windows-static" `
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" "-DOPENSSL_USE_STATIC_LIBS=ON" "-DDECKHAND_WITH_ONNX=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-arm64 --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

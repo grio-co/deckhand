@@ -80,6 +80,11 @@ struct VerifyOptions {
 // audio file exists with the recorded size. Never modifies the stick.
 bool verify_device(const std::string& stick_path, DeviceReport& report, const VerifyOptions& options = {});
 
+// EXPERIMENTAL (docs/EXPERIMENTAL.md): everything verify_device looks for that applies, plus playlists that lose
+// tracks and files the given player profile (export_preflight.hpp) cannot read. Keeps going past a damaged analysis
+// file. The player rules have not been checked against hardware. Never modifies the stick.
+bool check_stick(const std::string& stick_path, const std::string& profile_id, DeviceReport& report);
+
 std::string sha256_hex_of_file(const std::string& path, std::string& error);
 
 }  // namespace deckhand::usbexport

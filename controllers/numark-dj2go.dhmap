@@ -1,0 +1,47 @@
+# DeckHand controller mapping: Numark DJ2GO (original model, not DJ2GO2)
+# Source: https://www.numark.com/images/product_downloads/dj2go___software_definition_and_midi_spec_v1.0.pdf  (the maker's published MIDI list)
+# Untested on hardware.
+# experimental, not tested on hardware
+# Source (maker's published MIDI specification, Rev B):
+#   https://www.numark.com/images/product_downloads/dj2go___software_definition_and_midi_spec_v1.0.pdf
+# Not mapped: pitch bend and BACK buttons (no matching action).
+# Jog resolution is not stated in the source; calibrate on hardware.
+# The match text also occurs in "DJ2GO2" device names; pick the right mapping in the Controller panel.
+
+name  "Numark DJ2GO"
+match "DJ2GO"
+
+# ---- deck 1 ----
+in button 90 33 cue deck=1
+in button 90 3B play deck=1
+in button 90 40 sync deck=1
+in button 90 65 pfl deck=1
+in button 90 4B load deck=1
+in abs    B0 08 fader deck=1
+in abs    B0 0D tempo deck=1
+in rel2   B0 19 jog deck=1 surface=side
+out 90 33 cue deck=1
+out 90 3B playing deck=1
+out 90 40 sync deck=1
+out 90 65 pfl deck=1
+
+# ---- deck 2 ----
+in button 90 3C cue deck=2
+in button 90 42 play deck=2
+in button 90 47 sync deck=2
+in button 90 66 pfl deck=2
+in button 90 34 load deck=2
+in abs    B0 09 fader deck=2
+in abs    B0 0E tempo deck=2
+in rel2   B0 18 jog deck=2 surface=side
+out 90 3C cue deck=2
+out 90 42 playing deck=2
+out 90 47 sync deck=2
+out 90 66 pfl deck=2
+
+# ---- mixer and library ----
+in abs    B0 0A crossfader
+in abs    B0 17 master_level
+in abs    B0 0B head_level
+in rel2   B0 1A browse
+in button 90 5A browse_press
