@@ -1151,6 +1151,7 @@ settings.tab_library = Bibliothèque
 settings.tab_controllers = Contrôleurs
 settings.tab_video = Vidéo et streaming
 settings.tips = Afficher des infobulles quand le pointeur reste sur une commande
+settings.restore_decks = Recharger les platines au démarrage, en pause là où elles étaient
 menu.deck = Platine {deck}
 menu.hotcue = Hot cue {n}
 menu.sample = Sample {n}
