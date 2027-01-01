@@ -1151,6 +1151,7 @@ settings.tab_library = Library
 settings.tab_controllers = Controllers
 settings.tab_video = Video and streaming
 settings.tips = Show tips when the pointer rests on a control
+settings.restore_decks = Load the decks again at start, paused where they were
 menu.deck = Deck {deck}
 menu.hotcue = Hot cue {n}
 menu.sample = Sample {n}
