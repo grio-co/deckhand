@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
 
 ### Fixed
+- Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
+  memory sticks and cards, and discs do.
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
 - Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
 - Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
@@ -48,6 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
+  pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
+  the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
+- The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
+  turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
 - iOS / iPadOS: touch forms of the desktop menus (hold a list row and lift, or the Menu button then a tap), trackpad
   secondary click and hover tips, a Paste button above the keyboard, and narrow layouts for the track list and Pads
   panel (`dh_app_hover`). Also fixes the Pads panel's values being drawn over the step buttons on every platform.

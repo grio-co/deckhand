@@ -584,6 +584,19 @@ void App::draw_settings(const Rect& m) {
     lib_->set_setting("session.restore_decks", restore_decks_ ? "1" : "0");
   }
   y += line + 6;
+  {  // the cover on the jog wheel: hidden, still, or turning with the platter
+    ui_heading(x, y, T("settings.jog_art"));
+    y += 18;
+    const char* const names[] = {"settings.jog_art_off", "settings.jog_art_static", "settings.jog_art_rotate"};
+    const char* const values[] = {"off", "static", "rotate"};
+    const float bw = std::min(160.0f, (rw - 8) / 3);
+    for (int i = 0; i < 3; ++i)
+      if (ui_button({x + (bw + 4) * static_cast<float>(i), y, bw, 24}, T(names[i]), jog_art_mode_ == i) && jog_art_mode_ != i) {
+        jog_art_mode_ = i;
+        lib_->set_setting("jog.art", values[i]);
+      }
+    y += line + 6;
+  }
   ui_heading(x, y, T("settings.keys"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("keys.open"))) {

@@ -133,6 +133,10 @@ App::App(const dh_platform& platform, const dh_config& config)
   talk_depth_ = std::clamp(static_cast<float>(std::atof(lib_->setting("audio.mic_depth", "-12").c_str())), -24.0f, 0.0f);
   show_phrases_ = lib_->setting("ui.show_phrases", "1") != "0";
   tips_on_ = lib_->setting("ui.tips", "1") != "0";
+  {
+    const std::string art = lib_->setting("jog.art", "rotate");
+    jog_art_mode_ = art == "off" ? 0 : art == "static" ? 1 : 2;
+  }
   variant_ = lib_->setting("ui.layout", "main") == "four" ? "four" : "main";
   load_prep_settings();
   load_keymap();

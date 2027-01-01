@@ -1325,6 +1325,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::uint32_t menu_win_ = 0;                               // the window it is open in (0 = the main window)
   float menu_x_ = 0, menu_y_ = 0, menu_w_ = 0;
   bool tips_on_ = true;                                      // setting ui.tips
+  int jog_art_mode_ = 2;                                     // setting jog.art: 0 off, 1 static, 2 rotate (with the platter)
   struct TipState { std::string text; float x = 0, y = 0; double since = 0; };
   std::map<std::uint32_t, TipState> tips_;                   // per window: what the pointer rests on, and since when
   std::string tip_now_;                                      // this pass: the tip of what is under the pointer
