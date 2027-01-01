@@ -54,6 +54,7 @@
 #include "deckhand/app/stems_service.hpp"
 #include "deckhand/power/sleep_guard.hpp"
 #include "session_record.hpp"
+#include "session_view.hpp"
 #include "deckhand/app/capture_service.hpp"
 #include "deckhand/app/video_service.hpp"
 #include "deckhand/app/stream_bridge.hpp"
@@ -570,7 +571,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   int scan_added_ = 0;                      // loader thread
   std::string add_folder_pending_;          // UI thread: "+" was clicked in the tree; the dialog opens after the tree is drawn
   void restore_sampler(Library& lib, bool reload);
-  void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false);
+  // start_ms > 0: the deck is left paused there in place of the track's load cue (a deck of the last run, put back).
+  void load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only = false, double start_ms = 0);
+  std::vector<session_record::Deck> decks_on_now() const;
   // Gives the deck the stems of its track when the stem cache has them (setting stems.auto_attach, default on).
   void attach_stems(Library& lib, int deck, std::int64_t track_id);
   // Separates the stems of the tracks that have none yet. manual: the user asked (says what happened); otherwise the
@@ -930,6 +933,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void restore_live(const PaneSnapshot& p);
   void save_panes();
   void load_panes();
+  void session_view_tick();
+  void apply_session_selection();
   void toggle_split();
   void focus_other_pane();
   void draw_browser_panes(const Rect& r, const ui::Theme& th, const std::string& columns, float row_h);
@@ -1100,6 +1105,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::thread signal_thread_;
   bool had_output_ = false, output_was_lost_ = false;  // control thread
   std::vector<session_record::Deck> recorded_decks_;  // control thread: what session.decks says
+  double recorded_at_ = 0;                            // control thread: when it was written
+  bool restore_decks_ = true;                         // setting session.restore_decks
   power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
   bool keep_awake_ = false;        // the same answer, for a shell that has to do it itself (iOS)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
@@ -1246,6 +1253,12 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   SplitMode split_ = SplitMode::Off;
   int live_slot_ = 0;  // which of the two screen slots the live pane occupies
   bool panes_loaded_ = false;
+  // What is on screen, as the settings have it (session_view.hpp). UI thread, but restore_sel_id_.
+  bool view_restored_ = false;
+  double view_checked_ = 0;
+  std::string view_saved_;                      // setting session.view
+  PaneSnapshot saved_live_;                     // the live pane as browser.pane.N has it (browse_mutex_)
+  std::atomic<std::int64_t> restore_sel_id_{0};  // the track to select once the restored table has its rows
   bool reload_panes_ = false;  // load_panes applies the settings even with the split off (sort of the single table)
   std::optional<BrowserLayouts> layouts_;
   Field f_layout_name_, f_relink_file_;

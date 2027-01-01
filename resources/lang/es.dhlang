@@ -1152,6 +1152,7 @@ settings.tab_library = Biblioteca
 settings.tab_controllers = Controladores
 settings.tab_video = Vídeo y streaming
 settings.tips = Mostrar ayudas cuando el puntero se detiene sobre un control
+settings.restore_decks = Cargar de nuevo los platos al iniciar, en pausa donde estaban
 menu.deck = Deck {deck}
 menu.hotcue = Hot cue {n}
 menu.sample = Sample {n}

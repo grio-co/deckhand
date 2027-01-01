@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
+  deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
+  General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
+
 ### Fixed
 - Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
 

@@ -1,5 +1,6 @@
-// What is on the decks, kept in the data folder while DeckHand runs and removed when it closes properly. Finding it at
-// start means the last run ended without closing (a crash, a power cut, a force quit), and the decks are loaded again.
+// What is on the decks and where each one stands, kept in the data folder while DeckHand runs. At start the decks are
+// loaded again, paused where they were: always after a run that ended without closing (a crash, a power cut, a force
+// quit), and after a proper close when the user wants that (setting session.restore_decks, on unless "0").
 #pragma once
 
 #include <cstdint>
@@ -11,8 +12,13 @@ namespace deckhand::session_record {
 struct Deck {
   int deck = 0;
   std::int64_t track_id = 0;
+  double position_ms = 0;  // where the deck stood; 0 = not known (the track's load cue is used)
   bool operator==(const Deck&) const = default;
 };
+
+// True when `now` should replace the record `saved`, written `seconds_since` ago: at once when a deck was loaded, emptied
+// or given another track, and no more often than every few seconds for a deck that only moved on.
+bool worth_saving(const std::vector<Deck>& saved, const std::vector<Deck>& now, double seconds_since);
 
 // Writes atomically; an empty list removes the record.
 void save(const std::string& data_dir, const std::vector<Deck>& decks);

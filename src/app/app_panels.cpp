@@ -578,6 +578,11 @@ void App::draw_settings(const Rect& m) {
     tips_on_ = !tips_on_;
     lib_->set_setting("ui.tips", tips_on_ ? "1" : "0");
   }
+  y += line;
+  if (ui_toggle({x, y, rw, 24}, T("settings.restore_decks"), restore_decks_)) {  // the decks of the last run, paused where they stood
+    restore_decks_ = !restore_decks_;
+    lib_->set_setting("session.restore_decks", restore_decks_ ? "1" : "0");
+  }
   y += line + 6;
   ui_heading(x, y, T("settings.keys"));
   y += 18;

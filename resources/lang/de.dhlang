@@ -1152,6 +1152,7 @@ settings.tab_library = Bibliothek
 settings.tab_controllers = Controller
 settings.tab_video = Video und Streaming
 settings.tips = Tipps zeigen, wenn der Zeiger auf einem Bedienelement ruht
+settings.restore_decks = Decks beim Start wieder laden, pausiert an der letzten Position
 menu.deck = Deck {deck}
 menu.hotcue = Hot Cue {n}
 menu.sample = Sample {n}
