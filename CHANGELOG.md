@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
 
 ### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
 
 ### Added (experimental where noted in docs/EXPERIMENTAL.md)
