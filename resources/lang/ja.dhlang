@@ -1156,6 +1156,7 @@ settings.tab_library = ライブラリ
 settings.tab_controllers = コントローラー
 settings.tab_video = ビデオと配信
 settings.tips = ポインタを止めたときにヒントを表示
+settings.restore_decks = 起動時にデッキを再読み込みし、前回の位置で一時停止
 menu.deck = デッキ {deck}
 menu.hotcue = ホットキュー {n}
 menu.sample = サンプル {n}

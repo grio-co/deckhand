@@ -105,11 +105,19 @@ void App::load_panes() {  // browse_mutex_ held
   live_slot_ = s.live_slot;
   const bool reload = reload_panes_;
   reload_panes_ = false;
-  if (split_ == SplitMode::Off) {  // the single table keeps what the tree restored, except after an API edit
+  if (split_ == SplitMode::Off) {
+    // The single table opens on what it showed when DeckHand closed (source, sort and search); after an API edit it takes
+    // what the API wrote. A playlist that is gone falls back to the collection when the rows are read (refresh_pane_rows).
+    const PaneSnapshot& mine = s.pane[live_slot_];
     if (reload) {
-      restore_live(s.pane[live_slot_]);
-      view_ = static_cast<TreeItem::Kind>(std::clamp(s.pane[live_slot_].kind, 0, static_cast<int>(TreeItem::DiskFolder)));
+      restore_live(mine);
+      view_ = static_cast<TreeItem::Kind>(std::clamp(mine.kind, 0, static_cast<int>(TreeItem::DiskFolder)));
+    } else if (mine.kind >= 0 && mine.kind <= static_cast<int>(TreeItem::Missing) && mine.kind != static_cast<int>(TreeItem::HistoryHeader) &&
+               mine.kind != static_cast<int>(TreeItem::DiskHeader)) {
+      restore_live(mine);
     }
+    saved_live_ = snapshot_live();
+    rows_dirty_ = true;  // the selected track of the last run is put back once these rows are read
     return;
   }
   const PaneSnapshot& mine = s.pane[live_slot_];
@@ -122,6 +130,54 @@ void App::load_panes() {  // browse_mutex_ held
   pane2_.desc = other.descending;
   pane2_.search = other.search;
   rows_dirty_ = true;
+}
+
+// Once a frame, UI thread. The first call puts back what the last run left (each deck's pad mode, the selected track);
+// after that the record of what is on screen is kept current, so a run that ends without closing loses nothing either.
+void App::session_view_tick() {
+  if (!lib_) return;
+  if (!view_restored_) {
+    view_restored_ = true;
+    view_saved_ = lib_->setting("session.view");
+    const SessionView v = decode_session_view(view_saved_, kMaxDecks, 3);
+    for (std::size_t d = 0; d < v.pad_mode.size(); ++d)
+      if (v.pad_mode[d] != 0) set_pad_mode(static_cast<int>(d), v.pad_mode[d]);
+    restore_sel_id_ = v.selected_track;
+  }
+  const double now = now_seconds();
+  if (now - view_checked_ < 1.0) return;
+  view_checked_ = now;
+  SessionView v;
+  {
+    std::lock_guard<std::mutex> lock(browse_mutex_);
+    if (!panes_loaded_ || restore_sel_id_ != 0) return;  // still being put back
+    if (const PaneSnapshot live = snapshot_live(); !(live == saved_live_)) {  // a new sort or search; a new source is saved at once
+      save_panes();
+      saved_live_ = live;
+    }
+    if (sel_ >= 0 && sel_ < static_cast<int>(rows_.size())) v.selected_track = rows_.id(static_cast<std::size_t>(sel_));
+  }
+  v.pad_mode.assign(pad_mode_, pad_mode_ + kMaxDecks);
+  const std::string text = encode_session_view(v);
+  if (text == view_saved_) return;
+  lib_->set_setting("session.view", text);
+  view_saved_ = text;
+}
+
+// The track that was selected when the last run ended, once the table it was in is back. browse_mutex_ held.
+void App::apply_session_selection() {
+  if (!panes_loaded_) return;
+  const std::int64_t id = restore_sel_id_.exchange(0);
+  if (id == 0) return;
+  for (std::size_t i = 0; i < rows_.size(); ++i) {
+    if (rows_.id(i) != id) continue;
+    sel_ = static_cast<int>(i);
+    anchor_ = sel_;
+    multi_.clear();
+    multi_.insert(sel_);
+    follow_sel_ = true;
+    return;
+  }
 }
 
 void App::toggle_split() {

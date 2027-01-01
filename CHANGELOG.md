@@ -12,6 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
   playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
   playing deck. Cues, keys and loudness stay.
+- DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
+  deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
+  General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
+
 ### Fixed
 - Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
 
