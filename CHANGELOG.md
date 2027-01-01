@@ -55,6 +55,21 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
 - The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
   turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
+- iOS / iPadOS: touch forms of the desktop menus (hold a list row and lift, or the Menu button then a tap), trackpad
+  secondary click and hover tips, a Paste button above the keyboard, and narrow layouts for the track list and Pads
+  panel (`dh_app_hover`). Also fixes the Pads panel's values being drawn over the step buttons on every platform.
+- iOS / iPadOS: microphone, talk-over and capture inputs; video output on an external display; OpenSSL built from the
+  pinned source, so the remote control API, the metadata lookup and encrypted sync folders are in the app. Servers are
+  verified with the system's trust evaluation (desktop tests check that it refuses a self-signed certificate).
+- iOS / iPadOS files: an "Add files" button (tracks and whole folders), folder and file choosers for sync, relink, video
+  and export, export to any folder or USB stick picked in Files, "Open in DeckHand", drag and drop of audio, and stem
+  model downloads through the system's networking. `dh_app_set_add_files` is new in the C API.
+- iOS / iPadOS touch use: layouts for iPhone portrait, iPhone landscape and iPad portrait (pages for decks, mixer, effects
+  and library on the phone); swipe to scroll lists, press and hold to drag tracks, double tap, pinch to zoom and two-finger
+  pan on the waveforms, several controls at once, a Shift button, iPad trackpad and mouse scrolling, and the Bluetooth
+  MIDI button in Settings. Multi-touch, pinch and double tap are covered by unit tests only, not tried on a device.
+- iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
+- iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
 - Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
   the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
   MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;

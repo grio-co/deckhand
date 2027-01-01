@@ -147,6 +147,7 @@ void App::draw_pads_panel(const Rect& m) {
     for (int i = 0; i < kSamplerSlots; ++i) names[i] = sampler_names_[i];
   }
   bool changed = false;
+  const bool narrow = m.w < 560;  // a phone: the pad's number only, and tighter columns
   const auto small = [&](float bx, float by, float bw, const std::string& label, bool lit = false) { return ui_button({bx, by, bw, bh}, label, lit); };
   for (int k = 0; k < kUserPads; ++k) {
     const float y = top + static_cast<float>(k) * row_h;
@@ -155,12 +156,12 @@ void App::draw_pads_panel(const Rect& m) {
     if (k % 2 == 1) dl_.rrect(row.x, row.y, row.w, row.h, 3, mix(th.panel, th.panel2, 0.5f));
     if (k == 8) dl_.rect(row.x, y - 2, row.w, 1, th.line);  // 9-16: the same pads with SHIFT
     const float ty = y + (row_h - 2 - fs * 1.25f) / 2;
-    dl_.text(m.x + 20, ty, T(k < 8 ? "pads.pad" : "pads.pad_shift", {{"n", k + 1}, {"pad", k - 7}}), fs, th.dim);
-    const float cx = m.x + 150, by = y + 1;
+    dl_.text(m.x + 20, ty, narrow ? std::to_string(k + 1) : T(k < 8 ? "pads.pad" : "pads.pad_shift", {{"n", k + 1}, {"pad", k - 7}}), fs, th.dim);
+    const float cx = m.x + (narrow ? 48.0f : 150.0f), by = y + 1;
     if (pads_tab_ == 0) {  // which hot cue
       int& slot = pad_cfg_.hotcue[k];
       if (small(cx, by, 26, "-") && slot > 0) --slot, changed = true;
-      dl_.text(cx + 30, ty, T("pads.hotcue_n", {{"n", slot + 1}}), fs, th.text, Align::Center, 110);
+      dl_.text(cx + 85, ty, T("pads.hotcue_n", {{"n", slot + 1}}), fs, th.text, Align::Center, 110);
       if (small(cx + 144, by, 26, "+") && slot < kHotCues - 1) ++slot, changed = true;
       dl_.rrect(cx + 184, by + 3, bh - 6, bh - 6, 3, kHot[slot]);
     } else if (pads_tab_ == 1) {  // effect and its time
@@ -170,36 +171,39 @@ void App::draw_pads_panel(const Rect& m) {
       const int n = pad_effect_count();
       if (small(cx, by, 26, "<")) pad_cfg_.fx[k] = pad_effect_at((at + n - 1) % n), changed = true;
       const EffectInfo* info = effect_info(static_cast<EffectKind>(pad_cfg_.fx[k]));
-      dl_.text(cx + 30, ty, skin_->fit(info ? fx_name(*info) : std::string("-"), fs, 0, 150), fs, th.text, Align::Center, 150);
-      if (small(cx + 184, by, 26, ">")) pad_cfg_.fx[k] = pad_effect_at((at + 1) % n), changed = true;
-      const float tx = cx + 236;
+      const float name_w = narrow ? 96.0f : 150.0f, next = 34 + name_w;
+      dl_.text(cx + 30 + name_w / 2, ty, skin_->fit(info ? fx_name(*info) : std::string("-"), fs, 0, name_w), fs, th.text, Align::Center, name_w);
+      if (small(cx + next, by, 26, ">")) pad_cfg_.fx[k] = pad_effect_at((at + 1) % n), changed = true;
+      const float tx = cx + next + (narrow ? 34.0f : 52.0f), beats_w = narrow ? 56.0f : 90.0f;
       if (small(tx, by, 26, "-")) pad_cfg_.fx_beats[k] = step_in(kFxBeats, pad_cfg_.fx_beats[k], -1), changed = true;
-      dl_.text(tx + 30, ty, T("pads.beats", {{"beats", beats_text(pad_cfg_.fx_beats[k])}}), fs, th.text, Align::Center, 90);
-      if (small(tx + 124, by, 26, "+")) pad_cfg_.fx_beats[k] = step_in(kFxBeats, pad_cfg_.fx_beats[k], 1), changed = true;
+      dl_.text(tx + 30 + beats_w / 2, ty, narrow ? beats_text(pad_cfg_.fx_beats[k]) : T("pads.beats", {{"beats", beats_text(pad_cfg_.fx_beats[k])}}), fs, th.text,
+               Align::Center, beats_w);
+      if (small(tx + 34 + beats_w, by, 26, "+")) pad_cfg_.fx_beats[k] = step_in(kFxBeats, pad_cfg_.fx_beats[k], 1), changed = true;
     } else if (pads_tab_ == 2) {  // jump size and direction
       float& j = pad_cfg_.jump[k];
       const float sign = j < 0 ? -1.0f : 1.0f;
       if (small(cx, by, 26, "-")) j = sign * step_in(kJumpSizes, std::fabs(j), -1), changed = true;
-      dl_.text(cx + 30, ty, T("pads.beats", {{"beats", beats_text(j)}}), fs, th.text, Align::Center, 110);
+      dl_.text(cx + 85, ty, T("pads.beats", {{"beats", beats_text(j)}}), fs, th.text, Align::Center, 110);
       if (small(cx + 144, by, 26, "+")) j = sign * step_in(kJumpSizes, std::fabs(j), 1), changed = true;
-      if (small(cx + 196, by, 110, T(j < 0 ? "pads.back" : "pads.forward"), j >= 0)) j = -j, changed = true;
+      if (small(cx + (narrow ? 178.0f : 196.0f), by, narrow ? 84.0f : 110.0f, T(j < 0 ? "pads.back" : "pads.forward"), j >= 0)) j = -j, changed = true;
     } else {  // the sampler slot behind the pad
       const SamplerView& sv = samplers_[k];
       const std::string base = "sampler." + std::to_string(k + 1) + ".";
-      const float right = m.right() - 16, name_w = right - cx - 3 * 86 - 12;
+      const float bw = narrow ? 58.0f : 80.0f, step = bw + (narrow ? 4.0f : 6.0f);
+      const float right = m.right() - 16, name_w = right - cx - 3 * step - 12;
       const std::string label = sv.loaded ? (names[k].empty() ? T("sampler.loaded") : names[k]) : T("pads.empty");
       if (sv.playing) dl_.circle(cx - 8, y + (row_h - 2) / 2, 3, th.accent);
       dl_.text(cx, ty, skin_->fit(label, fs, 0, name_w), fs, sv.loaded ? th.text : th.dim, Align::Left, name_w);
       if (sv.loaded && sv.length > 0)
         dl_.rect(cx, row.bottom() - 2, name_w * static_cast<float>(std::clamp(sv.position / sv.length, 0.0, 1.0)), 2, th.accent);
-      float bx = right - 3 * 86 + 6;
+      float bx = right - 3 * step + step - bw;
       std::string error;
-      if (sv.loaded && small(bx, by, 80, T(sv.loop ? "pads.loop" : "pads.one_shot"), sv.loop))
+      if (sv.loaded && small(bx, by, bw, T(sv.loop ? "pads.loop" : "pads.one_shot"), sv.loop))
         apply_control(*engine_, base + "loop", true, sv.loop ? 0 : 1, error);
-      bx += 86;
-      if (small(bx, by, 80, T("pads.load"))) load_sample_from_selection(k);
-      bx += 86;
-      if (sv.loaded && small(bx, by, 80, T("pads.clear"))) clear_sample(k);
+      bx += step;
+      if (small(bx, by, bw, T("pads.load"))) load_sample_from_selection(k);
+      bx += step;
+      if (sv.loaded && small(bx, by, bw, T("pads.clear"))) clear_sample(k);
       if (sv.loaded && ov_.pressed && Rect{cx - 14, y, name_w + 14, row_h - 2}.contains(ov_.x, ov_.y))  // the name plays it, shift stops it
         apply_control(*engine_, base + (sv.playing && ov_.shift ? "stop" : "trigger"), false, 0, error);
     }

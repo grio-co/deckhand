@@ -67,7 +67,7 @@ function(dh_check_openssl_version found)
       "must use the pinned version: scripts/build-openssl.sh builds it.")
   endif()
 endfunction()
-if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(APPLE)
   set(OPENSSL_ROOT "" CACHE PATH "Static OpenSSL prefix from scripts/build-openssl.sh (it prints the prefix)")
   if(NOT EXISTS "${OPENSSL_ROOT}/lib/libssl.a" OR NOT EXISTS "${OPENSSL_ROOT}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL not found (OPENSSL_ROOT='${OPENSSL_ROOT}'). Build the pinned version and pass its prefix:\n"
@@ -287,6 +287,8 @@ endif()
 option(DECKHAND_WITH_PLUGINS "Host third-party audio effect plug-ins (Audio Units, VST3; stub on iOS)" ${_dh_plugins_default})
 option(DECKHAND_WITH_VST3 "Host VST3 effect plug-ins (needs DECKHAND_WITH_PLUGINS)" ON)
 dh_lib(plugins DEPS core log)
+# vst3_host.cpp is compiled on every platform (it is only the COM-style host objects), so the vendored header is always on the path.
+target_include_directories(dh_plugins SYSTEM PRIVATE third_party/vst3_c_api)
 if(DECKHAND_WITH_PLUGINS AND APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(dh_plugins PUBLIC "-framework AudioToolbox" "-framework CoreFoundation" "-framework CoreAudio" "-framework AppKit")
   # Plug-in windows (src/plugins/editor.hpp): the floating panel and the Audio Unit view code are Objective-C++ (ARC).
@@ -321,11 +323,11 @@ else()
   endif()
 endif()
 # Opt-in metadata fill from an open music database (src/metadata, docs/METADATA.md). Always built; without the option, or without a TLS
-# library (iOS), the network part is a stub that fails with a clear message. Off at run time until the user enables it.
+# library, the network part is a stub that fails with a clear message. Off at run time until the user enables it.
 option(DECKHAND_WITH_METADATA "Build the HTTPS client for the opt-in metadata lookup (OFF = stub)" ON)
 dh_lib(metadata DEPS core log library api)
 set(_dh_meta_tls OFF)
-if(DECKHAND_WITH_METADATA AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(DECKHAND_WITH_METADATA)
   if(APPLE)
     if(EXISTS "${OPENSSL_ROOT}/lib/libssl.a")
       set(_dh_meta_tls ON)
@@ -350,7 +352,7 @@ endif()
 target_compile_definitions(dh_metadata PRIVATE DH_METADATA_APP_VERSION="${PROJECT_VERSION}")
 target_include_directories(dh_metadata PRIVATE src/api src/metadata)
 
-# Sync folder encryption uses libcrypto; builds without OpenSSL (API off, e.g. iOS) cannot encrypt or read it.
+# Sync folder encryption uses libcrypto; builds with the API off cannot encrypt or read it.
 if(DECKHAND_WITH_API)
   target_compile_definitions(dh_sync PRIVATE DECKHAND_SYNC_CRYPTO=1)
   if(APPLE)
@@ -368,7 +370,7 @@ dh_lib(ai        DEPS core log library api metadata)
 dh_lib(skin      DEPS core log i18n)
 dh_lib(gfx       DEPS core log)
 dh_lib(services  DEPS core log library audio export analysis)
-# The API server needs OpenSSL; platforms without it (iOS) build with -DDECKHAND_WITH_API=OFF.
+# The API server needs OpenSSL; a build without it passes -DDECKHAND_WITH_API=OFF.
 if(DECKHAND_WITH_API)
   dh_lib(app     DEPS core log library import audio midi gfx services api i18n skin broadcast sync capture metadata ai)
   target_compile_definitions(dh_app PRIVATE DECKHAND_WITH_API=1)
@@ -411,6 +413,12 @@ file(GLOB dh_stems_graph_srcs CONFIGURE_DEPENDS src/stems/graph/*.cpp)
 target_sources(dh_stems PRIVATE ${dh_stems_graph_srcs})
 if(APPLE)
   target_link_libraries(dh_stems PUBLIC "-framework Accelerate")
+endif()
+if(IOS)  # no subprocesses there: the model download goes through NSURLSession
+  enable_language(OBJCXX)
+  target_sources(dh_stems PRIVATE src/stems/download_ios.mm)
+  set_source_files_properties(src/stems/download_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(dh_stems PUBLIC "-framework Foundation")
 endif()
 if(NOT DECKHAND_WITH_STEMS)
   target_compile_definitions(dh_stems PUBLIC DECKHAND_STEMS_DISABLED=1)
@@ -655,7 +663,7 @@ if(TARGET test_instance_lock)
 endif()
 # The controller panel test uses the application layer (preferences, mapping inventory, skin bindings).
 # Panels' headless parts: the confirmation dialog, the recording indicators and quit guard, the export report, the shared-playlist glue.
-foreach(t test_cover_art test_app_video test_metadata_job test_mixer_prefs test_confirm_dialog test_status_indicators test_export_report test_shared_playlist_ui test_cue_follow_confirm)
+foreach(t test_cover_art test_app_video test_metadata_job test_mixer_prefs test_confirm_dialog test_status_indicators test_export_report test_shared_playlist_ui test_cue_follow_confirm test_touch_gesture)
   if(TARGET ${t})
     target_link_libraries(${t} dh_app)
     target_include_directories(${t} PRIVATE src/app)

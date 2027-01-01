@@ -49,3 +49,5 @@ uses its own certificate and needs no trust store.
    `scripts/windows/docker-build.sh` (rebuilds its image), then `scripts/build-embed.sh` and tell Rig's maintainer, because Rig
    links the embed libraries.
 4. Note the version in CHANGELOG.md. Before 2030-04-08 move to the next LTS series and update this page.
+
+iOS builds the same pin: `platform/ios/scripts/build-core.sh` runs the script with `DECKHAND_OPENSSL_IOS` set.

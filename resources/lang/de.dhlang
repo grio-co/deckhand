@@ -87,6 +87,7 @@ status.sample_loaded = Sampler {slot}: {title}
 fx.on = ON
 
 # Skins, Panels, Einstellungen, Sampler, MIDI-Learn, Titeldetails
+app.add_files = Dateien…
 app.settings = Einstellungen
 app.sampler = Sampler
 app.learn = MIDI-Learn
@@ -1248,3 +1249,13 @@ session.restored = DeckHand wurde beim letzten Mal nicht richtig beendet. Die De
 crash.report = DeckHand ist zuvor abgestürzt. Der Bericht liegt in {path}
 diag.devices_gone = Experimentell: seit dem Systemupdate nicht mehr da: {devices}
 menu.stems_list = Stems aller Titel trennen
+
+# Page tabs of the phone layouts.
+page.decks = Decks
+page.mixer = Mixer
+page.fx = FX
+page.library = Sammlung
+touch.shift = Shift
+touch.menu = Menü
+status.menu_mode = Ein Bedienelement antippen, um sein Menü zu öffnen
+settings.tips_touch = Tipps zeigen, wenn ein Trackpad-Zeiger auf einem Bedienelement ruht

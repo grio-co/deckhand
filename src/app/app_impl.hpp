@@ -78,6 +78,7 @@
 #include "deckhand/sync/sync.hpp"
 #include "hub_api.hpp"
 #include "skin_view.hpp"
+#include "touch_gesture.hpp"
 
 namespace deckhand {
 namespace detail {
@@ -330,13 +331,22 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
     inset_[3] = ib / scale_;
   }
   void set_modifiers(std::uint32_t mods) { mods_ = mods; }
-  void pointer(dh_ptr_kind kind, float x, float y, int clicks);
+  void pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id = 0);
   void context_click(float x, float y);
+  void hover(float x, float y);  // a trackpad pointer on a touch device
+  bool keep_awake() const { return keep_awake_; }  // a deck is playing
   // The host's menu in place of the top row of buttons (capi.h).
   void set_host_menu(bool shown) { host_menu_ = shown; }
   std::uint32_t host_menu(dh_menu_entry* out, std::uint32_t cap);
   void host_menu_run(const std::string& id);
   void scroll(float dy) { raw_.scroll += dy / (scale_ * fit_); }
+  void scroll_at(float x, float y, float dy) {
+    if (touch_ && !raw_.down) {  // a trackpad on a touch device: no pointer moves precede the scroll
+      raw_.x = x / (scale_ * fit_);
+      raw_.y = y / (scale_ * fit_);
+    }
+    scroll(dy);
+  }
   void pinch(float magnification) { raw_.magnify += magnification; }
   void key(dh_key key, std::uint32_t mods);
   void text(const char* utf8);
@@ -356,6 +366,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   VideoService* api_video() override { return video_.get(); }
   bool api_automix_control(const std::string& name, bool has_value, double value, std::string& error) override {
     return automix_control(name, has_value, value, error);
+  }
+  void set_add_files(void (*fn)(void*), void* user) {
+    add_files_ = fn;
+    add_files_user_ = user;
   }
   void open_file(const std::string& path, float x, float y);
   void audio_route() { audio_recheck_ = true; }
@@ -1094,6 +1108,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   double recorded_at_ = 0;                            // control thread: when it was written
   bool restore_decks_ = true;                         // setting session.restore_decks
   power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
+  bool keep_awake_ = false;        // the same answer, for a shell that has to do it itself (iOS)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first
   mixer::Settings laws_;  // the laws the engine has (state_mutex_)
   std::unique_ptr<MetadataJob> meta_;
@@ -1378,6 +1393,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool import_ok_ = false;
   float width_px_ = 1280, height_px_ = 800, scale_ = 1, inset_[4] = {0, 0, 0, 0};
   bool touch_ = false;
+  TouchGesture gesture_;               // touch screens only (app.cpp pointer / frame)
+  std::array<int, 4> extra_pad_{};     // hot-cue pads held by further fingers, as held_
+  void extra_fingers(ui::SkinView& view);
   NextSettings next_set_;
   std::vector<NextTrack> next_items_;
   std::vector<TrackRow> next_rows_;
@@ -1447,6 +1465,14 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   ui::Theme theme_ = ui::Theme::defaults();
   std::vector<SkinEntry> skins_;
   std::string skin_name_, variant_ = "main";
+  std::string page_ = "decks";  // phone layouts: the page shown
+  void (*add_files_)(void*) = nullptr;  // the shell's file picker (dh_app_set_add_files)
+  void* add_files_user_ = nullptr;
+  bool touch_menu_ = false;     // the Menu button of the touch layouts: the next tap opens what is under it
+  bool hovering_ = false;       // touch devices: a trackpad pointer (not a finger) was last, so tips may show
+  int menu_rows_ = 1;           // rows per column of the open menu (more than one column when it is taller than the window)
+  bool touch_shift_ = false;    // the Shift button of the touch layouts: held until tapped again
+  std::string main_window_id() const;  // the skin window drawn as the main one: variant_, or a touch layout
   bool legacy_ = false;
   std::string skin_error_;
 

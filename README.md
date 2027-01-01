@@ -90,7 +90,7 @@ full control API.
 - **Scriptable.** Everything available through a REST + WebSocket API, with sample-accurate scheduling.
 - **International.** Language packs install as modules, including help docs.
 - **Streamer-friendly.** OBS integration for now-playing and scene control.
-- **Cross-platform.** macOS first, then Windows and Linux; iOS in tandem.
+- **Cross-platform.** macOS first, then Windows and Linux; iOS in tandem ([docs/IOS.md](docs/IOS.md)).
 
 ## Building (macOS)
 Requires Xcode, CMake and Perl (macOS has it). OpenSSL is the pinned version from `scripts/openssl.env`, built from source by

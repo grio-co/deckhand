@@ -4,6 +4,9 @@
 #pragma once
 
 #include <cstdint>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 namespace deckhand::power {
 
@@ -21,7 +24,9 @@ class SleepGuard {
 
  private:
   bool held_ = false;
-  std::uint32_t token_ = 0;  // macOS: the power assertion
+#if defined(__APPLE__) && TARGET_OS_OSX
+  std::uint32_t token_ = 0;  // the power assertion
+#endif
 };
 
 }  // namespace deckhand::power

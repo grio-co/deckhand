@@ -108,6 +108,10 @@ enum { DH_MOD_SHIFT = 1, DH_MOD_COMMAND = 2, DH_MOD_ALT = 4, DH_MOD_CONTROL = 8 
 
 dh_app* dh_app_create(const dh_platform* platform, const dh_config* config);
 void    dh_app_destroy(dh_app* app);
+/* Optional, for shells without file drag and drop as the usual way in: the core then shows an "Add files" button and
+   calls `fn` (on the UI thread, from within dh_app_frame) when it is used. `fn` must return at once; the shell hands
+   each picked file to dh_app_open_file() later. NULL removes the button. */
+void    dh_app_set_add_files(dh_app* app, void (*fn)(void* user), void* user);
 /* Why the last dh_app_create() on this thread returned NULL, as text for the user, or "" when the reason is only in the log.
    Set when another DeckHand already runs on the same data folder (one instance per folder; the shell may bring that
    window to the front). */
@@ -134,6 +138,11 @@ uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap);
 void     dh_app_menu_run(dh_app* app, const char* id);
 /* A right-click (secondary click) at a point of the main window: opens the menu of what is under it, if it has one. */
 void    dh_app_context_click(dh_app* app, float x_px, float y_px);
+/* Touch devices: a trackpad pointer moved to this point without a button. Tips show under it; fingers never show them. */
+void    dh_app_hover(dh_app* app, float x_px, float y_px);
+/* True while a deck plays, as of the last frame. A shell on a system where the core cannot hold off idle sleep itself
+   (iOS) does it with this. */
+bool    dh_app_keep_awake(const dh_app* app);
 void    dh_app_scroll(dh_app* app, float x_px, float y_px, float dx_px, float dy_px);
 /* Trackpad pinch: the change in magnification since the last call (> 0 spreads). Zooms the waveform under the
    pointer. Shells whose system reports a pinch as Ctrl + wheel need not call it. */
