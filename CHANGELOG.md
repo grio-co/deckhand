@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Fixed
+- Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
+
 ### Added (experimental where noted in docs/EXPERIMENTAL.md)
 - Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
 - `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
@@ -46,6 +49,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
   "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
   a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
