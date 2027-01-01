@@ -50,6 +50,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
 - The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
   turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,

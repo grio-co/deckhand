@@ -162,9 +162,22 @@ final class ShellView: NSView {
     } else if !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control),
               let text = event.characters, !text.isEmpty {
       text.withCString { dh_app_text(shell.core, $0) }
+    } else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "v" {
+      pasteText()  // there is no Edit menu, so Cmd-V arrives as a key
     } else {
       super.keyDown(with: event)
     }
+  }
+
+  @objc func paste(_ sender: Any?) { pasteText() }
+
+  /// Types the clipboard's text into the core: its first line, without control characters or the spaces around it.
+  private func pasteText() {
+    guard let raw = NSPasteboard.general.string(forType: .string) else { return }
+    let line = raw.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
+    let text = String(line.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+      .trimmingCharacters(in: .whitespaces)
+    if !text.isEmpty { text.withCString { dh_app_text(shell.core, $0) } }
   }
 
   // files ----------------------------------------------------------------------------------------------------
