@@ -140,11 +140,13 @@ App::App(const dh_platform& platform, const dh_config& config)
   setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
   meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  meta_->set_covers_dir(metadata::covers_dir(data_dir_));
   sync_tagger();
   apply_mixer_settings();
   // read before the control thread starts writing this run's record
   const std::vector<session_record::Deck> unfinished = session_record::take(data_dir_);
-  if (session_record::mark_running(data_dir_)) {
+  const bool closed_badly = session_record::mark_running(data_dir_);
+  if (closed_badly) {
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     DH_LOG(Warn, "the last run of DeckHand did not close properly; a macOS crash report, if one was made, is in ~/Library/Logs/DiagnosticReports");
 #else
@@ -168,16 +170,20 @@ App::App(const dh_platform& platform, const dh_config& config)
     }
     set_status(T("engine.attached"));
   }
-  if (!unfinished.empty() && !(remote_ && remote_->attached_existing())) {  // a surviving engine still has its decks
+  // The decks of the last run come back paused where they stood: always after a run that did not close properly, and
+  // after a proper close unless the user turned that off. A surviving engine still has its decks.
+  restore_decks_ = lib_->setting("session.restore_decks", "1") != "0";
+  if (!unfinished.empty() && !(remote_ && remote_->attached_existing()) && (closed_badly || restore_decks_)) {
     for (const session_record::Deck& d : unfinished) {
       if (d.deck >= kMaxDecks) continue;
       Job j;
       j.kind = Job::Load;
       j.deck = d.deck;
       j.track_id = d.track_id;
+      j.ms = d.position_ms;
       post(j);
     }
-    set_status(T("session.restored"));
+    if (closed_badly) set_status(T("session.restored"));
   }
   if (remote_ && remote_->attached_existing() && engine_->running()) {
     Job j;  // the engine kept its samples: only bring the slot names back
@@ -274,7 +280,11 @@ App::~App() {
   if (loader_.joinable()) loader_.join();
   local_stop();
   if (control_.joinable()) control_.join();
-  session_record::remove(data_dir_);  // closed properly: nothing to restore
+  if (restore_decks_) {  // closed properly: the next start finds the decks as they are now
+    session_record::save(data_dir_, decks_on_now());
+  } else {
+    session_record::remove(data_dir_);
+  }
   session_record::mark_closed(data_dir_);
   // Devices plugged in during this run count as seen. The system version cannot have changed since the start.
   if (diagnostics::device_watch_enabled(data_dir_))
@@ -627,14 +637,12 @@ void App::control_main() {
     bool any_playing = false;
     for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
     sleep_guard_.set(any_playing);
-    std::vector<session_record::Deck> on_decks;
-    for (int i = 0; i < kMaxDecks; ++i)
-      if (views[i].loaded && views[i].track_id > 0) on_decks.push_back({i, views[i].track_id});
-    if (on_decks != recorded_decks_) {
+    const double now = now_seconds();
+    if (std::vector<session_record::Deck> on_decks = decks_on_now(); session_record::worth_saving(recorded_decks_, on_decks, now - recorded_at_)) {
       session_record::save(data_dir_, on_decks);
       recorded_decks_ = std::move(on_decks);
+      recorded_at_ = now;
     }
-    const double now = now_seconds();
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {
       Played& p = played[i];
@@ -745,7 +753,7 @@ void App::loader_main() {
 
 void App::run_job(Library& lib, const Job& j) {
   switch (j.kind) {
-    case Job::Load: load_track(lib, j.deck, j.track_id); break;
+    case Job::Load: load_track(lib, j.deck, j.track_id, false, j.ms); break;
     case Job::Reattach: load_track(lib, j.deck, j.track_id, true); break;
     case Job::RefreshLinks: {
       DeckInfo fresh;
@@ -1166,7 +1174,17 @@ void App::restore_sampler(Library& lib, bool reload) {
   }
 }
 
-void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only) {
+// The decks that hold a track, and where each one stands.
+std::vector<session_record::Deck> App::decks_on_now() const {
+  std::vector<session_record::Deck> on;
+  for (int i = 0; i < kMaxDecks; ++i) {
+    const DeckView v = engine_->deck(i);
+    if (v.loaded && v.track_id > 0) on.push_back({i, v.track_id, v.sample_rate > 0 ? v.position / v.sample_rate * 1000.0 : 0.0});
+  }
+  return on;
+}
+
+void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only, double start_ms) {
   const auto row = lib.track(track_id);
   if (deck >= 0 && deck < kMaxDecks && !row) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1263,6 +1281,13 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     g.deck = static_cast<std::uint8_t>(deck);
     g.f = static_cast<float>(std::clamp(gain.value_or(0.0), -12.0, 12.0));
     engine_->send(g);
+    if (start_ms > 0) {  // a deck of the last run: paused where it stood
+      Command at;
+      at.op = Op::Seek;
+      at.deck = static_cast<std::uint8_t>(deck);
+      at.d = start_ms / 1000.0 * sr;
+      engine_->send(at);
+    }
     engine_->set_track_key(deck, loaded_key);
     if (lighting_) {
       LightingTrack lt;
@@ -1293,6 +1318,10 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   attach_stems(lib, deck, track_id);
   if (auto_separate(lib)) request_stems(lib, {track_id}, false);
   info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  if (!info.art) {  // ... or the cover the metadata fill keeps for a file it could not, or may not, write one into
+    const std::string kept = metadata::Covers(metadata::covers_dir(data_dir_), nullptr).file_for_track(row->path);
+    if (!kept.empty()) info.art = load_picture_disc(kept);
+  }
   store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1689,6 +1718,7 @@ void App::refresh_rows() {
   }
   refresh_pane_rows();
   apply_reveal();
+  apply_session_selection();
 }
 
 void App::refresh_pane_rows() {
@@ -1849,6 +1879,7 @@ void App::prepare_frame() {
     }
   }
   apply_local_marks();
+  session_view_tick();
   if (rows_dirty_.exchange(false)) refresh_rows();
 
   for (int i = 0; i < kMaxDecks; ++i) views_[i] = engine_->deck(i);

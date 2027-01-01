@@ -18,6 +18,7 @@ MetadataJob::Track track_of(Library& lib, const metadata::TrackProposals& tp) {
   t.message = tp.message;
   t.matched = tp.matched;
   t.confidence = tp.confidence;
+  t.release_id = tp.release_id;
   if (const auto row = lib.track(tp.track_id)) t.label = row->artist + " - " + row->title;
   for (const auto& p : tp.proposals) {
     MetadataJob::Row r;
@@ -61,6 +62,8 @@ void MetadataJob::read_flags() {
   auto_on_ = metadata::auto_enabled(*lib_);
   acoustid_on_ = lib_->setting(metadata::kSettingAcoustId, "0") == "1";
   acoustid_key_ = !lib_->setting(metadata::kSettingAcoustIdKey).empty();
+  covers_on_ = metadata::enabled(*lib_) && metadata::covers_enabled(*lib_);
+  covers_embed_ = covers_on_ && metadata::covers_embed(*lib_);
 }
 
 metadata::Service MetadataJob::service() {
@@ -126,6 +129,29 @@ void MetadataJob::set_acoustid_key(const std::string& key) {
   ++settings_;
 }
 
+void MetadataJob::set_covers_enabled(bool on) {
+  if (!on) {
+    std::lock_guard<std::mutex> lock(m_);
+    cover_queue_.clear();
+  }
+  std::lock_guard<std::mutex> lock(lib_m_);
+  metadata::set_covers_enabled(*lib_, on);
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_covers_embed(bool on) {
+  std::lock_guard<std::mutex> lock(lib_m_);
+  metadata::set_covers_embed(*lib_, on);
+  read_flags();
+  ++settings_;
+}
+
+void MetadataJob::set_covers_dir(const std::string& dir) {
+  std::lock_guard<std::mutex> lock(m_);
+  covers_dir_ = dir;
+}
+
 void MetadataJob::set_tagger_dir(const std::string& dir) {
   std::lock_guard<std::mutex> lock(m_);
   tagger_dir_ = dir;
@@ -179,11 +205,13 @@ void MetadataJob::work() {
   for (;;) {
     std::optional<Request> req;
     std::vector<std::int64_t> slice;
+    std::optional<CoverWork> cover;
     {
       std::lock_guard<std::mutex> lock(m_);
       if (quit_) {
         request_.reset();
         auto_queue_.clear();
+        cover_queue_.clear();
       }
       if (request_) {
         req = std::move(request_);
@@ -192,6 +220,9 @@ void MetadataJob::work() {
         const std::size_t n = std::min(kAutoSlice, auto_queue_.size());
         slice.assign(auto_queue_.begin(), auto_queue_.begin() + static_cast<std::ptrdiff_t>(n));
         auto_queue_.erase(auto_queue_.begin(), auto_queue_.begin() + static_cast<std::ptrdiff_t>(n));
+      } else if (!cover_queue_.empty()) {
+        cover = cover_queue_.front();
+        cover_queue_.erase(cover_queue_.begin());
       } else {
         running_ = false;
         working_ = false;
@@ -201,6 +232,8 @@ void MetadataJob::work() {
     if (req) {
       run(std::move(req->ids), req->o);
       running_ = false;
+    } else if (cover) {
+      cover_one(*cover);
     } else {
       auto_slice(slice);
       std::this_thread::sleep_for(std::chrono::milliseconds(20));  // let whoever waits for the connection (a switch, Apply) in
@@ -232,6 +265,35 @@ void MetadataJob::run(std::vector<std::int64_t> ids, metadata::FillOptions o) {
   note_ = cancel_ ? "cancelled" : "";
 }
 
+// The cover of one track whose details were just filled in. The connection is held only to read the track and, after a cover
+// went into its file, to take the file's fingerprint again; never while the request is under way.
+void MetadataJob::cover_one(const CoverWork& w) {
+  std::string dir, path;
+  bool embed = false;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    dir = covers_dir_;
+  }
+  if (dir.empty()) return;
+  {
+    std::lock_guard<std::mutex> lock(lib_m_);
+    read_flags();
+    if (!covers_on_) return;  // switched off since it was queued: nothing is sent
+    embed = covers_embed_;
+    const auto row = lib_->track(w.track_id);
+    if (!row) return;
+    path = row->path;
+  }
+  if (!cover_http_)
+    cover_http_ = std::make_shared<metadata::RateLimitedClient>(transport_ ? transport_ : metadata::make_https_transport(),
+                                                                clock_ ? clock_ : metadata::system_clock(), metadata::user_agent(), rate_);
+  const metadata::Covers::Outcome o = metadata::Covers(dir, cover_http_).cover(path, w.release_id, embed, &quit_);
+  if (o.state != metadata::CoverState::Embedded) return;
+  std::lock_guard<std::mutex> lock(lib_m_);
+  lib_->record_fingerprint(w.track_id);
+  ++covers_written_;
+}
+
 void MetadataJob::auto_slice(const std::vector<std::int64_t>& ids) {
   std::string dir;
   {
@@ -239,6 +301,7 @@ void MetadataJob::auto_slice(const std::vector<std::int64_t>& ids) {
     dir = tagger_dir_;
   }
   std::vector<Track> review;
+  std::vector<CoverWork> covers;
   metadata::ApplyResult applied;
   {
     std::lock_guard<std::mutex> lock(lib_m_);
@@ -264,6 +327,7 @@ void MetadataJob::auto_slice(const std::vector<std::int64_t>& ids) {
       if (tp.confidence >= metadata::kAutoApplyConfidence && same_release) {
         for (const auto& p : tp.proposals)
           if (!p.info_only && !p.overwrites) sure.push_back(p);
+        if (covers_on_ && !tp.release_id.empty()) covers.push_back({id, tp.release_id});
       } else if (!tp.proposals.empty()) {
         review.push_back(track_of(*lib_, tp));
       }
@@ -275,6 +339,7 @@ void MetadataJob::auto_slice(const std::vector<std::int64_t>& ids) {
     tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(), [&](const Track& x) { return x.track_id == t.track_id; }), tracks_.end());
     tracks_.push_back(std::move(t));
   }
+  cover_queue_.insert(cover_queue_.end(), covers.begin(), covers.end());
   if (applied.applied > 0) {
     last_batch_ = applied.batch_id;
     auto_filled_ += static_cast<std::size_t>(applied.applied);
@@ -301,6 +366,7 @@ MetadataJob::Status MetadataJob::status() {
     s.note = note_;
     s.auto_waiting = auto_queue_.size();
     s.auto_filled = auto_filled_;
+    s.covers_waiting = cover_queue_.size();
     for (const Track& t : tracks_)
       for (const Row& r : t.rows) s.proposals += r.p.info_only ? 0 : 1;
   }
@@ -316,6 +382,9 @@ MetadataJob::Status MetadataJob::status() {
   s.acoustid_on = acoustid_on_;
   s.acoustid_key = acoustid_key_;
   s.changes = changes_;
+  s.covers_on = covers_on_;
+  s.covers_embed = covers_embed_;
+  s.covers_written = covers_written_;
   return s;
 }
 
@@ -349,11 +418,15 @@ bool MetadataJob::apply(bool allow_overwrite, metadata::ApplyResult& out, std::s
     return false;
   }
   std::vector<metadata::Proposal> accepted;
+  std::vector<CoverWork> covers;
   {
     std::lock_guard<std::mutex> lock(m_);
-    for (const Track& t : tracks_)
+    for (const Track& t : tracks_) {
+      const std::size_t before = accepted.size();
       for (const Row& r : t.rows)
         if (r.accepted && !r.p.info_only) accepted.push_back(r.p);
+      if (accepted.size() > before && !t.release_id.empty()) covers.push_back({t.track_id, t.release_id});
+    }
   }
   if (accepted.empty()) {
     error = "nothing is accepted";
@@ -368,6 +441,10 @@ bool MetadataJob::apply(bool allow_overwrite, metadata::ApplyResult& out, std::s
   }
   std::lock_guard<std::mutex> lock(m_);
   if (out.batch_id > 0) last_batch_ = out.batch_id;
+  if (out.applied > 0 && covers_on_ && !quit_) {  // the worker fetches them: nothing is asked on the caller's thread
+    cover_queue_.insert(cover_queue_.end(), covers.begin(), covers.end());
+    if (!working_) spawn_locked();
+  }
   // The applied rows leave the list; skipped ones (overwrites without permission) stay for review.
   for (Track& t : tracks_)
     t.rows.erase(std::remove_if(t.rows.begin(), t.rows.end(),

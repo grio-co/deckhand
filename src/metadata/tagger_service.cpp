@@ -34,6 +34,11 @@ TaggerService::TaggerService(std::string dir, Parts parts)
   sound.min_interval_ms = 350;  // the sound database allows three requests a second
   sound_http_ = std::make_shared<RateLimitedClient>(t, c, user_agent(), sound);
   if (parts_.fpcalc.empty()) parts_.fpcalc = find_fpcalc();
+  if (parts_.covers_dir.empty()) {
+    const auto cut = dir_.find_last_of("/\\");
+    parts_.covers_dir = (cut == std::string::npos ? std::string(".") : dir_.substr(0, cut)) + "/covers";
+  }
+  covers_ = std::make_shared<Covers>(parts_.covers_dir, std::make_shared<RateLimitedClient>(t, c, user_agent()));
   std::string err;
   if (!store_.load(&err)) last_error_ = err;
   std::lock_guard<std::mutex> lock(m_);
@@ -56,11 +61,17 @@ void TaggerService::reload() {
   if (config_.acoustid && !config_.acoustid_key.empty() && !parts_.fpcalc.empty())
     identifier = make_acoustid_identifier(std::make_shared<AcoustId>(sound_http_, config_.acoustid_key), parts_.fpcalc);
   tagger_ = std::make_unique<Tagger>(config_, store_, provider_, identifier, parts_.hooks);
+  tagger_->set_covers(covers_);
 }
 
 void TaggerService::write_status(const Tagger::Pass& pass) {
-  int matched = 0;
-  for (const auto& [path, s] : store_.all()) matched += s.lookup.status == Status::Ok ? 1 : 0;
+  int matched = 0, covers = 0, embedded = 0;
+  for (const auto& [path, s] : store_.all()) {
+    matched += s.lookup.status == Status::Ok ? 1 : 0;
+    const CoverState cs = cover_state_from_name(s.cover);
+    covers += cs == CoverState::Stored || cs == CoverState::Embedded || cs == CoverState::Unsupported ? 1 : 0;
+    embedded += cs == CoverState::Embedded ? 1 : 0;
+  }
   Json j = Json::object();
   j.set("pid", static_cast<std::int64_t>(DH_GETPID()));
   j.set("version", user_agent());
@@ -75,6 +86,10 @@ void TaggerService::write_status(const Tagger::Pass& pass) {
   j.set("waiting", pass.waiting);
   j.set("stored", static_cast<std::int64_t>(store_.all().size()));
   j.set("matched", matched);
+  j.set("covers_on", config_.covers);
+  j.set("embed_covers", config_.covers && config_.embed_covers);
+  j.set("covers", covers);
+  j.set("embedded", embedded);
   std::string err;
   {
     std::lock_guard<std::mutex> lock(status_m_);
@@ -89,7 +104,7 @@ Tagger::Pass TaggerService::tick(int max_files, const std::atomic<bool>* cancel)
   std::lock_guard<std::mutex> lock(m_);
   reload();
   const Tagger::Pass pass = tagger_->run_once(max_files, cancel);
-  if (pass.looked_up > 0) {
+  if (pass.looked_up > 0 || pass.covers > 0) {
     std::string err;
     if (!store_.save(&err)) {
       std::lock_guard<std::mutex> l(status_m_);

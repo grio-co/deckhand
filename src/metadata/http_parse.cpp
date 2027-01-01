@@ -126,7 +126,7 @@ bool decode_chunked(const std::string& in, std::string* out, std::size_t cap, bo
   return true;
 }
 
-std::string resolve_redirect(const Url& base, const std::string& location) {
+std::string resolve_redirect(const Url& base, const std::string& location, const std::vector<std::string>& also) {
   if (location.empty()) return {};
   std::string abs;
   if (location[0] == '/' && (location.size() < 2 || location[1] != '/')) {
@@ -135,8 +135,14 @@ std::string resolve_redirect(const Url& base, const std::string& location) {
     abs = location;
   }
   Url u;
-  if (!parse_https_url(abs, &u) || u.host != base.host) return {};
-  return abs;
+  if (!parse_https_url(abs, &u)) return {};
+  if (u.host == base.host) return abs;
+  for (const std::string& h : also) {
+    if (h.empty()) continue;
+    if (u.host == h) return abs;
+    if (u.host.size() > h.size() + 1 && u.host.compare(u.host.size() - h.size(), h.size(), h) == 0 && u.host[u.host.size() - h.size() - 1] == '.') return abs;
+  }
+  return {};
 }
 
 }  // namespace deckhand::metadata::http

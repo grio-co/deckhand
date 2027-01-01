@@ -230,16 +230,23 @@ RelocateResult Library::relocate_apply(const std::vector<RelocateMatch>& matches
 
 void Library::record_fingerprint(std::int64_t track_id) {
   std::string path;
+  std::int64_t known_size = 0;
+  bool complete = false;
   {
-    Stmt s(db_, "SELECT r.last_seen_path, t.rel_path FROM tracks t JOIN library_roots r ON r.id = t.root_id"
-                " WHERE t.id = ?1 AND (t.content_hash IS NULL OR t.content_hash = '' OR coalesce(t.file_size, 0) <= 0)");
+    Stmt s(db_, "SELECT r.last_seen_path, t.rel_path, coalesce(t.file_size, 0), coalesce(t.content_hash, '')"
+                " FROM tracks t JOIN library_roots r ON r.id = t.root_id WHERE t.id = ?1");
     s.bind(1, track_id);
     if (!s.step()) return;
     path = join_path(s.text(0), s.text(1));
+    known_size = s.i64(2);
+    complete = known_size > 0 && !s.text(3).empty();
   }
   std::error_code ec;
   const auto size = std::filesystem::file_size(std::filesystem::path(path), ec);
   if (ec || size == 0) return;
+  // A file changed where it lies (a cover written into its tags, its tags edited in another program) has another size: its
+  // fingerprint is taken again, or the track could not be recognised after a later move.
+  if (complete && static_cast<std::int64_t>(size) == known_size) return;
   const std::string hash = hash_file(path);
   if (hash.empty()) return;
   Stmt u(db_, "UPDATE tracks SET file_size = ?1, content_hash = ?2 WHERE id = ?3");

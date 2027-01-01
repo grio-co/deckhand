@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Added
+- DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
+  deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
+  General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
+
 ### Fixed
 - Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
 
@@ -50,6 +55,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
 - The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
   turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
+- Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
+  the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
+  MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;
+  the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
+  "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
+  a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
 - macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
   keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
