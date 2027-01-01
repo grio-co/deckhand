@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 
 ## [Unreleased]
 
+### Fixed
+- Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
+
 ### Added (experimental where noted in docs/EXPERIMENTAL.md)
 - Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
 - `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
