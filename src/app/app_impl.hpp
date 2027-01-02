@@ -336,6 +336,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void context_click(float x, float y);
   void hover(float x, float y);  // a trackpad pointer on a touch device
   bool keep_awake() const { return keep_awake_; }  // a deck is playing
+  Haptic take_haptic() { return std::exchange(felt_, Haptic::None); }
   void set_background(bool on);  // the shell's window left the screen or came back (capi.h)
   // The host's menu in place of the top row of buttons (capi.h).
   void set_host_menu(bool shown) { host_menu_ = shown; }
@@ -536,6 +537,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   bool read_flag(const ui::Target& t) override;
   void press(const ui::Target& t) override;
   void release(const ui::Target& t) override;
+  void felt(Haptic h) override { if (touch_ && h > felt_) felt_ = h; }
   void set_number(const ui::Target& t, double v) override;
   double beat_age_ms(const ui::Target& t) override;
   float activity(const ui::Target& t) override;
@@ -1404,6 +1406,10 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   int jog_deck_ = -1;
   bool jog_top_ = false;
   float jog_angle_ = 0;
+  HapticTurn jog_felt_;
+  JogWeight jog_weight_;
+  double jog_at_ = 0;  // when the wheel was last moved on
+  Haptic felt_ = Haptic::None;  // the strongest since the shell last asked
   bool panel_fresh_ = false;
   double import_checked_ = 0;
   bool import_ok_ = false;

@@ -46,6 +46,7 @@ constexpr double kSecondsPerRev = 1.8;     // one platter revolution at 33 1/3 r
 constexpr double kScratchTau = 0.012;      // seconds for the platter position to catch the hand
 constexpr double kBendPerRev = 2.5;        // pitch-bend amount per revolution of accumulated motion
 constexpr double kBendDecay = 0.08;        // seconds
+constexpr std::int64_t kStalledAfterNs = 3000000000;  // an output silent for this long is not coming back by itself
 
 struct Biquad {
   float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -338,6 +339,8 @@ struct Engine::Impl {
   bool dev_ok = false;
   std::string dev_name;
   bool fallback = false;  // running on miniaudio's null device because no real output could be opened
+  std::atomic<std::int64_t> last_callback{0};  // mono_ns() of the last time the output asked for sound
+  std::atomic<bool> test_stalled{false};
   std::atomic<bool> out_stopped{false};  // the device stopped by itself (unplugged): running() is false until reopened
 
   std::uint32_t sr = 44100;
@@ -3466,6 +3469,8 @@ struct Engine::Impl {
   static void data_callback(ma_device* device, void* output, const void*, ma_uint32 frames) {
     Impl& s = *static_cast<Impl*>(device->pUserData);
     const std::int64_t t0 = mono_ns();
+    if (s.test_stalled.load(std::memory_order_relaxed)) return;  // tests only: as if never called
+    s.last_callback.store(t0, std::memory_order_relaxed);
     const std::uint64_t before = s.clock;
     s.render(static_cast<float*>(output), frames);
     if (const std::uint32_t every = s.test_slow_every.load(std::memory_order_relaxed); every > 0 && ++s.test_slow_n >= every) {
@@ -3615,6 +3620,8 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
     s.monitor.restart(static_cast<std::uint32_t>(static_cast<std::uint64_t>(s.dev.playback.internalPeriodSizeInFrames) * s.sr / in_rate),
                       !config.null_backend);  // the null device has no clock to fall behind (it polls every 10 ms)
   }
+  s.test_stalled.store(false);
+  s.last_callback.store(Impl::mono_ns());
   if (ma_device_start(&s.dev) != MA_SUCCESS) {
     error = "could not start audio device: " + s.dev_name;
     stop();
@@ -3665,6 +3672,10 @@ void Engine::stop() {
 
 void Engine::test_drop_output() {
   if (impl_->dev_ok) ma_device_stop(&impl_->dev);
+}
+void Engine::test_stall_output() { impl_->test_stalled.store(true); }
+bool Engine::stalled() const {
+  return running() && Impl::mono_ns() - impl_->last_callback.load(std::memory_order_relaxed) > kStalledAfterNs;
 }
 bool Engine::running() const { return impl_->dev_ok && !impl_->fallback && !impl_->out_stopped.load(); }  // false on the null fallback: callers retry
 std::string Engine::device_name() const { return impl_->dev_name; }

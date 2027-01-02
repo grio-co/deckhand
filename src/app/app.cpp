@@ -758,7 +758,14 @@ void App::control_main() {
         std::lock_guard<std::mutex> lock(state_mutex_);
         explicit_pref = !audio_pref_.empty();
       }
-      if ((!explicit_pref && want != have) || !engine_->running()) start_audio();
+      bool resting;
+      {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        resting = resting_;
+      }
+      const bool stalled = !resting && engine_->stalled();  // at rest in the background the output may stay stopped
+      if (stalled) DH_LOG(Warn, "the audio output stopped by itself; opening it again");
+      if ((!explicit_pref && want != have) || !engine_->running() || stalled) start_audio();
     }
   }
 }
@@ -2188,6 +2195,7 @@ void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.sc
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
 void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
 bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
+dh_haptic dh_app_take_haptic(dh_app* app) { return static_cast<dh_haptic>(app->app.take_haptic()); }
 void dh_app_set_background(dh_app* app, bool background) { app->app.set_background(background); }
 void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
 uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }

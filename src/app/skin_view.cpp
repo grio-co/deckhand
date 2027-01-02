@@ -696,19 +696,28 @@ double SkinView::path_value(const Slot& slot, const skin::Rect& r, float x, floa
   return slot.curve.project((x - r.x) * slot.vb_w / r.w, (y - r.y) * slot.vb_h / r.h);
 }
 
+double SkinView::rest_of(const Target& t) {
+  const double n = std::clamp((t.def - t.lo) / std::max(1e-9, t.hi - t.lo), 0.0, 1.0);
+  return t.invert ? 1.0 - n : n;
+}
+
 void SkinView::handle_drag(SkinHost& host, const Input& in) {
   if (active_ < 0) return;
   const skin::ResolvedWidget& w = layout_.widgets[static_cast<std::size_t>(active_)];
   const Target& t = slots_[static_cast<std::size_t>(active_)].target;
   if (!t || t.type != Target::Type::Control) return;
   const double span = t.hi - t.lo;
+  const auto go = [&](double by) {  // on glass the control sticks at its resting point
+    drag_start_ = touch_ ? stick_.move(drag_start_, by, rest_of(t)) : std::clamp(drag_start_ + by, 0.0, 1.0);
+  };
   if (w.kind == skin::Kind::PathFader) {
     drag_start_ = path_value(slots_[static_cast<std::size_t>(active_)], w.rect, in.x, in.y);
+    if (touch_) drag_start_ = StickySlide::snap(drag_start_, rest_of(t));
     host.set_number(t, t.lo + (t.invert ? 1.0 - drag_start_ : drag_start_) * span);
   } else if (w.kind == skin::Kind::Knob) {
     const float dy = in.y - drag_y_;
     drag_y_ = in.y;
-    drag_start_ = std::clamp(drag_start_ - dy / (in.shift ? 1600.0f : 160.0f), 0.0, 1.0);
+    go(-dy / (in.shift ? 1600.0f : 160.0f));
     host.set_number(t, t.lo + (t.invert ? 1.0 - drag_start_ : drag_start_) * span);
   } else if (w.kind == skin::Kind::Fader) {
     const bool vertical = !(w.props.count("orientation") && w.props.at("orientation") == "horizontal");
@@ -716,9 +725,10 @@ void SkinView::handle_drag(SkinHost& host, const Input& in) {
     const float d = vertical ? -(in.y - drag_y_) : (in.x - drag_x_);
     drag_y_ = in.y;
     drag_x_ = in.x;
-    drag_start_ = std::clamp(drag_start_ + d / len * (in.shift ? 0.1f : 1.0f), 0.0, 1.0);
+    go(d / len * (in.shift ? 0.1f : 1.0f));
     host.set_number(t, t.lo + (t.invert ? 1.0 - drag_start_ : drag_start_) * span);
   }
+  if (const Haptic h = slide_.move(drag_start_, rest_of(t)); h != Haptic::None) host.felt(h);
 }
 
 // ---- drawing ---------------------------------------------------------------------------------------
@@ -1016,13 +1026,18 @@ void SkinView::swap_grab(Grab& g) {
   std::swap(drag_y_, g.drag_y);
   std::swap(drag_x_, g.drag_x);
   std::swap(drag_start_, g.drag_start);
+  std::swap(slide_, g.slide);
+  std::swap(stick_, g.stick);
 }
 
 void SkinView::handle_pointer(SkinHost& host, const Input& in) {
   // Pointer: press picks the widget; a release ends the drag.
   if (active_ >= 0 && in.released) {
     const skin::ResolvedWidget& aw = layout_.widgets[static_cast<std::size_t>(active_)];
-    if (aw.kind == skin::Kind::Button && slots_[static_cast<std::size_t>(active_)].target) host.release(slots_[static_cast<std::size_t>(active_)].target);
+    if (aw.kind == skin::Kind::Button && slots_[static_cast<std::size_t>(active_)].target) {
+      host.felt(Haptic::Tick);
+      host.release(slots_[static_cast<std::size_t>(active_)].target);
+    }
     active_ = -1;
   }
   if (in.pressed) {
@@ -1033,6 +1048,7 @@ void SkinView::handle_pointer(SkinHost& host, const Input& in) {
       if (pw.kind == skin::Kind::Button && pt) {
         active_ = p;
         press_rect_ = pw.rect;
+        host.felt(Haptic::Tap);
         host.press(pt);
       } else if (pw.kind == skin::Kind::PathFader && pt.type == Target::Type::Control) {
         active_ = p;
@@ -1061,6 +1077,11 @@ void SkinView::handle_pointer(SkinHost& host, const Input& in) {
             host.set_number(pt, pt.lo + (pt.invert ? 1.0 - drag_start_ : drag_start_) * (pt.hi - pt.lo));
           }
         }
+      }
+      if (active_ == p && pw.kind != skin::Kind::Button) {  // took hold of a fader or knob; a double tap put it back to rest
+        slide_.start(drag_start_);
+        stick_.start(drag_start_, rest_of(pt));
+        host.felt(in.clicks >= 2 ? Haptic::Detent : Haptic::Tick);
       }
     }
   }

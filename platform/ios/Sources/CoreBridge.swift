@@ -103,10 +103,11 @@ final class CoreBridge {
     func pointer(_ k: dh_ptr_kind, id: UInt32, x: Float, y: Float, clicks: Int32 = 1) { dh_app_pointer(app, k, id, x, y, clicks) }
     func contextClick(x: Float, y: Float) { dh_app_context_click(app, x, y) }
     func hover(x: Float, y: Float) { dh_app_hover(app, x, y) }
-    var keepAwake: Bool { dh_app_keep_awake(app) }
     /// Off the screen or back on it. Not deferred like the calls below: no frame is drawn in the background, and the
     /// core takes this call from any state.
     func setBackground(_ on: Bool) { dh_app_set_background(app, on) }
+    /// What the fingers should feel from the last frame.
+    func takeHaptic() -> dh_haptic { dh_app_take_haptic(app) }
     func scroll(x: Float, y: Float, dx: Float, dy: Float) { dh_app_scroll(app, x, y, dx, dy) }
     func zoom(x: Float, y: Float, magnification: Float) { dh_app_zoom(app, x, y, magnification) }
     func modifiers(_ mods: UInt32) { dh_app_modifiers(app, mods) }

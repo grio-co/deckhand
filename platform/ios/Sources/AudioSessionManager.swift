@@ -11,6 +11,7 @@ final class AudioSessionManager {
             // Play and record, for the microphone / talk-over and capture inputs. The permission question only appears
             // when an input is first opened. Without .defaultToSpeaker an iPhone would play through its earpiece.
             try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowAirPlay, .allowBluetoothA2DP])
+            try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)  // else an open microphone silences them
             try s.setPreferredSampleRate(48_000)
             try s.setPreferredIOBufferDuration(0.005)
             try s.setActive(true)
@@ -29,6 +30,12 @@ final class AudioSessionManager {
             }
             self?.report()
         }
+        report()
+    }
+
+    /// Back on the screen: iOS may have stopped the sound of an app that was silent in the background, without a word.
+    func resume() {
+        do { try s.setActive(true) } catch { NSLog("DeckHand audio session: \(error)") }
         report()
     }
 
