@@ -1,5 +1,7 @@
 # iOS changelog
 ## Unreleased
+- Skins: an iPhone has a skin button (with Settings, above the decks). It goes through the skins that have a phone layout; the others would have left no way back.
+- Skins can draw wheels, knobs, faders, pads and meters like a controller's (`mode=hardware`), and have buttons for loops and pad modes.
 - Both jog wheels can be turned at once, each by its own finger; a finger resting elsewhere on the screen no longer stops a wheel.
 - A jog wheel that is flicked and let go on a stopped deck moves the track the whole way; it stopped up to a fifth short.
 - A held jog wheel no longer makes the track jitter when the sound runs at a low rate, as with a Bluetooth headset in call mode.

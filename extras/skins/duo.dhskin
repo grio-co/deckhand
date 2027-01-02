@@ -110,7 +110,7 @@ template more dummy {
     use tog bind="app.pads" label="@app.pads" on=accent
     use tog bind="app.learn" label="@app.learn" on=accent
     use tog bind="app.export" label="@app.export_usb" on=accent
-    button bind="app.skin" font=small bg=panel2 border=line border_w=1 radius=r {
+    button bind="app.skin" show="app.multi_skin" font=small bg=panel2 border=line border_w=1 radius=r {
       state pressed { bg=press }
     }
   }

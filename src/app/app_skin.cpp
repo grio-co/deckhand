@@ -1,6 +1,8 @@
 // Skin-driven UI glue: skin discovery and switching, the SkinHost implementation (bindings -> engine,
 // library and app actions) and the complex widgets (waveform, overview, jog, pads, playlist tree, track
 // table, search field) that are drawn into the rectangle the skin gives them.
+#include <fstream>
+
 #include "app_impl.hpp"
 #include "vocal_band.hpp"
 
@@ -23,6 +25,8 @@ void App::scan_skins() {
       const bool folder = it->is_directory(ec) && std::filesystem::exists(p / "skin.dhs", ec);
       if (!file && !folder) continue;
       SkinEntry e{p.stem().string(), p.string()};
+      std::ifstream in(file ? p : p / "skin.dhs");
+      for (std::string line; !e.phone && std::getline(in, line);) e.phone = line.compare(0, 12, "window phone") == 0;
       bool replaced = false;
       for (SkinEntry& old : skins_)
         if (old.name == e.name) {
@@ -66,6 +70,11 @@ bool App::use_skin(const std::string& name, bool persist) {
   return false;
 }
 
+// On a phone, a skin without a phone layout would show its desktop window with no way back.
+bool App::skin_fits(const SkinEntry& e) const { 
+  return e.phone || !touch_ || std::min(width_px_, height_px_) / scale_ >= 600;
+}
+
 void App::cycle_skin() {
   if (skins_.size() < 2) return;
   std::size_t at = 0;
@@ -73,6 +82,7 @@ void App::cycle_skin() {
     if (skins_[i].name == skin_name_) at = i;
   for (std::size_t step = 1; step <= skins_.size(); ++step) {  // skip skins that fail to load
     const SkinEntry& next = skins_[(at + step) % skins_.size()];
+    if (!skin_fits(next)) continue;
     if (use_skin(next.name, true)) {
       status_note_ = T("status.skin_changed", {{"name", next.name}});
       return;
@@ -264,7 +274,7 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "capture_active") return capture_ && capture_indicator(capture_->status()).active;
     if (n == "rec_active") return mix_indicator(engine_->recorder_status()).active;
     if (n == "multi_language") return i18n_.available().size() > 1;
-    if (n == "multi_skin") return skins_.size() > 1;
+    if (n == "multi_skin") return std::count_if(skins_.begin(), skins_.end(), [&](const SkinEntry& e) { return skin_fits(e); }) > 1;
     if (n == "has_four") return skin_ && skin_->has_window("four");
     if (n == "top_row") return !host_menu_;  // the row of application buttons: the host's menu has them otherwise
     if (n == "multi_window") return multi();

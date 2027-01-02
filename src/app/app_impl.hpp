@@ -216,6 +216,7 @@ constexpr Color kHot[kHotCues] = {rgba(255, 92, 92),  rgba(255, 160, 60), rgba(2
 
 struct SkinEntry {
   std::string name, path;  // name = file or folder stem
+  bool phone = false;      // has a layout for a phone
 };
 
 // What the settings panel shows about library sync. Written by the loader thread (it owns the SyncEngine's
@@ -797,6 +798,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void scan_skins();
   bool use_skin(const std::string& name, bool persist);
   void cycle_skin();
+  bool skin_fits(const SkinEntry& e) const;
   void cycle_language();
   void toggle_layout();
   void do_action(const ui::Target& t);
