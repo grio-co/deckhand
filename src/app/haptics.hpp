@@ -87,6 +87,7 @@ struct HapticTurn {
 // The weight of a platter under a finger on glass: it follows a moment behind, and loses nothing of the turn.
 struct JogWeight {
   static constexpr double kLag = 0.035;  // seconds
+  static constexpr double kSettle = 0.2;  // after the finger lifts, a stopped deck is held this long so the platter gets there
   double owed = 0;                       // turned by the finger, not yet by the platter
   double move(double radians, double seconds) {
     owed += radians;

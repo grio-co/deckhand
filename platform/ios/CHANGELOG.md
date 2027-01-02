@@ -1,5 +1,8 @@
 # iOS changelog
 ## Unreleased
+- Both jog wheels can be turned at once, each by its own finger; a finger resting elsewhere on the screen no longer stops a wheel.
+- A jog wheel that is flicked and let go on a stopped deck moves the track the whole way; it stopped up to a fifth short.
+- A held jog wheel no longer makes the track jitter when the sound runs at a low rate, as with a Bluetooth headset in call mode.
 - Fixed: after DeckHand had been in the background with nothing playing, the decks could stay frozen (a jog wheel ticked but its line stood still) because iOS had stopped the sound output.
 - Haptic feedback on an iPhone: pads, buttons, faders and knobs (ticks, and a bump at the resting point and the ends) and jog wheels (ticks that get harder the faster they spin).
 - On a touch screen faders and knobs stick at their resting point until pushed past it, and jog wheels have some weight.

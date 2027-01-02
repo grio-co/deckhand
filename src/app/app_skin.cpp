@@ -655,16 +655,33 @@ void App::draw_skin_ui() {
   view->frame(*this, in_, now_);
   skin_popups(*view);
   if (in_.released && drag_deck_ >= 0 && !any_down_ && !in_.down) drag_deck_ = -1;
-  if (jog_deck_ >= 0 && !in_.down && !any_down_) {  // the platter vanished mid-touch (hidden, skin switched, overlay opened): let go
-    if (jog_top_) {
+  for (int d = 0; d < kMaxDecks; ++d) {  // the platter vanished mid-touch (hidden, skin switched, overlay opened): let go
+    JogHold& j = jog_[d];
+    if (j.settle > 0 && (now_ >= j.settle || views_[d].playing)) {
+      j.settle = 0;
       Command c;
       c.op = Op::JogTouch;
-      c.deck = static_cast<std::uint8_t>(jog_deck_);
+      c.deck = static_cast<std::uint8_t>(d);
       c.i = 0;
       engine_->send(c);
     }
-    jog_deck_ = -1;
+    if (j.finger < 0 || jog_input(j.finger).down || (j.finger == 0 && any_down_)) continue;
+    if (j.top) {
+      Command c;
+      c.op = Op::JogTouch;
+      c.deck = static_cast<std::uint8_t>(d);
+      c.i = 0;
+      engine_->send(c);
+    }
+    j.finger = -1;
   }
+}
+
+// What the finger holding a wheel is doing (see JogHold). Under an overlay the further fingers count as lifted.
+ui::Input App::jog_input(int finger) const {
+  if (finger <= 0) return in_;
+  const auto& e = gesture_.extra()[static_cast<std::size_t>(finger - 1)];
+  return touch_ && e.id >= 0 && !overlay_open() ? e.in : ui::Input{};
 }
 
 void App::extra_fingers(ui::SkinView& view) {
@@ -1192,55 +1209,72 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
   dl_.line(cx + std::cos(ang) * rad * 0.2f, cy + std::sin(ang) * rad * 0.2f, cx + std::cos(ang) * rad * 0.6f, cy + std::sin(ang) * rad * 0.6f, 3, v.playing ? base : theme_.dim);
   if (v.loaded && v.at_cue) dl_.circle(cx, cy, 3, theme_.warn);
 
-  // Drag on the platter scratches while the deck is touched; the outer ring bends the pitch.
-  const float dx = in_.x - cx, dy = in_.y - cy, dist = std::sqrt(dx * dx + dy * dy);
-  const float pa = std::atan2(dy, dx);
+  // Drag on the platter scratches while the deck is touched; the outer ring bends the pitch. The finger that took hold
+  // of a wheel keeps it until it is lifted.
+  JogHold& j = jog_[di];
   Command c;
   c.deck = static_cast<std::uint8_t>(di);
-  if (in_.pressed && dist <= rad && v.loaded) {
-    jog_deck_ = di;
-    jog_top_ = dist < rad * 0.78f;
-    jog_angle_ = pa;
-    jog_felt_ = {};
-    jog_weight_ = {};
-    jog_at_ = now_;
+  for (int f = 0; f <= TouchGesture::kExtra && j.finger < 0 && v.loaded; ++f) {
+    const ui::Input in = jog_input(f);
+    const float dx = in.x - cx, dy = in.y - cy, dist = std::sqrt(dx * dx + dy * dy);
+    if (!in.pressed || dist > rad) continue;
+    j = {};
+    j.finger = f;
+    j.top = dist < rad * 0.78f;
+    j.angle = std::atan2(dy, dx);
+    j.at = now_;
     felt(Haptic::Tap);
-    if (jog_top_) {
+    if (j.top) {
       c.op = Op::JogTouch;
       c.i = 1;
       engine_->send(c);
     }
   }
-  if (jog_deck_ == di && in_.down) {
-    float da = pa - jog_angle_;
+  if (j.finger < 0 && j.settle <= 0) return;
+  const bool settling = j.finger < 0;
+  const ui::Input in = settling ? ui::Input{} : jog_input(j.finger);
+  if (in.down || in.released) {  // the frame it lifts in counts too: it may have moved since the last one
+    const float pa = std::atan2(in.y - cy, in.x - cx);
+    float da = pa - j.angle;
     if (da > kPi) da -= 2 * kPi;
     if (da < -kPi) da += 2 * kPi;
-    jog_angle_ = pa;
-    const double dt = now_ - jog_at_;
-    jog_at_ = now_;
-    if (const Haptic h = jog_felt_.move(da, dt); h != Haptic::None) felt(h);
-    if (touch_) da = static_cast<float>(jog_weight_.move(da, dt));
+    j.angle = pa;
+    const double dt = now_ - j.at;
+    j.at = now_;
+    if (const Haptic h = j.felt.move(da, dt); h != Haptic::None) felt(h);
+    if (touch_) da = static_cast<float>(j.weight.move(da, dt));
     if (std::fabs(da) > 1e-5f) {
       c.op = Op::JogTurn;
       c.d = da / (2 * kPi);
-      c.i = jog_top_ ? 1 : 0;
+      c.i = j.top ? 1 : 0;
       engine_->send(c);
     }
+    if (in.down) return;
   }
-  if (jog_deck_ == di && !in_.down) {
-    if (const double left = jog_weight_.let_go(); std::fabs(left) > 1e-5) {  // the platter arrives where the finger left it
+  if (settling || (touch_ && j.top && !v.playing)) {  // a stopped deck: the platter arrives where the finger left it
+    if (!settling) j.settle = now_ + JogWeight::kSettle;
+    j.finger = -1;
+    if (const double da = j.weight.move(0, now_ - j.at); std::fabs(da) > 1e-5) {
       c.op = Op::JogTurn;
-      c.d = left / (2 * kPi);
-      c.i = jog_top_ ? 1 : 0;
+      c.d = da / (2 * kPi);
+      c.i = 1;
       engine_->send(c);
     }
-    if (jog_top_) {
-      c.op = Op::JogTouch;
-      c.i = 0;
-      engine_->send(c);
-    }
-    jog_deck_ = -1;
+    j.at = now_;
+    return;
   }
+  if (const double left = j.weight.let_go(); std::fabs(left) > 1e-5) {  // a playing deck goes on at once
+    c.op = Op::JogTurn;
+    c.d = left / (2 * kPi);
+    c.i = j.top ? 1 : 0;
+    engine_->send(c);
+  }
+  if (j.top) {
+    c.op = Op::JogTouch;
+    c.i = 0;
+    engine_->send(c);
+  }
+  j.finger = -1;
 }
 
 void App::mark_used(const std::string& control) {
