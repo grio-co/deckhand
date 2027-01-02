@@ -688,9 +688,13 @@ if(TARGET test_local_sync)  # needs only the library and this one application so
   target_sources(test_local_sync PRIVATE src/app/local_sync.cpp)
   target_include_directories(test_local_sync PRIVATE src/app/include)
 endif()
+if(TARGET test_cloud)
+  target_sources(test_cloud PRIVATE src/app/local_sync.cpp)
+  target_link_libraries(test_cloud dh_metadata)
+endif()
 # The queue and automix tests compile the application-layer sources directly (they need only library + audio), so they do
 # not depend on the whole dh_app (stems, UI).
-foreach(t test_queue test_automix test_cue_suggest test_prep_mode test_suggest test_auto_analyse test_autodj)
+foreach(t test_queue test_automix test_cue_suggest test_prep_mode test_suggest test_auto_analyse test_autodj test_cloud)
   if(TARGET ${t})
     target_sources(${t} PRIVATE src/app/auto_analyse.cpp src/app/play_queue.cpp src/app/automix.cpp src/app/cue_suggest.cpp src/app/prep_mode.cpp src/app/next_tracks.cpp)
     target_link_libraries(${t} dh_services dh_analysis)  # automix takes its default mix points from the phrase analysis

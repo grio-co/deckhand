@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "app_impl.hpp"
+#include "deckhand/library/cloud.hpp"
 
 namespace deckhand {
 
@@ -61,7 +62,7 @@ void App::store_overview(Library& lib, std::int64_t track_id, const TrackAudio& 
 // One track is decoded and gets its overview (nothing happens when it has one, or cannot be decoded).
 void App::overview_fill_job(Library& lib, std::int64_t track_id) {
   if (track_id > 0 && lib.overview(track_id).empty()) {
-    if (const auto row = lib.track(track_id)) {
+    if (const auto row = lib.track(track_id); row && !cloud_only(row->path)) {
       std::string error;
       if (const std::shared_ptr<TrackAudio> audio = decode_file(row->path, error)) store_overview(lib, track_id, *audio);
     }

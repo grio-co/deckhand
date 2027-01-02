@@ -38,6 +38,7 @@
 #include "deckhand/app/autodj.hpp"
 #include "deckhand/app/automix.hpp"
 #include "deckhand/core/secret_store.hpp"
+#include "deckhand/library/cloud.hpp"
 #include "add_reveal.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "mixer_prefs.hpp"
@@ -566,6 +567,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void choose_music_folder();                     // UI thread: the folder dialog, then add_music_folder
   void request_scan(const std::string& dir);      // any thread; "" = every watched folder. Runs on the loader thread.
   void scan_job(Library& lib);
+  bool finish_cloud_track(Library& lib, std::int64_t id, const std::string& path);  // false while the file is not here
   std::int64_t add_track_file(Library& lib, const std::string& path, bool* fresh = nullptr);  // loader thread
   std::mutex scan_mutex_;
   std::vector<std::string> scan_requests_;  // scan_mutex_
@@ -998,6 +1000,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void learn_pick(const std::string& action);
   void save_setting(const std::string& key, const std::string& value) { lib_->set_setting(key, value); }
   bool field_key(dh_key key);
+  void draw_cloud_section(float x, float& y, float rw);
   void draw_sync_section(float x, float& y, float rw);
   void draw_backup_section(float x, float& y, float rw);
   // ---- libraries of other DJ software (app_foreign.cpp)
@@ -1451,6 +1454,8 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::string tools_licence_id_, tools_install_seen_;
   std::string status_note_;  // UI thread; shown via set_status on the next frame
   double now_ = 0;
+  std::vector<CloudPlace> cloud_places_;  // Settings, "Cloud storage"
+  double cloud_places_at_ = 0;            // when they were looked for
   DeckView views_[kMaxDecks];
   MixerView mixer_;
   DeckInfo info_[kMaxDecks];
