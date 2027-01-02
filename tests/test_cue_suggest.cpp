@@ -134,12 +134,12 @@ int main() {
     int hot_written = 0;
     for (const AppliedCue& w : first.written) hot_written += w.slot >= 0;
     CHECK(static_cast<int>(gone.size()) == hot_written);
-    int mine = 0;
+    int own = 0;
     for (const Cue& c : lib.cues(a)) {
       if (c.slot >= 0) CHECK(!is_suggested_cue_name(c.label));
-      mine += c.label == "mine";
+      own += c.label == "mine";
     }
-    CHECK(mine == 2);
+    CHECK(own == 2);
     const ApplyResult second = apply_suggestions(lib, a, o, &cache, false);
     CHECK(second.written.size() == first.written.size());
     CHECK(clear_suggested_hot_cues(lib, a).size() == gone.size());  // back to the user's own cues for what follows

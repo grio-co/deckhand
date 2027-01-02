@@ -867,9 +867,9 @@ out 94 73 color_fx deck=1 effect=crush
     CHECK(pad_state_mode(h2.pad_state(), 0) == 2 && pad_state_mode(h2.pad_state(), 1) == 0);
     press(0x97, 0x20);
     CHECK(s2.last().op == Op::BeatJump && s2.last().f == -4.0f);
-    std::size_t n = s2.commands.size();
+    std::size_t before = s2.commands.size();
     press(0x98, 0x27);  // SHIFT + pad 8: every jump size doubles; no jump
-    CHECK(s2.commands.size() == n && pad_state_jump_page(h2.pad_state()) == 1);
+    CHECK(s2.commands.size() == before && pad_state_jump_page(h2.pad_state()) == 1);
     press(0x97, 0x20);
     CHECK(s2.last().op == Op::BeatJump && s2.last().f == -8.0f);
     press(0x98, 0x26);  // and back
@@ -878,10 +878,10 @@ out 94 73 color_fx deck=1 effect=crush
     press(0x97, 0x21);
     CHECK(s2.last().op == Op::BeatJump && s2.last().f == 0.5f);
     h2.set_pad_mode(0, 1);
-    n = s2.commands.size();
+    before = s2.commands.size();
     press(0x98, 0x10);  // SHIFT + pad 1 in pad FX: pad 9
     bool picked = false, timed = false;
-    for (std::size_t i = n; i < s2.commands.size(); ++i) {
+    for (std::size_t i = before; i < s2.commands.size(); ++i) {
       picked = picked || (s2.commands[i].op == Op::FxSelect && static_cast<int>(s2.commands[i].d) == pad_effect_kind("flanger"));
       timed = timed || (s2.commands[i].op == Op::FxTime && s2.commands[i].f == 2.0f);
     }
@@ -895,16 +895,16 @@ out 94 73 color_fx deck=1 effect=crush
     sv[0].loaded = true;
     sv[1].loaded = sv[1].loop = true;
     h2.tick(dv, kMaxDecks, &mx, sv, kSamplerSlots, 0.0);
-    n = s2.commands.size();
+    before = s2.commands.size();
     press(0x98, 0x30);
-    CHECK(s2.commands.size() == n && s2.loaded == -1);
+    CHECK(s2.commands.size() == before && s2.loaded == -1);
     press(0x98, 0x31);
-    CHECK(s2.commands.size() == n + 1 && s2.last().op == Op::SamplerStop && s2.last().deck == 1 && s2.last().i == 0);
+    CHECK(s2.commands.size() == before + 1 && s2.last().op == Op::SamplerStop && s2.last().deck == 1 && s2.last().i == 0);
     press(0x98, 0x32);
-    CHECK(s2.commands.size() == n + 1 && s2.loaded == kLoadToSamplerSlot + 2);
-    n = s2.commands.size();
+    CHECK(s2.commands.size() == before + 1 && s2.loaded == kLoadToSamplerSlot + 2);
+    before = s2.commands.size();
     press(0x96, 0x00);  // SMART CFX: the next colour effect on both decks
-    CHECK(s2.commands.size() == n + 2 && s2.commands[n].op == Op::ColorFx && s2.commands[n].deck == 0 && s2.last().op == Op::ColorFx && s2.last().deck == 1);
+    CHECK(s2.commands.size() == before + 2 && s2.commands[before].op == Op::ColorFx && s2.commands[before].deck == 0 && s2.last().op == Op::ColorFx && s2.last().deck == 1);
   }
   CHECK(std::string(pad_mode_name(3)) == "sampler" && std::string(pad_mode_name(8)) == "stems" && std::string(pad_mode_name(9)).empty());
 
