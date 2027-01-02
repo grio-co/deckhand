@@ -367,7 +367,7 @@ final class Shell: NSObject {
                                choose_file: Platform.chooseFile, video_display_count: Platform.videoDisplayCount,
                                video_output_open: Platform.videoOpen, video_output_close: Platform.videoClose,
                                video_output_is_open: Platform.videoIsOpen, video_output_set_fullscreen: Platform.videoFullscreen,
-                               video_output_is_fullscreen: Platform.videoIsFullscreen, video_output_present: Platform.videoPresent)
+                               video_output_is_fullscreen: Platform.videoIsFullscreen, video_output_present: Platform.videoPresent, open_external: nil)
     core = dataDir.withCString { data in
       resources.withCString { res in
         var config = dh_config(data_dir: data, resource_dir: res, log_level: Int32(level), touch: false, manage_audio: true)

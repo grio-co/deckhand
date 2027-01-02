@@ -90,6 +90,10 @@ typedef struct {
   int (*video_output_is_fullscreen)(void* user);
   /* One picture: B,G,R,A bytes, `stride_bytes` per row; copied before the call returns. */
   void (*video_output_present)(void* user, const uint8_t* bgra, int width, int height, int stride_bytes);
+
+  /* Show an https:// link or a folder the way the platform does (UI thread, from within dh_app_frame). Return false if it
+     cannot be shown. NULL = the core starts the desktop's own opener. */
+  bool (*open_external)(void* user, const char* target);
 } dh_platform;
 
 typedef struct {

@@ -83,6 +83,10 @@ void App::tools_reload() {
 }
 
 void App::draw_tools(const Rect& m) {
+  // A shell with its own way to show a link or a folder (iOS) takes it; the desktop builds start the system's opener.
+  const auto show_external = [this](const std::string& target) {
+    return platform_.open_external ? platform_.open_external(platform_.user, target.c_str()) : open_external(target);
+  };
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (dups_result_) {
@@ -164,7 +168,7 @@ void App::draw_tools(const Rect& m) {
       }
       dl_.text(lx, cy, skin_->fit(folder, 10, 0, rw), 10, th.dim, Align::Left, rw);
       cy += 22;
-      if (ui_button({lx, cy, 170, 28}, T("tools.open_folder"), false) && !open_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
+      if (ui_button({lx, cy, 170, 28}, T("tools.open_folder"), false) && !show_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
       if (ui_button({lx + 178, cy, 110, 28}, T("tools.back"), false)) {
         tools_stem_help_ = false;
         reload_stem_models();
@@ -174,7 +178,7 @@ void App::draw_tools(const Rect& m) {
       if (ui_button({lx, cy, 190, 26}, T("tools.add_own"), false)) tools_stem_help_ = true;
       if (ui_button({lx + 198, cy, 170, 26}, T("tools.open_folder"), false) && stems_) {
         const std::string folder = path_utf8(stems_->models_folder());
-        if (!open_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
+        if (!show_external(folder)) status_note_ = T("tools.open_failed", {{"target", folder}});
       }
       cy += 34;
       const float ub = 72, sb = 72, name_w = rw - bw - ub - sb - 24;
@@ -188,7 +192,7 @@ void App::draw_tools(const Rect& m) {
       };
       const auto source_button = [&](const std::string& url) {
         if (url.rfind("https://", 0) != 0) return;
-        if (ui_button({x + rw - bw - ub - sb - 16, cy + 3, sb, 26}, T("tools.source"), false) && !open_external(url))
+        if (ui_button({x + rw - bw - ub - sb - 16, cy + 3, sb, 26}, T("tools.source"), false) && !show_external(url))
           status_note_ = T("tools.open_failed", {{"target", url}});
       };
       const auto two_lines = [&](const std::string& name, const std::string& sub) {

@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- The Library tools' "Open folder" shows the folder in the Files app, and "Source" opens the link in the browser.
 - Merged main (pull requests 16 and 19 to 21); links `dh_power`.
 - The screen does not auto-lock while a deck plays (`dh_app_keep_awake`).
 - Merged main (pull requests 10, 13 and 14): library backups, Traktor and Serato import, stem model changes. `DECKHAND_JOBS` limits the core build's parallel jobs.
