@@ -473,7 +473,7 @@ void App::draw_autodj(const Rect& m) {
   if (button(T(st.running ? "autodj.stop" : "autodj.start"), 150, st.running)) autodj_control("autodj", false, 0, err);
   std::int64_t open_list = 0;
   {
-    std::lock_guard<std::mutex> lock(browse_mutex_);
+    std::lock_guard<std::mutex> browse_lock(browse_mutex_);
     if (view_ == TreeItem::Playlist) open_list = playlist_id_;
   }
   if (!st.running && open_list != 0 && open_list != adj_ui_.playlist && button(T("autodj.use_open"), 190, false)) {
