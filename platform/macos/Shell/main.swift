@@ -290,9 +290,16 @@ final class ShellEntry: NSObject, NSWindowDelegate {
 
   /// Tells the core where the window really is (after clamping, or after the user moved it).
   func report() {
+    guard let core = shell.core else { return }
     let c = window.contentRect(forFrameRect: window.frame)
-    dh_app_window_event(shell.core, id, DH_WE_MOVED, Float(c.origin.x), Float(primaryHeight - c.origin.y - c.height))
-    dh_app_window_event(shell.core, id, DH_WE_RESIZED, Float(c.width), Float(c.height))
+    dh_app_window_event(core, id, DH_WE_MOVED, Float(c.origin.x), Float(primaryHeight - c.origin.y - c.height))
+    dh_app_window_event(core, id, DH_WE_RESIZED, Float(c.width), Float(c.height))
+  }
+  /// Nothing reaches the core once it is gone: AppKit still tells a window that it lost the keyboard while the
+  /// application terminates, after Shell.shutdown().
+  private func event(_ kind: dh_window_event, _ a: Float = 0) {
+    guard let core = shell.core else { return }
+    dh_app_window_event(core, id, kind, a, 0)
   }
 
   func windowDidMove(_ notification: Notification) { if !applying { report() } }
@@ -303,18 +310,18 @@ final class ShellEntry: NSObject, NSWindowDelegate {
   }
   func windowDidChangeScreen(_ notification: Notification) { view.syncDrawable() }
   func windowDidChangeBackingProperties(_ notification: Notification) { view.syncDrawable() }
-  func windowDidBecomeKey(_ notification: Notification) { dh_app_window_event(shell.core, id, DH_WE_FOCUS, 1, 0) }
+  func windowDidBecomeKey(_ notification: Notification) { event(DH_WE_FOCUS, 1) }
   func windowDidResignKey(_ notification: Notification) {
-    dh_app_key_release_all(shell.core)  // a key still held (cue) must not stay down
-    dh_app_window_event(shell.core, id, DH_WE_FOCUS, 0, 0)
+    if let core = shell.core { dh_app_key_release_all(core) }  // a key still held (cue) must not stay down
+    event(DH_WE_FOCUS, 0)
   }
-  func windowDidMiniaturize(_ notification: Notification) { dh_app_window_event(shell.core, id, DH_WE_MINIMIZED, 1, 0) }
-  func windowDidDeminiaturize(_ notification: Notification) { dh_app_window_event(shell.core, id, DH_WE_MINIMIZED, 0, 0) }
+  func windowDidMiniaturize(_ notification: Notification) { event(DH_WE_MINIMIZED, 1) }
+  func windowDidDeminiaturize(_ notification: Notification) { event(DH_WE_MINIMIZED, 0) }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if has(info.flags, DH_WIN_MAIN) {
       NSApp.terminate(nil)
     } else {
-      dh_app_window_event(shell.core, id, DH_WE_CLOSE, 0, 0)  // the core hides the module / dismisses the panel
+      event(DH_WE_CLOSE)  // the core hides the module / dismisses the panel
     }
     return false
   }
@@ -417,6 +424,17 @@ final class Shell: NSObject {
     link = nil
     for m in monitors { NSEvent.removeMonitor(m) }
     monitors = []
+    NotificationCenter.default.removeObserver(self)
+    // The windows go before the core: AppKit closes whatever is left after applicationWillTerminate, and a window that
+    // loses the keyboard then would report it to a core that no longer exists. The views go with them (no more input).
+    for e in entries.values {
+      e.window.delegate = nil
+      e.window.orderOut(nil)
+      e.window.contentView = NSView()
+    }
+    entries = [:]
+    order = []
+    infos = []
     if let core { dh_app_destroy(core) }
     core = nil
   }
@@ -552,9 +570,9 @@ final class Shell: NSObject {
 
   // menu actions -------------------------------------------------------------------------------------------------
   var windowInfos: [dh_window_info] { infos }
-  func setVisible(_ id: UInt32, _ visible: Bool) { dh_app_window_set_visible(core, id, visible) }
-  func resetArrangement() { dh_app_windows_reset(core) }
-  func openFile(_ path: String) { path.withCString { dh_app_open_file(core, $0, -1, -1) } }
+  func setVisible(_ id: UInt32, _ visible: Bool) { if let core { dh_app_window_set_visible(core, id, visible) } }
+  func resetArrangement() { if let core { dh_app_windows_reset(core) } }
+  func openFile(_ path: String) { if let core { path.withCString { dh_app_open_file(core, $0, -1, -1) } } }
 }
 
 // MARK: - application
@@ -648,6 +666,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return .terminateCancel
   }
   func applicationWillTerminate(_ notification: Notification) {
+    if let menu = deckHandMenu?.menu, let main = NSApp.mainMenu {  // the Controls menu drives the core that is about to go
+      let i = main.indexOfItem(withSubmenu: menu)
+      if i >= 0 { main.removeItem(at: i) }
+    }
+    deckHandMenu = nil
     shell?.shutdown()
     classicView?.shutdown()
   }
