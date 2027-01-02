@@ -312,6 +312,8 @@ bool App::read_flag(const ui::Target& t) {
     if (n == "preview_play") return engine_->preview().playing != 0;
     if (n == "grid_edit") return deck_ok && grid_edit_[d];
     if (n == "grid_lock") return deck_ok && info_[d].grid_locked;
+    if (n == "pad_mode_set") return deck_ok && pad_mode_[d] == t.index;
+    if (n == "loop_in" || n == "loop_out" || n == "loop_beat4") return deck_ok && views_[d].loop_active;
   }
   return false;
 }
@@ -555,6 +557,16 @@ void App::do_action(const ui::Target& t) {
       if (!prep(t.deck, m.action, a, error) && !error.empty()) status_note_ = T("status.error", {{"message", error}});
       break;
     }
+  } else if (n == "pad_mode_set") {
+    set_pad_mode(t.deck, t.index);
+  } else if (n.compare(0, 5, "loop_") == 0) {
+    if (t.deck < 0 || t.deck >= kMaxDecks) return;
+    const std::string dn = "deck" + std::to_string(t.deck + 1) + ".";
+    std::string error;
+    if (n == "loop_in" || n == "loop_out") apply_control(*engine_, dn + n, false, 0, error);
+    else if (n == "loop_half" || n == "loop_double") apply_control(*engine_, dn + "loop_scale", true, n == "loop_half" ? 0.5 : 2.0, error);
+    else if (views_[t.deck].loop_active) apply_control(*engine_, dn + "loop_exit", false, 0, error);  // 4 beat / exit
+    else apply_control(*engine_, dn + "beatloop", true, 4, error);
   } else if (n == "pad_bank") {
     if (t.deck >= 0 && t.deck < kMaxDecks) pad_bank_[t.deck] ^= 1;
   } else if (n == "sampler_stop") {
@@ -711,7 +723,7 @@ void App::draw_custom(const skin::ResolvedWidget& w, const ui::Target& t, const 
       break;
     }
     case skin::Kind::Jog:
-      if (deck_ok) draw_jog(d, r, views_[d], base, st);
+      if (const auto m = w.props.find("mode"); deck_ok) draw_jog(d, r, views_[d], base, st, m != w.props.end() && m->second == "hardware");
       break;
     case skin::Kind::Pads: draw_pads(t, w, r, st); break;
     case skin::Kind::Tree: draw_tree(r, theme_); break;
@@ -1172,42 +1184,81 @@ void App::draw_overview(int di, const Rect& ov, const DeckView& v, const DeckInf
   if (!in_.down && drag_deck_ == di) drag_deck_ = -1;
 }
 
-void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const skin::Style& st) {
+// A wheel like a DJ controller's: a dimpled rim, which bends, around a matt plate, which scratches, with a double ring in
+// the middle. `turn` is the platter's angle, 0 = mark at the top. The mark is ours: the real plate has none, and on
+// glass it is the only way to see the wheel move.
+void App::draw_platter(float cx, float cy, float rad, float turn, float played, bool playing, Color base) {
+  const Color black = rgba(0, 0, 0), white = rgba(255, 255, 255), rim = rgba(38, 39, 41), plate = rgba(84, 86, 89);
+  const float top = rad * kJogTop, mid = (rad + top) / 2 + 1, bevel = (rad - top) * 0.30f;
+  dl_.circle(cx + 1, cy + 3, rad, with_alpha(black, 90));  // shadow on the body
+  dl_.circle(cx, cy, rad, rgba(20, 20, 21));
+  dl_.circle(cx, cy, rad - 1.5f, rim);
+  dl_.arc(cx, cy, rad - 1.5f, kPi, 1.5f * kPi, 1.2f, with_alpha(white, 70));
+  constexpr int kDimples = 20;
+  for (int i = 0; i < kDimples; ++i) {  // long finger dimples, turning with the wheel
+    const float a = turn + 2 * kPi * (static_cast<float>(i) + 0.5f) / kDimples, half = kPi / kDimples * 0.52f;
+    dl_.arc(cx, cy, mid, a - half, a + half, (rad - top) * 0.46f, rgba(18, 18, 19));
+    dl_.arc(cx, cy, mid - (rad - top) * 0.22f, a - half * 0.9f, a + half * 0.9f, 1.0f, with_alpha(white, 38));
+  }
+  dl_.circle(cx, cy, top + bevel * 0.5f, rgba(24, 25, 26));
+  dl_.circle(cx, cy, top, mix(plate, white, 0.14f));
+  dl_.circle(cx, cy, top - 1.5f, plate);
+  for (int i = 1; i <= 6; ++i) dl_.circle(cx, cy, top * (1 - 0.11f * static_cast<float>(i)), mix(plate, white, 0.012f * static_cast<float>(i)));
+  const float ring = top - std::max(3.0f, rad * 0.045f), line = std::max(2.0f, rad * 0.026f);  // how much of the track has played
+  if (played > 0) dl_.arc(cx, cy, ring, -0.5f * kPi, -0.5f * kPi + 2 * kPi * played, line, base);
+  const float a = turn - 0.5f * kPi, c = std::cos(a), s = std::sin(a);
+  const float in = rad * 0.42f, out = ring - line * 1.6f, wide = std::max(2.5f, rad * 0.035f);
+  dl_.line(cx + c * in, cy + s * in, cx + c * out, cy + s * out, wide, playing ? base : white);
+  dl_.circle(cx, cy, rad * 0.37f, rgba(58, 59, 61));
+  dl_.arc(cx, cy, rad * 0.335f, 0, 2 * kPi, std::max(2.0f, rad * 0.030f), rgba(214, 216, 218));
+  for (int i = 0; i < 60; ++i) {  // the fine toothed ring around it
+    const float t = 2 * kPi * static_cast<float>(i) / 60.0f;
+    dl_.line(cx + std::cos(t) * rad * 0.375f, cy + std::sin(t) * rad * 0.375f, cx + std::cos(t) * rad * 0.395f, cy + std::sin(t) * rad * 0.395f, 1.0f, rgba(190, 192, 195));
+  }
+  dl_.circle(cx, cy, rad * 0.28f, rgba(66, 67, 70));
+}
+
+void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const skin::Style& st, bool hardware) {
   const float cx = r.x + r.w / 2, cy = r.y + r.h / 2, rad = std::max(4.0f, std::min(r.w, r.h) / 2 - 3);
   const Color disc = (st.bg & 0xFF) ? ui::to_gfx(st.bg, st.opacity) : theme_.panel2;
-  dl_.circle(cx, cy, rad, disc);
-  dl_.arc(cx, cy, rad - 1, 0, 2 * kPi, 2, (st.border & 0xFF) ? ui::to_gfx(st.border, st.opacity) : theme_.line);
   const double sec = v.loaded ? v.position / v.sample_rate : 0;
-  if (v.loaded && v.length > 0) {  // played part of the track as a ring
-    const float frac = static_cast<float>(std::clamp(v.position / v.length, 0.0, 1.0));
-    dl_.arc(cx, cy, rad - 5, -0.5f * kPi, -0.5f * kPi + 2 * kPi * frac, 4, with_alpha(base, 200));
-  }
-  {  // the cover from the file's tags fills the platter inside the ring
-    const std::shared_ptr<const gfx::Image>& art = info_[di].art;
-    if (jog_art_src_[di] != art) {
-      if (jog_art_id_[di]) dl_.remove_image(jog_art_id_[di]);
-      jog_art_id_[di] = art ? dl_.add_image(art->width, art->height, art->rgba) : 0;
-      jog_art_src_[di] = art;
-    }
-  }
-  if (jog_art_id_[di] && v.loaded && jog_art_mode_ != 0) {
-    const float ra = rad - 9;
-    const float turn = jog_art_mode_ == 2 ? static_cast<float>(std::fmod(sec * 0.5556, 1.0) * 2 * kPi) : 0.0f;  // with the platter, 33 1/3 rpm
-    dl_.image(jog_art_id_[di], cx - ra, cy - ra, 2 * ra, 2 * ra, 0, 0, 1, 1, 0xFFFFFFFFu, turn);
-    dl_.circle(cx, cy, rad * 0.07f, mix(disc, theme_.bg, 0.35f));  // spindle
+  if (hardware) {
+    const float played = v.loaded && v.length > 0 ? static_cast<float>(std::clamp(v.position / v.length, 0.0, 1.0)) : 0.0f;
+    draw_platter(cx, cy, rad, static_cast<float>(std::fmod(sec * 0.5556, 1.0) * 2 * kPi), played, v.playing, base);
   } else {
-    dl_.circle(cx, cy, rad * 0.62f, mix(disc, theme_.bg, 0.35f));
+    dl_.circle(cx, cy, rad, disc);
+    dl_.arc(cx, cy, rad - 1, 0, 2 * kPi, 2, (st.border & 0xFF) ? ui::to_gfx(st.border, st.opacity) : theme_.line);
+    if (v.loaded && v.length > 0) {  // played part of the track as a ring
+      const float frac = static_cast<float>(std::clamp(v.position / v.length, 0.0, 1.0));
+      dl_.arc(cx, cy, rad - 5, -0.5f * kPi, -0.5f * kPi + 2 * kPi * frac, 4, with_alpha(base, 200));
+    }
+    {  // the cover from the file's tags fills the platter inside the ring
+      const std::shared_ptr<const gfx::Image>& art = info_[di].art;
+      if (jog_art_src_[di] != art) {
+        if (jog_art_id_[di]) dl_.remove_image(jog_art_id_[di]);
+        jog_art_id_[di] = art ? dl_.add_image(art->width, art->height, art->rgba) : 0;
+        jog_art_src_[di] = art;
+      }
+    }
+    if (jog_art_id_[di] && v.loaded && jog_art_mode_ != 0) {
+      const float ra = rad - 9;
+      const float turn = jog_art_mode_ == 2 ? static_cast<float>(std::fmod(sec * 0.5556, 1.0) * 2 * kPi) : 0.0f;  // with the platter, 33 1/3 rpm
+      dl_.image(jog_art_id_[di], cx - ra, cy - ra, 2 * ra, 2 * ra, 0, 0, 1, 1, 0xFFFFFFFFu, turn);
+      dl_.circle(cx, cy, rad * 0.07f, mix(disc, theme_.bg, 0.35f));  // spindle
+    } else {
+      dl_.circle(cx, cy, rad * 0.62f, mix(disc, theme_.bg, 0.35f));
+    }
+    if (v.color_fx > 0 && v.color_fx < 7 && rad >= 40) {  // the effect the filter knob drives, when it is not the plain filter
+      static const char* const kNames[] = {"", "colorfx.noise", "colorfx.dub_echo", "colorfx.crush", "colorfx.pitch", "colorfx.space", "colorfx.sweep"};
+      const std::string name = T(kNames[v.color_fx]);
+      const float fs = 9, tw = dl_.text_width(name, fs, 1) + 10;
+      dl_.rrect(cx - tw / 2, cy + rad * 0.42f, tw, fs * 1.25f + 4, 4, with_alpha(theme_.bg, 210));
+      dl_.text(cx, cy + rad * 0.42f + 2, name, fs, theme_.accent, Align::Center, tw, 1);
+    }
+    const float ang = static_cast<float>(sec * 0.5556 * 2 * kPi) - 0.5f * kPi;  // 33 1/3 rpm
+    dl_.line(cx + std::cos(ang) * rad * 0.2f, cy + std::sin(ang) * rad * 0.2f, cx + std::cos(ang) * rad * 0.6f, cy + std::sin(ang) * rad * 0.6f, 3, v.playing ? base : theme_.dim);
+    if (v.loaded && v.at_cue) dl_.circle(cx, cy, 3, theme_.warn);
   }
-  if (v.color_fx > 0 && v.color_fx < 7 && rad >= 40) {  // the effect the filter knob drives, when it is not the plain filter
-    static const char* const kNames[] = {"", "colorfx.noise", "colorfx.dub_echo", "colorfx.crush", "colorfx.pitch", "colorfx.space", "colorfx.sweep"};
-    const std::string name = T(kNames[v.color_fx]);
-    const float fs = 9, tw = dl_.text_width(name, fs, 1) + 10;
-    dl_.rrect(cx - tw / 2, cy + rad * 0.42f, tw, fs * 1.25f + 4, 4, with_alpha(theme_.bg, 210));
-    dl_.text(cx, cy + rad * 0.42f + 2, name, fs, theme_.accent, Align::Center, tw, 1);
-  }
-  const float ang = static_cast<float>(sec * 0.5556 * 2 * kPi) - 0.5f * kPi;  // 33 1/3 rpm
-  dl_.line(cx + std::cos(ang) * rad * 0.2f, cy + std::sin(ang) * rad * 0.2f, cx + std::cos(ang) * rad * 0.6f, cy + std::sin(ang) * rad * 0.6f, 3, v.playing ? base : theme_.dim);
-  if (v.loaded && v.at_cue) dl_.circle(cx, cy, 3, theme_.warn);
 
   // Drag on the platter scratches while the deck is touched; the outer ring bends the pitch. The finger that took hold
   // of a wheel keeps it until it is lifted.
@@ -1220,7 +1271,7 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
     if (!in.pressed || dist > rad) continue;
     j = {};
     j.finger = f;
-    j.top = dist < rad * 0.78f;
+    j.top = dist < rad * kJogTop;
     j.angle = std::atan2(dy, dx);
     j.at = now_;
     felt(Haptic::Tap);
@@ -1379,12 +1430,25 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
       glow = dn + ".hotcue." + std::to_string(slot + 1);
     }
     if (hover) fill = mix(fill, rgba(255, 255, 255), 0.18f);
-    dl_.rrect(pr.x, pr.y, pr.w, pr.h, radius, fill);
+    const auto look = w.props.find("mode");
+    const bool keys = look != w.props.end() && look->second == "hardware";
+    if (keys) {  // one lamp colour, the skin's: bright when the pad has something on it, dim when not
+      const Color lamp = ui::to_gfx(st.fg, 1), key = rgba(30, 31, 33);
+      const bool used = set || mode == 1 || mode == 2 || (mode == 3 && samplers_[k].loaded);
+      const bool down = set && mode >= 1 && mode <= 3;
+      dl_.rrect(pr.x, pr.y, pr.w, pr.h, radius, rgba(18, 18, 19));
+      dl_.rrect(pr.x + 2, pr.y + 2, pr.w - 4, pr.h - 4, radius, used ? lamp : mix(lamp, key, 0.55f));
+      dl_.rrect(pr.x + 4, pr.y + 4, pr.w - 8, pr.h - 8, std::max(1.0f, radius - 2), down ? lamp : mix(key, lamp, used ? 0.14f : 0.0f));
+    } else {
+      dl_.rrect(pr.x, pr.y, pr.w, pr.h, radius, fill);
+    }
     if (const float lit = glow.empty() ? 0.0f : used_glow(glow); lit > 0.01f)
       dl_.rrect_outline(pr.x - 1, pr.y - 1, pr.w + 2, pr.h + 2, radius + 1, mix(fill, rgba(255, 255, 255), lit), 2.0f);
-    const bool dark_text = set;
+    // A tiny key shows its number rather than the first letter of its name.
+    if (keys && mode == 0 && pr.w < 50 && dl_.text_width(pad_text, fs, 1) > pr.w - 4) pad_text = pad_text.substr(0, pad_text.find(' '));
+    const bool dark_text = set && (!keys || (mode != 0 && mode <= 3));
     dl_.text(pr.x + pr.w / 2, pr.y + (pr.h - fs * 1.25f) / 2, skin_->fit(pad_text, fs, 1, pr.w - 4), fs,
-             dark_text ? theme_.bg : (mode == 0 || mode > 3) ? theme_.dim : theme_.text, Align::Center, pr.w - 4, 1);
+             dark_text ? theme_.bg : (mode == 0 || mode > 3) && !(keys && set) ? theme_.dim : theme_.text, Align::Center, pr.w - 4, 1);
     if (progress >= 0) dl_.rect(pr.x + 2, pr.bottom() - 3, (pr.w - 4) * progress, 2, theme_.text);
     for (std::size_t s = 0; touch_ && !overlay_open() && s < extra_pad_.size(); ++s) {  // further fingers
       const auto& e = gesture_.extra()[s];

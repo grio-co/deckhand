@@ -153,6 +153,15 @@ Target map_binding(std::string_view n) {
     }
     if (k == "chain") return action("chain", d);
     if (k == "pads.bank") return action("pad_bank", d);
+    static const char* const kPadModes[] = {"hotcue", "padfx1", "beatjump", "sampler"};
+    for (int m = 0; m < 4; ++m)
+      if (k == std::string("pads.mode.") + kPadModes[m]) {
+        Target t = action("pad_mode_set", d);
+        t.index = m;
+        return t;
+      }
+    for (const char* l : {"in", "out", "beat4", "half", "double"})  // `loop` alone is the label
+      if (k == std::string("loop.") + l) return action(std::string("loop_") + l, d);
     if (k == "pads.bank.label") return info("pad_bank", d);
     if (k == "key_sync" || k == "key_match") return control(dn + "." + k, d);
     if (k == "key_sync.status") return info("key_sync_status", d);
@@ -732,11 +741,26 @@ void SkinView::handle_drag(SkinHost& host, const Input& in) {
 }
 
 // ---- drawing ---------------------------------------------------------------------------------------
+namespace {
+bool hardware(const skin::ResolvedWidget& w) {  // mode=hardware: drawn like the control on a real mixer
+  const auto m = w.props.find("mode");
+  return m != w.props.end() && m->second == "hardware";
+}
+}  // namespace
+
 void SkinView::draw_meter(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double level) {
   dl_.rect(r.x, r.y, r.w, r.h, gfx_rgba(10, 11, 14, static_cast<int>(200 * st.opacity)));
   const float db = 20.0f * std::log10(std::max(static_cast<float>(level), 1e-5f));
   const float n = std::clamp((db + 48.0f) / 48.0f, 0.0f, 1.0f);
   const bool vertical = !(w.props.count("orientation") && w.props.at("orientation") == "horizontal");
+  if (hardware(w) && vertical) {  // ten lamps, the top two red, dark ones visible
+    const float sh = r.h / 10;
+    for (int i = 0; i < 10; ++i) {
+      const gfx::Color on = i >= 8 ? gfx_rgba(255, 75, 58) : to_gfx(st.fg, st.opacity);
+      dl_.rrect(r.x, r.bottom() - sh * static_cast<float>(i + 1) + 1.5f, r.w, std::max(1.0f, sh - 3), 1, static_cast<float>(i) / 10 < n ? on : lerp_color(on, gfx_rgba(24, 24, 26), 0.8f));
+    }
+    return;
+  }
   // Segmented bar: the colour follows the level, like a hardware LED ladder.
   const int segs = std::max(6, static_cast<int>((vertical ? r.h : r.w) / 4));
   for (int i = 0; i < segs; ++i) {
@@ -753,7 +777,54 @@ void SkinView::draw_meter(const skin::ResolvedWidget& w, const skin::Style& st, 
   }
 }
 
+// A slot with a scale beside it and a ridged cap with a white line.
+void SkinView::draw_hardware_fader(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double n) {
+  const bool vertical = !(w.props.count("orientation") && w.props.at("orientation") == "horizontal");
+  const float along = vertical ? r.h : r.w, across = vertical ? r.w : r.h;
+  const float cap = std::clamp(along * 0.15f, 12.0f, 26.0f), wide = std::min(across - 2, cap * 1.9f);
+  const float len = std::max(1.0f, along - cap), mid = vertical ? r.x + r.w / 2 : r.y + r.h / 2;
+  const float from = (vertical ? r.y : r.x) + cap / 2;
+  const gfx::Color mark = to_gfx(st.fg, st.opacity * 0.75f), black = gfx_rgba(6, 6, 7, 255);
+  const auto bar = [&](float a, float c, float la, float lc, float round, gfx::Color col) {  // centred; a along, c across
+    if (vertical) dl_.rrect(c - lc / 2, a - la / 2, lc, la, round, col);
+    else dl_.rrect(a - la / 2, c - lc / 2, la, lc, round, col);
+  };
+  if (!(w.props.count("ticks") && w.props.at("ticks") == "0"))
+    for (int i = 0; i <= 10; ++i) {
+      const float a = from + len * static_cast<float>(i) / 10.0f, l = i % 5 == 0 ? wide * 0.9f : wide * 0.62f;
+      bar(a, mid, i % 5 == 0 ? 1.6f : 1.0f, l, 0, mark);
+    }
+  bar(from + len / 2, mid, len + 6, 7, 3, to_gfx(st.bg & 0xFF ? st.bg : 0x3A3B3DFFu, 1));
+  bar(from + len / 2, mid, len + 4, 4, 2, black);
+  const float at = from + len * static_cast<float>(vertical ? 1.0 - n : n);
+  bar(at + 2, mid + 1, cap + 1, wide + 2, 3, gfx_rgba(0, 0, 0, 110));  // shadow
+  bar(at, mid, cap, wide, 2.5f, gfx_rgba(20, 20, 22, 255));
+  bar(at - cap * 0.36f, mid, cap * 0.16f, wide - 2, 1, gfx_rgba(88, 89, 92, 255));
+  bar(at + cap * 0.30f, mid, cap * 0.28f, wide - 2, 1, gfx_rgba(44, 45, 48, 255));
+  bar(at, mid, std::max(1.6f, cap * 0.12f), wide - 1, 0, gfx_rgba(245, 245, 245, 255));
+}
+
+// A black knob with a white pointer inside a printed scale.
+void SkinView::draw_hardware_knob(const skin::Style& st, float cx, float cy, float rad, double n) {
+  const float a0 = 0.75f * kPi, a1 = 2.25f * kPi, ang = a0 + (a1 - a0) * static_cast<float>(std::clamp(n, 0.0, 1.0));
+  dl_.arc(cx, cy, rad - 1, a0, a1, 1.6f, to_gfx(st.fg, st.opacity * 0.85f));
+  for (const float a : {a0, 1.5f * kPi, a1})
+    dl_.line(cx + std::cos(a) * (rad - 4), cy + std::sin(a) * (rad - 4), cx + std::cos(a) * rad, cy + std::sin(a) * rad, 1.6f, to_gfx(st.fg, st.opacity));
+  const float body = rad * 0.80f;
+  dl_.circle(cx + 1, cy + 2, body + 1, gfx_rgba(0, 0, 0, 110));
+  dl_.circle(cx, cy, body, gfx_rgba(14, 14, 15, 255));
+  dl_.arc(cx, cy, body - 1, kPi, 1.6f * kPi, 1.2f, gfx_rgba(255, 255, 255, 60));
+  dl_.circle(cx, cy, body * 0.72f, gfx_rgba(34, 35, 37, 255));
+  dl_.circle(cx, cy, body * 0.64f, gfx_rgba(24, 24, 26, 255));
+  dl_.line(cx + std::cos(ang) * body * 0.30f, cy + std::sin(ang) * body * 0.30f, cx + std::cos(ang) * body * 0.98f, cy + std::sin(ang) * body * 0.98f,
+           std::max(2.0f, rad * 0.14f), gfx_rgba(250, 250, 250, 255));
+}
+
 void SkinView::draw_fader(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double n, bool bipolar) {
+  if (hardware(w)) {
+    draw_hardware_fader(w, st, r, n);
+    return;
+  }
   const bool vertical = !(w.props.count("orientation") && w.props.at("orientation") == "horizontal");
   const gfx::Color fg = to_gfx(st.fg, st.opacity);
   const gfx::Color groove = gfx_rgba(10, 11, 14, 230);
@@ -824,15 +895,18 @@ void SkinView::draw_knob(const skin::ResolvedWidget& w, const Target&, const ski
   const float d = std::max(8.0f, std::min(beside ? r.h : r.w, r.h - label_h) - 2);
   const float cx = beside ? r.x + d / 2 + 2 : r.x + r.w / 2, cy = r.y + (r.h - label_h) / 2, rad = d / 2;
   const gfx::Color fg = to_gfx(st.fg, st.opacity);
-  const float a0 = 0.75f * kPi, a1 = 2.25f * kPi, thick = std::clamp(d / 9.0f, 2.0f, 5.0f);
-  dl_.circle(cx, cy, rad - thick, gfx_rgba(10, 11, 14, 150));
-  dl_.arc(cx, cy, rad - thick / 2, a0, a1, thick, gfx_rgba(10, 11, 14, 230));
-  const float ang = a0 + (a1 - a0) * static_cast<float>(std::clamp(n, 0.0, 1.0));
-  if (bipolar) dl_.arc(cx, cy, rad - thick / 2, std::min(ang, 1.5f * kPi), std::max(ang, 1.5f * kPi), thick, fg);
-  else dl_.arc(cx, cy, rad - thick / 2, a0, ang, thick, fg);
-  const float ir = rad - thick - 1;
-  dl_.line(cx + std::cos(ang) * ir * 0.35f, cy + std::sin(ang) * ir * 0.35f, cx + std::cos(ang) * ir, cy + std::sin(ang) * ir, 2, theme_.text);
-  (void)w;
+  if (hardware(w)) {
+    draw_hardware_knob(st, cx, cy, rad, n);
+  } else {
+    const float a0 = 0.75f * kPi, a1 = 2.25f * kPi, thick = std::clamp(d / 9.0f, 2.0f, 5.0f);
+    dl_.circle(cx, cy, rad - thick, gfx_rgba(10, 11, 14, 150));
+    dl_.arc(cx, cy, rad - thick / 2, a0, a1, thick, gfx_rgba(10, 11, 14, 230));
+    const float ang = a0 + (a1 - a0) * static_cast<float>(std::clamp(n, 0.0, 1.0));
+    if (bipolar) dl_.arc(cx, cy, rad - thick / 2, std::min(ang, 1.5f * kPi), std::max(ang, 1.5f * kPi), thick, fg);
+    else dl_.arc(cx, cy, rad - thick / 2, a0, ang, thick, fg);
+    const float ir = rad - thick - 1;
+    dl_.line(cx + std::cos(ang) * ir * 0.35f, cy + std::sin(ang) * ir * 0.35f, cx + std::cos(ang) * ir, cy + std::sin(ang) * ir, 2, theme_.text);
+  }
   if (label.empty()) return;
   const int weight = bold_font(st) ? 1 : 0;
   const gfx::Color lc = lerp_color(theme_.dim, fg, 0.25f);
@@ -958,7 +1032,14 @@ void SkinView::draw_widget(int i, SkinHost& host, const Input& in, double now_s,
       skin::Rect tr = r;
       tr.x += 3;
       tr.w -= 6;
-      draw_label(tr, text_of(w, t, host, on), st, gfx::Align::Center);
+      const std::string text = text_of(w, t, host, on);
+      if (hardware(w)) {  // small keys on a faceplate: rather smaller print than a word cut off
+        const int weight = bold_font(st) ? 1 : 0;
+        tr = skin::Rect{r.x + 1.5f, r.y, std::max(1.0f, r.w - 3), r.h};
+        const float least = st.font_size * 0.6f;
+        while (st.font_size > least && dl_.text_width(text, st.font_size, weight) > tr.w) st.font_size -= 0.25f;
+      }
+      draw_label(tr, text, st, gfx::Align::Center);
       break;
     }
     case skin::Kind::Knob:

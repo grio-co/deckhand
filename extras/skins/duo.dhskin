@@ -1,0 +1,825 @@
+// DeckHand skin "Duo": the faceplate of a two-channel controller, for playing with one connected. Graphite body, matt wheels,
+// white print, amber lamps. Everything is drawn; no images and nobody's artwork, names or logos.
+dhskin 1
+
+meta name="Duo" author="DeckHand contributors" license="MIT" min_version="0.1" description="A two-channel controller's faceplate with waveforms, for iPhone and iPad"
+
+tokens {
+  color bg       #161617
+  color body     #3b3c3e
+  color body2    #444547
+  color seam     #2a2b2c
+  color key      #1b1c1d
+  color ring     #c9cbcd
+  color led      #ffb01f
+  color panel    #2b2c2e
+  color panel2   #1f2021
+  color line     #58595c
+  color text     #f4f4f4
+  color dim      #a9abae
+  color accent   #ffb01f
+  color deck1    #ffb01f
+  color deck2    #ffb01f
+  color deck3    #ffb01f
+  color deck4    #ffb01f
+  color good     #7be04a
+  color warn     #ffb01f
+  color bad      #ff4b3a
+  color hover    #ffffff14
+  color press    #ffffff40
+  number r 4
+  number gap 4
+  font tiny  size=7 bold=true
+  font print size=8 bold=true
+  font ui    size=13
+  font small size=10 bold=true
+  font title size=15 bold=true
+}
+
+strings {
+  skin.in "IN"
+  skin.out "OUT"
+  skin.beat4 "4 BEAT"
+  skin.size "LOOP SIZE"
+  skin.half "1/2"
+  skin.double "2X"
+  skin.hotcue "HOT CUE"
+  skin.sampler "SAMPLER"
+  skin.shift "SHIFT"
+  skin.pads "PADS"
+  skin.library "LIBRARY"
+  skin.hear "HEAR"
+  skin.padfx "PAD FX"
+  skin.jump "JUMP"
+  skin.ch1 "1"
+  skin.ch2 "2"
+  skin.load "LOAD"
+  skin.mic "MIC LEVEL"
+  skin.rec "REC"
+  skin.fx "BEAT FX"
+  skin.depth "DEPTH"
+  skin.onoff "ON/OFF"
+  skin.edit "EDIT"
+}
+
+template tog bind label on {
+  button bind="${bind}" text="${label}" font=small bg=panel2 border=line border_w=1 radius=r transition=90 {
+    state hover { bg=hover }
+    state pressed { bg=press }
+    state on { bg=${on} color=bg }
+  }
+}
+
+template pagebtn page label {
+  button bind="app.page.${page}" text="${label}" font=small bg=panel2 border=line border_w=1 radius=r {
+    state pressed { bg=press }
+    state on { bg=text color=bg }
+  }
+}
+
+template pages dummy {
+  row gap=3 {
+    use pagebtn page=decks label="@page.decks"
+    use pagebtn page=mixer label="@page.mixer"
+    use pagebtn page=fx label="@page.fx"
+    use pagebtn page=library label="@page.library"
+  }
+}
+
+template rec dummy {
+  button bind="app.rec" font=small bg=panel2 border=line border_w=1 radius=r {
+    state on { bg=bad color=bg }
+  }
+}
+
+template tools dummy {
+  row gap=3 {
+    button bind="app.controller.open" font=small bg=panel2 border=line border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+    use tog bind="app.settings" label="@app.settings" on=accent
+    use rec dummy=1
+    use tog bind="app.menu_mode" label="@touch.menu" on=warn
+  }
+}
+
+template more dummy {
+  row gap=3 {
+    use tog bind="app.sampler" label="@app.sampler" on=accent
+    use tog bind="app.pad_mode" label="@app.pad_mode" on=accent
+    use tog bind="app.pads" label="@app.pads" on=accent
+    use tog bind="app.learn" label="@app.learn" on=accent
+    use tog bind="app.export" label="@app.export_usb" on=accent
+    button bind="app.skin" font=small bg=panel2 border=line border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+  }
+}
+
+template waves dummy {
+  column gap=2 {
+    waveform bind="deck[1].waveform" mode=zoomed color=deck1 bg=panel radius=r
+    waveform bind="deck[2].waveform" mode=zoomed color=deck2 bg=panel radius=r
+  }
+}
+
+template info n color {
+  row h=34 gap=6 {
+    label bind="deck[${n}].letter" w=16 font=title color=${color}
+    column gap=0 {
+      label bind="deck[${n}].title" font=ui color=text h=18
+      label bind="deck[${n}].artist" font=small color=dim
+    }
+    column w=52 gap=0 {
+      label bind="deck[${n}].bpm" font=title color=text text_align=right h=18
+      label bind="deck[${n}].key" font=small color=${color} text_align=right
+    }
+  }
+}
+
+template position n color {
+  column h=36 gap=1 {
+    waveform bind="deck[${n}].waveform" mode=overview color=${color} bg=panel2 radius=2
+    row h=12 {
+      label bind="deck[${n}].elapsed" font=small color=dim
+      label bind="deck[${n}].loop" font=small color=warn text_align=center
+      label bind="deck[${n}].remaining" font=small color=text text_align=right
+    }
+  }
+}
+
+template outputs dummy {
+  row gap=6 {
+    knob bind="mixer.master.volume" text="@mixer.master" mode=hardware font=small color=text
+    knob bind="mixer.headphone.volume" text="@mixer.headphones" mode=hardware font=small color=text
+    knob bind="mixer.headphone.mix" text="@mixer.headphone_mix" mode=hardware font=small color=text
+    knob bind="mixer.sampler.level" text="@mixer.sampler" mode=hardware font=small color=text
+  }
+}
+
+template mic dummy {
+  row gap=4 {
+    use tog bind="mixer.mic.on" label="@mixer.mic" on=good
+    use tog bind="mixer.mic.talkover" label="@mixer.talkover" on=accent
+    fader bind="mixer.mic.level" orientation=horizontal mode=hardware color=text flex=2
+  }
+}
+
+template beatfx dummy {
+  row gap=4 {
+    button bind="mixer.master.fx[1].select" font=small bg=panel2 border=line border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+    button bind="mixer.master.fx[1].on" text="@fx.on" font=small bg=panel2 border=line border_w=1 radius=r w=44 {
+      state on { bg=accent color=bg }
+    }
+    fader bind="mixer.master.fx[1].wet" orientation=horizontal mode=hardware color=text
+  }
+}
+
+template crossfader dummy {
+  fader bind="mixer.crossfader" orientation=horizontal mode=hardware color=text
+}
+
+template fxslot n s {
+  row gap=4 {
+    button bind="deck[${n}].fx[${s}].select" font=small bg=panel2 border=line border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+    button bind="deck[${n}].fx[${s}].on" text="@fx.on" font=small bg=panel2 border=line border_w=1 radius=r w=44 {
+      state on { bg=accent color=bg }
+    }
+    fader bind="deck[${n}].fx[${s}].wet" orientation=horizontal mode=hardware color=text
+  }
+}
+
+template deck_fx n color {
+  column bg=panel radius=r pad=6 gap=4 {
+    row h=20 gap=6 {
+      label bind="deck[${n}].letter" w=16 font=title color=${color}
+      label bind="deck[${n}].title" font=ui color=text
+    }
+    use fxslot n=${n} s=1
+    use fxslot n=${n} s=2
+    use fxslot n=${n} s=3
+    row gap=3 {
+      use tog bind="deck[${n}].quantize" label="@deck.quantize" on=accent
+      use tog bind="deck[${n}].slip" label="@deck.slip" on=accent
+      use tog bind="deck[${n}].reverse" label="@deck.reverse" on=accent
+      use tog bind="deck[${n}].key_lock" label="@deck.key_lock" on=accent
+    }
+    row gap=3 {
+      use tog bind="deck[${n}].key_shift.minus" label="@deck.key_down" on=accent
+      label bind="deck[${n}].key_shift" font=small color=text text_align=center
+      use tog bind="deck[${n}].key_shift.plus" label="@deck.key_up" on=accent
+      use tog bind="deck[${n}].key_shift.reset" label="@deck.key_reset" on=accent
+    }
+    row gap=3 show="deck[${n}].stems.available" {
+      use tog bind="deck[${n}].stem.vocals.active" label="@deck.stem_vocals" on=good
+      use tog bind="deck[${n}].stem.drums.active" label="@deck.stem_drums" on=good
+      use tog bind="deck[${n}].stem.bass.active" label="@deck.stem_bass" on=good
+      use tog bind="deck[${n}].stem.other.active" label="@deck.stem_other" on=good
+    }
+  }
+}
+
+template channel_tall n color {
+  row gap=8 {
+    column gap=4 {
+      label bind="deck[${n}].title" font=small color=${color} h=16
+      knob bind="mixer.ch[${n}].trim" text="@mixer.trim" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].eq.high" text="@mixer.eq.high" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].eq.mid" text="@mixer.eq.mid" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].eq.low" text="@mixer.eq.low" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].filter" text="@mixer.filter" mode=hardware color=text font=small
+      button bind="mixer.ch[${n}].cue" text="@mixer.cue" font=small bg=panel2 border=line border_w=1 radius=r h=40 {
+        state on { bg=warn color=bg }
+      }
+    }
+    meter bind="mixer.ch[${n}].level" orientation=vertical w=8 mode=hardware color=led
+    fader bind="mixer.ch[${n}].fader" orientation=vertical mode=hardware color=text w=54
+  }
+}
+
+template channel_flat n color {
+  column bg=panel radius=r pad=6 gap=4 {
+    row gap=4 {
+      knob bind="mixer.ch[${n}].trim" text="@mixer.trim" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].eq.high" text="@mixer.eq.high" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].eq.mid" text="@mixer.eq.mid" mode=hardware color=text font=small
+    }
+    row gap=4 {
+      knob bind="mixer.ch[${n}].eq.low" text="@mixer.eq.low" mode=hardware color=text font=small
+      knob bind="mixer.ch[${n}].filter" text="@mixer.filter" mode=hardware color=text font=small
+      button bind="mixer.ch[${n}].cue" text="@mixer.cue" font=small bg=panel2 border=line border_w=1 radius=r margin=4,10 {
+        state on { bg=warn color=bg }
+      }
+    }
+    row h=44 gap=4 {
+      label bind="deck[${n}].letter" w=16 font=title color=${color}
+      column gap=3 {
+        meter bind="mixer.ch[${n}].level" orientation=horizontal bg=panel2 h=8
+        fader bind="mixer.ch[${n}].fader" orientation=horizontal mode=hardware color=text
+      }
+    }
+  }
+}
+
+template loadbtns dummy {
+  row gap=3 {
+    button bind="deck[1].load" text="@browser.load" args="deck=A" font=small color=deck1 bg=panel2 border=deck1 border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+    button bind="deck[2].load" text="@browser.load" args="deck=B" font=small color=deck2 bg=panel2 border=deck2 border_w=1 radius=r {
+      state pressed { bg=press }
+    }
+  }
+}
+
+template tracks dummy {
+  column gap=4 {
+    row h=36 gap=4 {
+      label bind="browser.search" text="@browser.search" editable=true font=ui color=text bg=panel2 radius=r pad=8,0
+      use loadbtns dummy=1
+    }
+    browser bind="browser.tracks" columns="title,artist,bpm,key,time" row_h=36 font=ui color=text
+    row h=34 gap=3 {
+      use tog bind="preview.play" label="@preview.play" on=good
+      use tog bind="preview.stop" label="@preview.stop" on=bad
+      waveform bind="preview.wave" mode=overview color=accent bg=panel2 radius=2 flex=2
+      use tog bind="browser.compatible" label="@browser.compatible" on=good
+      use tog bind="browser.add_to" label="@browser.add_to" on=accent
+      use tog bind="browser.edit" label="@browser.edit" on=accent
+      button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r
+    }
+  }
+}
+
+template tracks_tall dummy {
+  column gap=4 {
+    row h=36 gap=4 {
+      label bind="browser.search" text="@browser.search" editable=true font=ui color=text bg=panel2 radius=r pad=8,0
+      use loadbtns dummy=1
+    }
+    browser bind="browser.tracks" columns="title,artist,bpm,key,time" row_h=36 font=ui color=text
+    row h=34 gap=3 {
+      use tog bind="preview.play" label="@preview.play" on=good
+      use tog bind="preview.stop" label="@preview.stop" on=bad
+      waveform bind="preview.wave" mode=overview color=accent bg=panel2 radius=2 flex=2
+    }
+    row h=34 gap=3 {
+      use tog bind="browser.compatible" label="@browser.compatible" on=good
+      use tog bind="browser.add_to" label="@browser.add_to" on=accent
+      use tog bind="browser.edit" label="@browser.edit" on=accent
+      button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r
+    }
+  }
+}
+
+template lists dummy {
+  column gap=3 {
+    tree bind="browser.tree" text="@browser.collection" bg=panel radius=r font=ui color=text
+    row h=34 gap=3 {
+      use tog bind="browser.playlist.add_list" label="@playlist.add_list" on=accent
+      use tog bind="browser.playlist.rename" label="@playlist.rename" on=accent
+      use tog bind="browser.playlist.delete" label="@playlist.delete" on=bad
+    }
+  }
+}
+
+// The whole controller. Keep its parent at 635:351, or the wheels leave their places.
+template face browse word {
+  free aspect=1.809 bg=body border=line border_w=1 radius=14 {
+    // ---- deck 1
+    label x=1.02% y=4.42% w=7.24% h=2.56% text="@skin.in" font=print color=text text_align=center 
+    label x=6.22% y=4.42% w=7.24% h=2.56% text="@skin.out" font=print color=text text_align=center 
+    label x=11.50% y=4.42% w=7.24% h=2.56% text="@skin.beat4" font=print color=text text_align=center 
+    label x=18.98% y=4.42% w=7.24% h=2.56% text="@skin.size" font=print color=text text_align=center 
+    label x=26.14% y=4.42% w=7.24% h=2.56% text="@deck.sync" font=print color=text text_align=center 
+    button x=2.99% y=6.98% w=3.31% h=5.98% bind="deck[1].loop.in" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=8.19% y=6.98% w=3.31% h=5.98% bind="deck[1].loop.out" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=13.78% y=7.55% w=2.68% h=4.84% bind="deck[1].loop.beat4" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=19.29% y=7.83% w=2.36% h=4.27% bind="deck[1].loop.half" text="@skin.half" font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=23.54% y=7.83% w=2.36% h=4.27% bind="deck[1].loop.double" text="@skin.double" font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=28.03% y=6.84% w=3.46% h=6.27% bind="deck[1].sync" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    jog x=2.52% y=14.39% w=29.45% h=53.28% bind="deck[1].jog" mode=hardware color=led
+    label x=2.28% y=63.96% w=4.72% h=2.56% text="@skin.shift" font=print color=text text_align=center 
+    button x=3.46% y=66.38% w=2.36% h=3.42% bind="app.shift" bg=key border=ring border_w=1 radius=2 {
+      state on { bg=led border=led }
+    }
+    button x=1.81% y=73.65% w=5.51% h=9.97% bind="deck[1].cue" text="@deck.cue" font=small color=led bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=1.81% y=84.47% w=5.51% h=9.97% bind="deck[1].play" text="@deck.play" text_on="@deck.pause" font=small color=good bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=good color=bg border=good }
+    }
+    button x=8.35% y=72.93% w=4.09% h=2.85% bind="deck[1].pads.mode.hotcue" text="@skin.hotcue" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=12.91% y=72.93% w=4.09% h=2.85% bind="deck[1].pads.mode.padfx1" text="@skin.padfx" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=17.48% y=72.93% w=4.09% h=2.85% bind="deck[1].pads.mode.beatjump" text="@skin.jump" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=22.05% y=72.93% w=4.09% h=2.85% bind="deck[1].pads.mode.sampler" text="@skin.sampler" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    pads x=8.03% y=77.49% w=18.43% h=17.66% bind="deck[1].pads" cols=4 rows=2 mode=hardware color=led radius=4
+    fader x=27.17% y=65.81% w=5.35% h=28.49% bind="deck[1].tempo" orientation=vertical mode=hardware color=text 
+    button x=27.95% y=62.96% w=3.78% h=2.85% bind="deck[1].tempo_range" mode=hardware font=print bg=key border=ring border_w=1 radius=2
+    label x=26.38% y=94.59% w=6.93% h=2.85% bind="deck[1].tempo" font=print color=text text_align=center
+    // ---- mixer
+    spacer x=34.02% y=0.85% w=0.16% h=98.01% bg=seam
+    spacer x=41.81% y=17.95% w=0.16% h=68.38% bg=seam
+    spacer x=57.87% y=17.95% w=0.16% h=68.38% bg=seam
+    spacer x=65.75% y=0.85% w=0.16% h=98.01% bg=seam
+    knob x=44.17% y=11.54% w=3.31% h=5.98% bind="mixer.ch[1].trim" mode=hardware color=text
+    label x=42.36% y=9.12% w=6.93% h=2.56% text="@mixer.trim" font=print color=text text_align=center 
+    knob x=43.86% y=19.80% w=3.94% h=7.12% bind="mixer.ch[1].eq.high" mode=hardware color=text
+    label x=42.36% y=17.38% w=6.93% h=2.56% text="@mixer.eq.high" font=print color=text text_align=center 
+    knob x=43.86% y=28.92% w=3.94% h=7.12% bind="mixer.ch[1].eq.mid" mode=hardware color=text
+    label x=42.36% y=26.50% w=6.93% h=2.56% text="@mixer.eq.mid" font=print color=text text_align=center 
+    knob x=43.86% y=38.03% w=3.94% h=7.12% bind="mixer.ch[1].eq.low" mode=hardware color=text
+    label x=42.36% y=35.61% w=6.93% h=2.56% text="@mixer.eq.low" font=print color=text text_align=center 
+    knob x=43.70% y=47.15% w=4.25% h=7.69% bind="mixer.ch[1].filter" mode=hardware color=text
+    label x=42.36% y=44.73% w=6.93% h=2.56% text="@mixer.filter" font=print color=text text_align=center 
+    button x=44.25% y=57.12% w=3.15% h=3.13% bind="mixer.ch[1].cue" text="@mixer.cue" font=print color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    label x=44.88% y=60.83% w=1.89% h=2.56% text="@skin.ch1" font=small color=text text_align=center 
+    fader x=42.99% y=64.39% w=5.67% h=21.08% bind="mixer.ch[1].fader" orientation=vertical mode=hardware color=text 
+    meter x=48.74% y=24.22% w=0.79% h=17.09% bind="mixer.ch[1].level" orientation=vertical mode=hardware color=led
+    knob x=52.36% y=11.54% w=3.31% h=5.98% bind="mixer.ch[2].trim" mode=hardware color=text
+    label x=50.55% y=9.12% w=6.93% h=2.56% text="@mixer.trim" font=print color=text text_align=center 
+    knob x=52.05% y=19.80% w=3.94% h=7.12% bind="mixer.ch[2].eq.high" mode=hardware color=text
+    label x=50.55% y=17.38% w=6.93% h=2.56% text="@mixer.eq.high" font=print color=text text_align=center 
+    knob x=52.05% y=28.92% w=3.94% h=7.12% bind="mixer.ch[2].eq.mid" mode=hardware color=text
+    label x=50.55% y=26.50% w=6.93% h=2.56% text="@mixer.eq.mid" font=print color=text text_align=center 
+    knob x=52.05% y=38.03% w=3.94% h=7.12% bind="mixer.ch[2].eq.low" mode=hardware color=text
+    label x=50.55% y=35.61% w=6.93% h=2.56% text="@mixer.eq.low" font=print color=text text_align=center 
+    knob x=51.89% y=47.15% w=4.25% h=7.69% bind="mixer.ch[2].filter" mode=hardware color=text
+    label x=50.55% y=44.73% w=6.93% h=2.56% text="@mixer.filter" font=print color=text text_align=center 
+    button x=52.44% y=57.12% w=3.15% h=3.13% bind="mixer.ch[2].cue" text="@mixer.cue" font=print color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    label x=53.07% y=60.83% w=1.89% h=2.56% text="@skin.ch2" font=small color=text text_align=center 
+    fader x=51.18% y=64.39% w=5.67% h=21.08% bind="mixer.ch[2].fader" orientation=vertical mode=hardware color=text 
+    meter x=50.31% y=24.22% w=0.79% h=17.09% bind="mixer.ch[2].level" orientation=vertical mode=hardware color=led
+    label x=40.79% y=2.42% w=4.72% h=2.56% text="@skin.load" font=print color=text text_align=center 
+    button x=41.26% y=5.27% w=3.78% h=3.13% bind="deck[1].load" text="@skin.ch1" font=print color=text bg=key border=ring border_w=1 radius=2 {
+      state pressed { bg=press }
+    }
+    label x=54.33% y=2.42% w=4.72% h=2.56% text="@skin.load" font=print color=text text_align=center 
+    button x=54.80% y=5.27% w=3.78% h=3.13% bind="deck[2].load" text="@skin.ch2" font=print color=text bg=key border=ring border_w=1 radius=2 {
+      state pressed { bg=press }
+    }
+    button x=48.03% y=1.99% w=3.78% h=6.84% bind="${browse}" text="${word}" font=tiny color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    fader x=42.68% y=88.60% w=14.49% h=9.69% bind="mixer.crossfader" orientation=horizontal mode=hardware color=text 
+    knob x=36.14% y=14.39% w=3.94% h=7.12% bind="mixer.sampler.level" mode=hardware color=text
+    label x=34.65% y=11.97% w=6.93% h=2.56% text="@mixer.sampler" font=print color=text text_align=center 
+    knob x=36.14% y=28.92% w=3.94% h=7.12% bind="mixer.mic.level" mode=hardware color=text
+    label x=34.65% y=26.50% w=6.93% h=2.56% text="@skin.mic" font=print color=text text_align=center 
+    label x=34.96% y=46.01% w=6.30% h=2.56% text="@mixer.mic" font=print color=text text_align=center 
+    button x=36.69% y=48.43% w=2.83% h=5.13% bind="mixer.mic.on" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    knob x=36.14% y=57.41% w=3.94% h=7.12% bind="mixer.headphone.mix" mode=hardware color=text
+    label x=34.65% y=54.99% w=6.93% h=2.56% text="@mixer.headphone_mix" font=print color=text text_align=center 
+    knob x=36.14% y=67.95% w=3.94% h=7.12% bind="mixer.headphone.volume" mode=hardware color=text
+    label x=34.65% y=65.53% w=6.93% h=2.56% text="@mixer.headphones" font=print color=text text_align=center 
+    button x=36.54% y=80.63% w=3.15% h=5.70% bind="app.rec" text="@skin.rec" font=tiny color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=bad color=bg border=bad }
+    }
+    knob x=59.61% y=10.54% w=4.41% h=7.98% bind="mixer.master.volume" mode=hardware color=text
+    label x=58.35% y=8.12% w=6.93% h=2.56% text="@mixer.master" font=print color=text text_align=center 
+    button x=59.76% y=21.79% w=4.09% h=3.13% bind="mixer.mic.talkover" text="@mixer.talkover" font=print color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    label x=58.19% y=33.19% w=7.24% h=2.56% text="@skin.fx" font=small color=text text_align=center 
+    button x=58.35% y=38.60% w=6.93% h=4.27% bind="mixer.master.fx[1].select" mode=hardware font=print color=text bg=key border=ring border_w=1 radius=2 {
+      state pressed { bg=press }
+    }
+    label x=58.19% y=49.72% w=7.24% h=2.56% text="@skin.pads" font=print color=text text_align=center 
+    button x=59.45% y=52.85% w=4.72% h=3.13% bind="app.pads" mode=hardware text="@skin.edit" font=print color=text bg=key border=ring border_w=1 radius=2 {
+      state on { bg=led color=bg }
+    }
+    knob x=59.61% y=66.38% w=4.41% h=7.98% bind="mixer.master.fx[1].wet" mode=hardware color=text
+    label x=58.35% y=63.96% w=6.93% h=2.56% text="@skin.depth" font=print color=text text_align=center 
+    label x=58.66% y=78.21% w=6.30% h=2.56% text="@skin.onoff" font=print color=text text_align=center 
+    button x=60.08% y=80.34% w=3.46% h=6.27% bind="mixer.master.fx[1].on" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    // ---- deck 2
+    label x=66.46% y=4.42% w=7.24% h=2.56% text="@skin.in" font=print color=text text_align=center 
+    label x=71.65% y=4.42% w=7.24% h=2.56% text="@skin.out" font=print color=text text_align=center 
+    label x=76.93% y=4.42% w=7.24% h=2.56% text="@skin.beat4" font=print color=text text_align=center 
+    label x=84.41% y=4.42% w=7.24% h=2.56% text="@skin.size" font=print color=text text_align=center 
+    label x=91.57% y=4.42% w=7.24% h=2.56% text="@deck.sync" font=print color=text text_align=center 
+    button x=68.43% y=6.98% w=3.31% h=5.98% bind="deck[2].loop.in" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=73.62% y=6.98% w=3.31% h=5.98% bind="deck[2].loop.out" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=79.21% y=7.55% w=2.68% h=4.84% bind="deck[2].loop.beat4" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=84.72% y=7.83% w=2.36% h=4.27% bind="deck[2].loop.half" text="@skin.half" font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=88.98% y=7.83% w=2.36% h=4.27% bind="deck[2].loop.double" text="@skin.double" font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=93.46% y=6.84% w=3.46% h=6.27% bind="deck[2].sync" text=" " font=print color=text bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    jog x=67.95% y=14.39% w=29.45% h=53.28% bind="deck[2].jog" mode=hardware color=led
+    label x=67.72% y=63.96% w=4.72% h=2.56% text="@skin.shift" font=print color=text text_align=center 
+    button x=68.90% y=66.38% w=2.36% h=3.42% bind="app.shift" bg=key border=ring border_w=1 radius=2 {
+      state on { bg=led border=led }
+    }
+    button x=67.24% y=73.65% w=5.51% h=9.97% bind="deck[2].cue" text="@deck.cue" font=small color=led bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg border=led }
+    }
+    button x=67.24% y=84.47% w=5.51% h=9.97% bind="deck[2].play" text="@deck.play" text_on="@deck.pause" font=small color=good bg=key border=ring border_w=1.5 radius=60 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=good color=bg border=good }
+    }
+    button x=73.78% y=72.93% w=4.09% h=2.85% bind="deck[2].pads.mode.hotcue" text="@skin.hotcue" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=78.35% y=72.93% w=4.09% h=2.85% bind="deck[2].pads.mode.padfx1" text="@skin.padfx" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=82.91% y=72.93% w=4.09% h=2.85% bind="deck[2].pads.mode.beatjump" text="@skin.jump" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    button x=87.48% y=72.93% w=4.09% h=2.85% bind="deck[2].pads.mode.sampler" text="@skin.sampler" font=tiny color=led bg=key border=led border_w=1 radius=2 mode=hardware {
+      state pressed { bg=press }
+      state on { bg=led color=bg }
+    }
+    pads x=73.46% y=77.49% w=18.43% h=17.66% bind="deck[2].pads" cols=4 rows=2 mode=hardware color=led radius=4
+    fader x=92.60% y=65.81% w=5.35% h=28.49% bind="deck[2].tempo" orientation=vertical mode=hardware color=text 
+    button x=93.39% y=62.96% w=3.78% h=2.85% bind="deck[2].tempo_range" mode=hardware font=print bg=key border=ring border_w=1 radius=2
+    label x=91.81% y=94.59% w=6.93% h=2.85% bind="deck[2].tempo" font=print color=text text_align=center
+  }
+}
+
+// What the controller has no display for: title, time and waveforms of both decks.
+template screen n {
+  row gap=4 {
+    column w=230 bg=panel2 radius=3 pad=5,2 gap=0 {
+      use info n=${n} color=led
+      label bind="deck[${n}].remaining" font=small color=dim
+    }
+    waveform bind="deck[${n}].waveform" mode=zoomed color=led bg=panel2 radius=3
+  }
+}
+
+template round_cue n {
+  button bind="deck[${n}].cue" text="@deck.cue" font=small color=led bg=key border=ring border_w=2 radius=60 aspect=1 {
+    state pressed { bg=press }
+    state on { bg=led color=bg }
+  }
+}
+
+template round_play n {
+  button bind="deck[${n}].play" text="@deck.play" text_on="@deck.pause" font=small color=good bg=key border=ring border_w=2 radius=60 aspect=1 {
+    state pressed { bg=press }
+    state on { bg=good color=bg }
+  }
+}
+
+template padmodes n {
+  row h=20 gap=3 {
+    use tog bind="deck[${n}].pads.mode.hotcue" label="@skin.hotcue" on=led
+    use tog bind="deck[${n}].pads.mode.padfx1" label="@skin.padfx" on=led
+    use tog bind="deck[${n}].pads.mode.beatjump" label="@skin.jump" on=led
+  }
+}
+
+template tempo n {
+  column w=46 gap=2 {
+    button bind="deck[${n}].tempo_range" font=small bg=key border=line border_w=1 radius=r h=20
+    fader bind="deck[${n}].tempo" orientation=vertical mode=hardware color=text
+    label bind="deck[${n}].tempo" font=small color=text text_align=center h=12
+  }
+}
+
+// One deck on a phone held sideways: title, wheel and loops above, play / cue, pads and tempo below.
+template deck_phone n {
+  column bg=body radius=r pad=4 gap=3 {
+    row flex=5 gap=5 {
+      column gap=3 {
+        use info n=${n} color=led
+        use position n=${n} color=led
+        row gap=3 {
+          use tog bind="deck[${n}].loop.in" label="@skin.in" on=led
+          use tog bind="deck[${n}].loop.out" label="@skin.out" on=led
+          use tog bind="deck[${n}].sync" label="@deck.sync" on=led
+        }
+      }
+      jog bind="deck[${n}].jog" aspect=1 mode=hardware color=led
+    }
+    row flex=4 gap=4 {
+      column w=48 gap=3 {
+        use round_cue n=${n}
+        use round_play n=${n}
+      }
+      pads bind="deck[${n}].pads" cols=4 rows=2 mode=hardware color=led radius=4
+      use tempo n=${n}
+    }
+  }
+}
+
+template deck_tall n {
+  column bg=body radius=r pad=4 gap=4 {
+    row h=20 gap=4 {
+      label bind="deck[${n}].letter" w=14 font=title color=led
+      label bind="deck[${n}].title" font=ui color=text
+      label bind="deck[${n}].bpm" font=title color=text text_align=right w=48
+    }
+    use position n=${n} color=led
+    row h=30 gap=3 {
+      use tog bind="deck[${n}].loop.in" label="@skin.in" on=led
+      use tog bind="deck[${n}].loop.out" label="@skin.out" on=led
+      use tog bind="deck[${n}].loop.beat4" label="@skin.beat4" on=led
+      use tog bind="deck[${n}].sync" label="@deck.sync" on=led
+    }
+    row flex=5 align=center {
+      jog bind="deck[${n}].jog" aspect=1 mode=hardware color=led
+    }
+    use padmodes n=${n}
+    row flex=5 gap=4 {
+      pads bind="deck[${n}].pads" cols=2 rows=4 mode=hardware color=led radius=4
+      use tempo n=${n}
+    }
+    row h=72 gap=16 justify=center {
+      use round_cue n=${n}
+      use round_play n=${n}
+    }
+  }
+}
+
+template mixer_slim dummy {
+  column bg=body radius=r pad=4 gap=3 {
+    row flex=2 gap=4 {
+      knob bind="mixer.ch[1].filter" text="@mixer.filter" mode=hardware color=text font=small
+      knob bind="mixer.ch[2].filter" text="@mixer.filter" mode=hardware color=text font=small
+    }
+    row flex=5 gap=2 {
+      fader bind="mixer.ch[1].fader" orientation=vertical mode=hardware color=text
+      meter bind="mixer.ch[1].level" orientation=vertical w=6 mode=hardware color=led
+      meter bind="mixer.ch[2].level" orientation=vertical w=6 mode=hardware color=led
+      fader bind="mixer.ch[2].fader" orientation=vertical mode=hardware color=text
+    }
+    column h=42 {
+      use crossfader dummy=1
+    }
+  }
+}
+
+window main size=1133x744 min=960x600 title="@app.title" {
+  column bg=bg pad=4 gap=gap {
+    row h=32 gap=10 {
+      row flex=3 gap=3 {
+        use pagebtn page=decks label="@page.decks"
+        use pagebtn page=fx label="@page.fx"
+        use pagebtn page=library label="@page.library"
+      }
+      column flex=4 {
+        use tools dummy=1
+      }
+    }
+    column h=116 gap=3 {
+      use screen n=1
+      use screen n=2
+    }
+    row justify=center show="app.page.decks" {
+      use face browse=app.page.library word="@skin.library"
+    }
+    row justify=center show="app.page.mixer" {
+      use face browse=app.page.library word="@skin.library"
+    }
+    column gap=gap show="app.page.fx" {
+      row gap=gap {
+        use deck_fx n=1 color=led
+        use deck_fx n=2 color=led
+      }
+      row h=40 {
+        use more dummy=1
+      }
+    }
+    row gap=gap show="app.page.library" {
+      column w=240 {
+        use lists dummy=1
+      }
+      use tracks dummy=1
+    }
+  }
+}
+
+window tablet_tall size=744x1133 min=700x900 title="@app.title" {
+  column bg=bg pad=4 gap=gap {
+    row h=38 {
+      use tools dummy=1
+    }
+    column h=150 gap=3 {
+      use screen n=1
+      use screen n=2
+    }
+    column h=407 {
+      use face browse=preview.play word="@skin.hear"
+    }
+    row gap=gap {
+      column w=210 {
+        use lists dummy=1
+      }
+      use tracks_tall dummy=1
+    }
+    row h=34 {
+      use more dummy=1
+    }
+  }
+}
+
+window phone size=760x380 min=560x300 title="@app.title" {
+  column bg=bg pad=3 gap=3 {
+    row h=32 gap=10 {
+      use pages dummy=1
+      use tools dummy=1
+    }
+    column show="app.page.decks" gap=3 {
+      column h=62 {
+        use waves dummy=1
+      }
+      row gap=3 {
+        use deck_phone n=1
+        column w=112 {
+          use mixer_slim dummy=1
+        }
+        use deck_phone n=2
+      }
+    }
+    row gap=4 show="app.page.mixer" {
+      use channel_flat n=1 color=led
+      column bg=body radius=r pad=6 gap=5 {
+        meter bind="mixer.master.level" orientation=horizontal bg=panel2 h=10
+        column flex=2 {
+          use outputs dummy=1
+        }
+        use beatfx dummy=1
+        use mic dummy=1
+        use crossfader dummy=1
+      }
+      use channel_flat n=2 color=led
+    }
+    column gap=4 show="app.page.fx" {
+      row gap=4 {
+        use deck_fx n=1 color=led
+        use deck_fx n=2 color=led
+      }
+      row h=36 {
+        use more dummy=1
+      }
+    }
+    row gap=4 show="app.page.library" {
+      column w=200 {
+        use lists dummy=1
+      }
+      use tracks dummy=1
+    }
+  }
+}
+
+window phone_tall size=400x780 min=320x520 title="@app.title" {
+  column bg=bg pad=3 gap=4 {
+    row h=42 {
+      use pages dummy=1
+    }
+    row h=34 {
+      use tools dummy=1
+    }
+    column h=11% show="app.page.decks" {
+      use waves dummy=1
+    }
+    row gap=4 show="app.page.decks" {
+      use deck_tall n=1
+      use deck_tall n=2
+    }
+    column h=40 show="app.page.decks" {
+      use crossfader dummy=1
+    }
+    column gap=4 show="app.page.mixer" {
+      row gap=20 bg=body radius=r pad=8 {
+        use channel_tall n=1 color=led
+        use channel_tall n=2 color=led
+      }
+      column h=200 bg=body radius=r pad=8 gap=6 {
+        use crossfader dummy=1
+        use beatfx dummy=1
+        use mic dummy=1
+        column flex=2 {
+          use outputs dummy=1
+        }
+      }
+    }
+    column gap=4 show="app.page.fx" {
+      use deck_fx n=1 color=led
+      use deck_fx n=2 color=led
+      row h=40 {
+        use more dummy=1
+      }
+    }
+    column gap=4 show="app.page.library" {
+      column h=170 {
+        use lists dummy=1
+      }
+      use tracks_tall dummy=1
+    }
+  }
+}
