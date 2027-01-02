@@ -15,6 +15,7 @@
 #include "deckhand/gfx/draw.hpp"
 #include "deckhand/i18n/i18n.hpp"
 #include "deckhand/skin/skin.hpp"
+#include "haptics.hpp"
 
 namespace deckhand::ui {
 
@@ -71,6 +72,8 @@ class SkinHost {
   virtual double beat_age_ms(const Target&) = 0;
   // How brightly to light the widget bound to this control because it was just used (0 = not at all, 1 = fully).
   virtual float activity(const Target&) { return 0.0f; }
+  // A finger should feel this (touch screens that can vibrate).
+  virtual void felt(Haptic) {}
   // Called at the end of a frame, on top of every widget, for each control that was drawn lit (activity above zero):
   // the host may draw more there (AutoDJ's sparkles).
   virtual void control_lit(const Target&, const skin::Rect&, float /*lit*/) {}
@@ -197,14 +200,19 @@ class SkinView {
   int hot_ = -1, active_ = -1;
   float drag_y_ = 0, drag_x_ = 0;
   double drag_start_ = 0;
+  HapticSlide slide_;
+  StickySlide stick_;
   struct Grab {  // what one finger holds; the pointer's lives in the members above
     int active = -1;
     float drag_y = 0, drag_x = 0;
     double drag_start = 0;
+    HapticSlide slide;
+    StickySlide stick;
     bool down = false;
   };
   std::array<Grab, kExtraFingers> extra_{};
   void swap_grab(Grab& g);
+  static double rest_of(const Target& t);  // where the control rests, in the drag's 0..1
   double last_now_ = 0;
 };
 

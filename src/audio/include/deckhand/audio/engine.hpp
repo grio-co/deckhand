@@ -672,6 +672,9 @@ class IEngine {
   virtual bool start(const OutputConfig& config, std::string& error) = 0;
   virtual void stop() = 0;
   virtual bool running() const = 0;
+  // The output counts as running but has stopped asking for sound: iOS stops it while the app is off the screen and the
+  // audio library says nothing. Nothing moves on the decks until start() opens it again.
+  virtual bool stalled() const { return false; }
   virtual std::string device_name() const = 0;
   virtual int output_channels() const = 0;
   virtual std::uint32_t sample_rate() const = 0;
@@ -819,6 +822,7 @@ class Engine final : public IEngine {
   bool start(const OutputConfig& config, std::string& error) override;
   void stop() override;
   bool running() const override;
+  bool stalled() const override;
   std::string device_name() const override;
   int output_channels() const override;
   std::uint32_t sample_rate() const override;
@@ -872,6 +876,7 @@ class Engine final : public IEngine {
   // Tests: busy-wait `us` microseconds inside every `every`-th device callback (0 = off), to provoke late callbacks
   // and dropouts on purpose. Never set in the application.
   void test_slow_callbacks(std::uint32_t us, std::uint32_t every);
+  void test_stall_output();  // tests only: the output stops asking for sound and nobody is told
   void test_drop_output();  // tests only: the output device stops as an unplugged one does
 
   // ---- engine clock and sample-accurate scheduling ----

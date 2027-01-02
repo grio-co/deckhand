@@ -43,6 +43,7 @@ bool App::ui_button(const Rect& r, const std::string& label, bool lit, Color lit
   dl_.rrect_outline(r.x, r.y, r.w, r.h, 4, lit ? fill : th.line, 1);
   const std::string t = skin_->fit(label, 12, 1, r.w - 10);
   dl_.text(r.x + r.w / 2, r.y + (r.h - dl_.text_height(t, 12, 1)) / 2, t, 12, lit ? th.bg : th.text, Align::Center, r.w - 6, 1);
+  if (ov_.pressed && hover) felt(Haptic::Tap);
   return ov_.pressed && hover;
 }
 
@@ -54,7 +55,9 @@ bool App::ui_toggle(const Rect& r, const std::string& label, bool on) {
   dl_.circle(pill.x + (on ? 22.0f : 8.0f), pill.y + 8, 6, on ? th.bg : th.dim);
   const std::string t = skin_->fit(label, 12, 0, r.w - 40);
   dl_.text(r.x + 40, r.y + (r.h - dl_.text_height(t, 12, 0)) / 2, t, 12, th.text, Align::Left, r.w - 40);
-  return ov_.pressed && r.contains(ov_.x, ov_.y);
+  const bool hit = ov_.pressed && r.contains(ov_.x, ov_.y);
+  if (hit) felt(Haptic::Tap);
+  return hit;
 }
 
 void App::ui_field(const Rect& r, Field& f, const std::string& hint) {

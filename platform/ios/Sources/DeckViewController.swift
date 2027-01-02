@@ -89,6 +89,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
     private var deck: DeckView { view as! DeckView }
     private let audio = AudioSessionManager()
     private let files = FileAccess()
+    private let haptics = Haptics()
     private var touchIDs: [UITouch: UInt32] = [:]
     private var secondary = Set<UITouch>()  // secondary clicks: not pointers
     private var lastSize = CGSize.zero, lastInsets = UIEdgeInsets.zero
@@ -105,6 +106,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         guard let r = Renderer(view: deck) else { fatalError("Metal unavailable") }
         renderer = r
         deck.delegate = self
+        stayAwake()
         // Audio session first: the core opens its output as soon as it is created.
         audio.start()
         // And the saved file access: the core reloads the decks of the last run at once, also from outside our folder.
@@ -158,7 +160,10 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
     }
     /// The system ends an app in the background without calling `applicationWillTerminate`; the core saves the decks
     /// and counts as closed properly while it is there with nothing playing.
-    static func background(_ on: Bool) { current?.core?.setBackground(on) }
+    static func background(_ on: Bool) {
+        current?.core?.setBackground(on)
+        if !on { current?.audio.resume() }
+    }
     private static var pending: [UIOpenURLContext] = []
 
     static func open(_ contexts: Set<UIOpenURLContext>) {
@@ -192,6 +197,12 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         }
     }
 
+    /// The screen neither dims nor locks while DeckHand is on it, playing or not. iOS ignores this for an app in the
+    /// background, so the phone sleeps as usual after leaving.
+    private func stayAwake() {
+        if !UIApplication.shared.isIdleTimerDisabled { UIApplication.shared.isIdleTimerDisabled = true }
+    }
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
@@ -202,9 +213,9 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
             core.setDisplay(size: size, scale: view.contentScaleFactor, insets: insets)
         }
         guard let f = core.frame(dt: 1.0 / 60) else { return }
+        haptics.play(core.takeHaptic())
         renderer.draw(frame: f.pointee, in: deck)
-        // No auto-lock while a deck plays: a set must not go dark because nobody is touching the screen.
-        if UIApplication.shared.isIdleTimerDisabled != core.keepAwake { UIApplication.shared.isIdleTimerDisabled = core.keepAwake }
+        stayAwake()  // checked each frame: a system sheet shown over the app may have switched it back
         if f.pointee.wants_text_input != deck.isFirstResponder {
             _ = f.pointee.wants_text_input ? deck.becomeFirstResponder() : deck.resignFirstResponder()
         }
@@ -212,6 +223,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
 
     // MARK: touch -> pointer events (pixels)
     private func send(_ touches: Set<UITouch>, _ kind: dh_ptr_kind) {
+        if kind == DH_PTR_DOWN { haptics.prepare() }
         let s = deck.contentScaleFactor
         for t in touches {
             var id = touchIDs[t]
