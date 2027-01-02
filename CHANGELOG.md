@@ -214,6 +214,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- `test_video_decoder` sometimes crashed on macOS (SIGTRAP) on a busy machine while writing its test movie; the writer
+  now allocates its own pixel buffers instead of sharing the video encoder's pool.
 - Beat grid on steady-tempo tracks: in breakdowns and syncopated parts the detector moved onto off-beat hits (up to
   half a beat away) and read that as tempo changes, so one track could come out as a dozen sections at made-up tempos
   and the grid on the deck waveform did not sit on the beats. When one tempo holds from start to end, the whole track

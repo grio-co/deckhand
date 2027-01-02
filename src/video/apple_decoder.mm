@@ -373,13 +373,12 @@ bool write_movie(const std::string& path, int width, int height, int frames, dou
     AVAssetWriterInput* in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:vs];
     in.expectsMediaDataInRealTime = NO;
     in.transform = transform;
-    AVAssetWriterInputPixelBufferAdaptor* ad = [AVAssetWriterInputPixelBufferAdaptor
-        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
-                                   sourcePixelBufferAttributes:@{
-                                     (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                                     (id)kCVPixelBufferWidthKey : @(width),
-                                     (id)kCVPixelBufferHeightKey : @(height)
-                                   }];
+    // No source attributes, so no pixel buffer pool: each frame below is its own buffer. Taking them from the adaptor's
+    // pool crashed now and then inside CVPixelBufferPoolCreatePixelBuffer (SIGTRAP or SIGSEGV), always while
+    // VideoToolbox's conversion queue was busy allocating too.
+    AVAssetWriterInputPixelBufferAdaptor* ad =
+        [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
+                                                                        sourcePixelBufferAttributes:nil];
     if (![w canAddInput:in]) {
       if (error) *error = "cannot add video input";
       return false;
@@ -401,7 +400,7 @@ bool write_movie(const std::string& path, int width, int height, int frames, dou
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
       CVPixelBufferRef pb = nullptr;
-      if (CVPixelBufferPoolCreatePixelBuffer(nullptr, ad.pixelBufferPool, &pb) != kCVReturnSuccess || !pb) {
+      if (CVPixelBufferCreate(nullptr, width, height, kCVPixelFormatType_32BGRA, nullptr, &pb) != kCVReturnSuccess || !pb) {
         if (error) *error = "no pixel buffer";
         [w cancelWriting];
         return false;
