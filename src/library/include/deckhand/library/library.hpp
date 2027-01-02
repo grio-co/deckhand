@@ -411,6 +411,7 @@ class Library {
   Db& db() { return db_; }
 
   std::int64_t track_count();
+  std::vector<std::int64_t> dynamic_tempo_ids();  // tracks whose beat grid has more than one tempo section
   std::vector<PlaylistNode> playlists();
   // playlist_id 0 = whole collection. search matches title / artist / album.
   std::vector<TrackRow> tracks(std::int64_t playlist_id, const std::string& search,

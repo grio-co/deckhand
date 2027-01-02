@@ -950,6 +950,262 @@ void detect_downbeats(BeatGrid& g, const Onset& od, const Chroma& ch) {
 
 constexpr std::size_t kMaxFluidSections = 64;
 
+// ---------------------------------------------------------------- one steady tempo
+
+struct Hit {
+  double t, w;  // seconds, strength
+};
+
+// The stronger local maxima of an onset curve, placed between hops.
+std::vector<Hit> strong_hits(const std::vector<float>& x, double hop_s) {
+  std::vector<Hit> hits;
+  for (std::size_t i = 2; i + 2 < x.size(); ++i) {
+    if (!(x[i] > 0) || x[i] < x[i - 1] || x[i] < x[i - 2] || x[i] < x[i + 1] || x[i] < x[i + 2]) continue;
+    const double den = double(x[i - 1]) - 2.0 * x[i] + x[i + 1];
+    const double d = den < 0 ? std::clamp(0.5 * (double(x[i - 1]) - x[i + 1]) / den, -0.5, 0.5) : 0.0;
+    hits.push_back({(double(i) + d) * hop_s, x[i]});
+  }
+  if (hits.empty()) return hits;
+  std::vector<double> w;
+  for (const Hit& h : hits) w.push_back(h.w);
+  const auto at = w.begin() + static_cast<std::ptrdiff_t>((w.size() - 1) * 97 / 100);
+  std::nth_element(w.begin(), at, w.end());
+  const double thr = 0.5 * *at;
+  hits.erase(std::remove_if(hits.begin(), hits.end(), [thr](const Hit& h) { return h.w <= thr; }), hits.end());
+  return hits;
+}
+
+// Do these hits keep a half-beat lattice of their own, at a tempo near but not at `bpm`?
+bool other_tempo(const Hit* from, const Hit* to, double bpm) {
+  double best = 0, found = bpm, weight = 0;
+  for (const Hit* h = from; h != to; ++h) weight += h->w;
+  for (int i = -400; i <= 400; ++i) {  // 20 % either way: past any real change, short of the 4/3 of a syncopation
+    const double b = bpm * (1.0 + i * 5e-4), half = 30.0 / b;
+    double re = 0, im = 0;
+    for (const Hit* h = from; h != to; ++h) {
+      const double a = 2.0 * kPi * std::fmod(h->t, half) / half;
+      re += h->w * std::cos(a);
+      im += h->w * std::sin(a);
+    }
+    if (re * re + im * im > best) {
+      best = re * re + im * im;
+      found = b;
+    }
+  }
+  return best >= 0.36 * weight * weight && std::fabs(found / bpm - 1.0) > 0.004;
+}
+
+// How well one unchanging half-beat lattice holds these hits from start to end, judged in 16-beat blocks. A block whose
+// hits agree among themselves either agrees with the lattice or does not; blocks without a clear pattern say nothing.
+// Against the lattice counts only what lasts two blocks: the same pair keeping another tempo, or both off the lattice.
+// A single odd block, or a syncopated bar, is not a change of tempo.
+struct LatticeFit {
+  double bpm = 0;
+  std::size_t agree = 0, off = 0;  // blocks the lattice fits, and blocks that show it does not
+  double share() const { return agree + off < 4 ? 0.0 : double(off) / double(agree + off); }  // too little to tell: 0
+};
+
+LatticeFit lattice_fit(const std::vector<Hit>& hits, const std::array<double, 2>& hints) {
+  LatticeFit fit;
+  if (hits.size() < 32) return fit;
+  const auto sum = [](const Hit* from, const Hit* to, double period, double& re, double& im, double& weight) {
+    re = im = weight = 0;
+    for (const Hit* h = from; h != to; ++h) {
+      const double a = 2.0 * kPi * std::fmod(h->t, period) / period;
+      re += h->w * std::cos(a);
+      im += h->w * std::sin(a);
+      weight += h->w;
+    }
+  };
+  const Hit* first = hits.data();
+  const Hit* last = first + hits.size();
+  double best = -1, re = 0, im = 0, weight = 0;
+  for (const double hint : hints)
+    for (int i = -800; i <= 800; ++i) {
+      const double b = hint * (1.0 + i * 1e-5);
+      sum(first, last, 30.0 / b, re, im, weight);
+      const double m = re * re + im * im;
+      if (m > best) {
+        best = m;
+        fit.bpm = b;
+      }
+    }
+  const double half = 30.0 / fit.bpm;
+  sum(first, last, half, re, im, weight);
+  const double ph = std::atan2(im, re);
+  const double block = 32.0 * half;
+  std::vector<int> verdict;  // per block: 1 agrees, -1 disagrees, 0 says nothing
+  for (const Hit* h = first; h != last;) {
+    const std::size_t k = static_cast<std::size_t>(h->t / block);
+    const Hit* e = h;
+    while (e != last && static_cast<std::size_t>(e->t / block) == k) ++e;
+    verdict.resize(k + 1, 0);
+    double br = 0, bi = 0, bw = 0;
+    sum(h, e, half, br, bi, bw);
+    if (e - h >= 8 && br * br + bi * bi >= 0.36 * bw * bw) {
+      const double off = std::remainder(std::atan2(bi, br) - ph, 2.0 * kPi) / (2.0 * kPi) * half;
+      verdict[k] = std::fabs(off) < 0.020 ? 1 : -1;
+    }
+    h = e;
+  }
+  const auto block_start = [&](std::size_t k) {
+    return std::partition_point(first, last, [&](const Hit& h) { return static_cast<std::size_t>(h.t / block) < k; });
+  };
+  std::vector<bool> against(verdict.size(), false);
+  for (std::size_t k = static_cast<std::size_t>(first->t / block); k + 1 < verdict.size(); ++k) {
+    if (verdict[k] > 0 || verdict[k + 1] > 0) continue;
+    const Hit* a = block_start(k);
+    const Hit* b = block_start(k + 2);
+    if ((verdict[k] < 0 && verdict[k + 1] < 0) || (b - a >= 16 && other_tempo(a, b, fit.bpm))) against[k] = against[k + 1] = true;
+  }
+  for (std::size_t k = 0; k < verdict.size(); ++k) {
+    if (against[k]) ++fit.off;
+    else if (verdict[k] > 0) ++fit.agree;
+  }
+  return fit;
+}
+
+// A real half-beat edit moves the kick to the other half of the beat and leaves it there, which a half-beat lattice
+// cannot see: look for the point where the low end changes side of the beat for good (16-beat blocks).
+bool moved_half_beat(const std::vector<float>& lowflux, double hop_s, double first_s, double T) {
+  const auto near = [&](double t) {
+    const long c = std::lround(t / hop_s), n = static_cast<long>(lowflux.size());
+    double v = 0;
+    for (long q = std::max(0L, c - 2); q <= std::min(n - 1, c + 2); ++q) v = std::max(v, double(lowflux[static_cast<std::size_t>(q)]));
+    return v;
+  };
+  struct Block {
+    double on = 0, off = 0;
+  };
+  std::vector<Block> blocks;
+  const double length = static_cast<double>(lowflux.size()) * hop_s;
+  double loudest = 0;
+  for (double from = std::fmod(first_s, T); from < length; from += 16 * T) {
+    Block b;
+    for (int k = 0; k < 16 && from + k * T < length; ++k) {
+      b.on += near(from + k * T);
+      b.off += near(from + (k + 0.5) * T);
+    }
+    loudest = std::max({loudest, b.on, b.off});
+    blocks.push_back(b);
+  }
+  std::vector<int> side;  // blocks that clearly have it on one side
+  for (const Block& b : blocks) {
+    if (std::max(b.on, b.off) < 0.25 * loudest) continue;
+    if (b.on > 2 * b.off) side.push_back(1);
+    else if (b.off > 2 * b.on) side.push_back(-1);
+  }
+  if (side.size() < 4) return false;
+  // Moved and stayed: some point has one side before it and the other after it. A breakdown that plays off the beat
+  // comes back, so no point splits it that way.
+  const auto on = std::count(side.begin(), side.end(), 1);
+  long on_before = 0;
+  for (std::size_t k = 0; k < side.size(); ++k) {
+    if (k >= 2 && k + 2 <= side.size()) {
+      const double before = double(on_before) / double(k), after = double(on - on_before) / double(side.size() - k);
+      if ((before >= 0.8 && after <= 0.2) || (before <= 0.2 && after >= 0.8)) return true;
+    }
+    on_before += side[k] > 0;
+  }
+  return false;
+}
+
+// Produced music holds one tempo, while the beat-by-beat tracker wanders onto off-beats and syncopated hits in
+// breakdowns and then reads that as tempo changes. This is the best single grid for the track, and how much of the
+// track speaks against it.
+struct SteadyGrid {
+  double bpm = 0, beat_s = 0;  // the tempo and one beat time
+  double share = 0;            // of the judged blocks, those the grid fits
+  double off_share = 0;        // of the clear blocks, those that show it does not fit
+  bool fitted = false;         // some block agrees with it
+  bool sure = false;           // enough of the track agrees, and next to nothing speaks against it
+  bool half_moved = false;     // the beat changes side for good part way through: a real edit
+};
+
+// `tracked_bpm` and `section_bpm` (the tracker's average tempo and that of its longest run) say where to look,
+// `tracked` are its beat times.
+SteadyGrid steady_grid(const Prepared& prep, const Onset& od, const std::vector<float>& lowflux, const std::vector<Pt>& tracked,
+                       double tracked_bpm, double section_bpm) {
+  SteadyGrid out;
+  const std::array<double, 2> hints{tracked_bpm, section_bpm};
+  const LatticeFit full = lattice_fit(strong_hits(od.env, od.hop_s), hints), low = lattice_fit(strong_hits(lowflux, od.hop_s), hints);
+  // The one that has something to say (too few judged blocks says nothing), then the one the grid holds better.
+  const auto rank = [](const LatticeFit& f) {
+    return std::pair(f.agree + f.off >= 4, static_cast<long>(f.agree) - static_cast<long>(f.off));
+  };
+  const LatticeFit& fit = low.bpm > 0 && (full.bpm <= 0 || rank(low) > rank(full)) ? low : full;
+  double bpm = fit.bpm > 0 ? fit.bpm : tracked_bpm;
+  if (std::fabs(bpm - std::round(bpm)) < 0.012) bpm = std::round(bpm);
+  out.bpm = bpm = std::round(bpm * 100.0) / 100.0;
+  out.fitted = fit.agree > 0;
+  out.sure = fit.agree >= 6 && fit.off * 20 <= fit.agree;
+  out.off_share = fit.share();
+  out.share = fit.agree + fit.off > 0 ? double(fit.agree) / double(fit.agree + fit.off) : 0.0;
+
+  // Where in the beat: the onset curve folded over one beat. The beat is the place with a hit and the low end
+  // (the kick's body, which can follow its click) coming up right after it.
+  const double T = 60.0 / bpm;
+  const int bins = std::max(8, static_cast<int>(std::lround(T / od.hop_s)));
+  const auto fold = [&](const std::vector<float>& x) {
+    std::vector<double> sum(static_cast<std::size_t>(bins), 0.0), count(static_cast<std::size_t>(bins), 0.0);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      const int b = static_cast<int>(std::fmod(double(i) * od.hop_s, T) / T * bins) % bins;
+      sum[static_cast<std::size_t>(b)] += x[i];
+      count[static_cast<std::size_t>(b)] += 1;
+    }
+    for (std::size_t b = 0; b < sum.size(); ++b) sum[b] /= std::max(1.0, count[b]);
+    return sum;
+  };
+  const std::vector<double> env = fold(od.env), bass = fold(lowflux.empty() ? od.env : lowflux);
+  const auto at = [bins](const std::vector<double>& v, int b) { return v[static_cast<std::size_t>(((b % bins) + bins) % bins)]; };
+  const int reach = static_cast<int>(0.1 / od.hop_s);
+  int best = 0;
+  double best_score = -1;
+  for (int b = 0; b < bins; ++b) {
+    if (at(env, b) < at(env, b - 1) || at(env, b) < at(env, b + 1)) continue;
+    double body = 0;
+    for (int q = -1; q <= reach; ++q) body = std::max(body, at(bass, b + q));
+    const double score = at(env, b) + body;
+    if (score > best_score) {
+      best_score = score;
+      best = b;
+    }
+  }
+  out.half_moved = !lowflux.empty() && moved_half_beat(lowflux, od.hop_s, (best + 0.5) * T / bins, T);
+  // To the sample: the attacks at the lattice points, taken from the first difference of the signal so that the click
+  // of a hit counts and not the swell of its body. The place most of them share is the beat.
+  const double coarse = (best + 0.5) * T / bins + 0.006;  // the flux peaks before the attack (kBias below)
+  std::vector<float> sharp(prep.onset.size(), 0.f);
+  for (std::size_t i = 1; i < sharp.size(); ++i) sharp[i] = prep.onset[i] - prep.onset[i - 1];
+  std::vector<double> off;
+  for (double t = std::fmod(coarse, T); t < prep.duration_s; t += T) {
+    const double r = refine_onset(sharp, prep.onset_rate, t, 0.030);
+    if (r != t) off.push_back(r - t);
+  }
+  std::sort(off.begin(), off.end());
+  std::size_t from = 0, count = 0;  // the fullest 6 ms
+  for (std::size_t i = 0, j = 0; i < off.size(); ++i) {
+    while (off[i] - off[j] > 0.006) ++j;
+    if (i - j + 1 > count) {
+      count = i - j + 1;
+      from = j;
+    }
+  }
+  double fine = 0;
+  if (count >= 8 && count * 4 >= off.size()) {
+    fine = off[from + count / 2];
+  } else {  // no sharp attacks to speak of: the tracker's own beat times that lie on the lattice
+    std::vector<double> near;
+    for (const Pt& q : tracked) {
+      const double d = std::remainder(q.t - coarse, T);
+      if (std::fabs(d) < 0.030) near.push_back(d);
+    }
+    if (near.size() >= 8) fine = median_of(near);
+  }
+  out.beat_s = std::fmod(coarse + fine + T, T);
+  return out;
+}
+
 BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOptions& opt) {
   BeatGrid g;
   if (prep.duration_s < kMinBeatSeconds) {
@@ -1146,6 +1402,32 @@ BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOp
     g.error = "beat grid could not be fitted";
     return g;
   }
+  // One grid for the whole track, or the tracker's runs: the chosen mode, or how much of the track speaks against one.
+  SteadyGrid steady;
+  bool one_tempo = false;
+  if (opt.tempo_mode != TempoMode::Dynamic) {
+    const Section* longest_run = &secs.front();
+    double longest_beats = 0;
+    for (std::size_t i = 0; i < secs.size(); ++i) {
+      const double beats = i + 1 < secs.size() ? secs[i + 1].k0 - secs[i].k0 : pts.back().k - secs[i].k0;
+      if (beats > longest_beats) {
+        longest_beats = beats;
+        longest_run = &secs[i];
+      }
+    }
+    steady = steady_grid(prep, od, lowflux, pts, 60.0 / M, longest_run->bpm);
+    g.off_share = steady.off_share;
+    const bool changes = opt.tempo_mode == TempoMode::Automatic && (steady.half_moved || steady.off_share > opt.dynamic_share);
+    // A single run that no block of the lattice agrees with is better fitted by the tracker than by the lattice.
+    one_tempo = !changes && (secs.size() > 1 || (steady.fitted && std::fabs(secs.front().bpm - steady.bpm) >= 0.005));
+  }
+  if (one_tempo) {
+    Section s;
+    s.bpm = steady.bpm;
+    s.T = 60.0 / steady.bpm;
+    s.a = steady.beat_s;
+    secs.assign(1, s);
+  }
   // Fluid grids: hand each junction over at the beat where the neighbouring lines fit the raw detections best
   // (a single dropped or added half-beat looks like a stray detection and would otherwise be left on the wrong line).
   if (fluid && secs.size() > 1) {
@@ -1227,7 +1509,9 @@ BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOp
   }
   const double frac = tot > 0 ? inl / tot : 0;
   const double rms = inl > 0 ? rms_acc / inl : 0.03;
-  g.confidence = clamp01(frac * (1.0 - rms / 0.03));
+  // One tempo the track clearly holds: the tracked runs no longer describe the grid; the blocks that show it do. A
+  // grid taken only because nothing speaks for a second tempo keeps the tracker's own, honest, confidence.
+  g.confidence = one_tempo && steady.sure ? 0.5 + 0.5 * steady.share : clamp01(frac * (1.0 - rms / 0.03));
   {
     double lo_bpm = 1e9, hi_bpm = 0;
     for (const Section& sc : secs) {
@@ -1236,7 +1520,7 @@ BeatGrid beats_from(const Prepared& prep, const Chroma& chroma, const AnalysisOp
     }
     g.steady = hi_bpm - lo_bpm <= 0.5;
     const double rel = g.bpm > 0 ? (hi_bpm - lo_bpm) / g.bpm : 0;
-    g.stability = clamp01(1.0 - rel / 0.1) * (1.0 - 0.5 * clamp01(rms / 0.012));
+    g.stability = clamp01(1.0 - rel / 0.1) * (one_tempo ? 1.0 : 1.0 - 0.5 * clamp01(rms / 0.012));
   }
   g.ok = true;
   return g;

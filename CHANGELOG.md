@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Beat grid tempo: Steady, Automatic (the default) or Dynamic, in Settings and per track from the right-click menu.
+  Automatic gives one grid unless more of the track than a chosen percentage (15 %) clearly leaves one tempo. Tracks
+  with more than one tempo are marked "~" in the list and collected under "Dynamic tempo" below the Collection.
+- "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
+  playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
+  playing deck. Cues, keys and loudness stay.
 - On the Mac a Control-click opens the same menu as a right-click, in DeckHand's own window and inside Rig.
 - DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
   deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
@@ -21,6 +27,7 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
 
 ### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
   memory sticks and cards, and discs do.
 - Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
@@ -42,6 +49,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
   44.1 kHz).
 - The computer and its screen no longer idle-sleep while a deck is playing (macOS and Windows).
+- "Analyse again": quitting during a run dropped the waiting tracks without a word, and the last status line did not add
+  up to what had been asked for. That line now counts every track, with those not analysed (quit, stopped, or gone from
+  the library). A track that was being analysed for the first time when the run was asked for is analysed again too.
 - USB export: an export writes the stick's library anew, which silently dropped playlists that were on it and not in the
   selection. The check before exporting now names them, and says when the library there cannot be read or when a
   OneLibrary from another program is on the stick. (The API and command line export as before.)
@@ -52,6 +62,8 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
   pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
   the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
@@ -202,6 +214,13 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   ringed while held. Jog movement is left out (the platter already turns).
 
 ### Fixed
+- Beat grid on steady-tempo tracks: in breakdowns and syncopated parts the detector moved onto off-beat hits (up to
+  half a beat away) and read that as tempo changes, so one track could come out as a dozen sections at made-up tempos
+  and the grid on the deck waveform did not sit on the beats. When one tempo holds from start to end, the whole track
+  now gets one grid at that tempo, placed on the attack of the beats. Drifting tempo, tempo changes and half-beat
+  edits are followed as before. A long intro or breakdown with no clear beat, or a breakdown that plays off the beat,
+  no longer splits the grid, and a tempo change late in a track is no longer carried over by the first tempo. Tracks analysed earlier keep their stored grid: load the track on a deck, right-click
+  its waveform and choose "Analyse again" (the grid must not be locked).
 - The popped-out library window squashed its toolbar buttons to unreadable stubs; it now opens wide enough for them.
 - The effect chain window sent a failing "move effect" request every frame, filling the log and the status line.
 - The Export USB menu opened past the right edge of the window, and listed volumes that cannot be written to.

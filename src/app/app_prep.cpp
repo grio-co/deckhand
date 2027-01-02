@@ -645,38 +645,49 @@ void App::reanalyse(Library& lib, int deck, std::int64_t track_id) {
     set_status(T("grid.locked_note"));
     return;
   }
-  const TrackAnalysis an = analyse_track(*audio);
-  EditScope analysis_scope("analysis");  // the BPM stored below is DeckHand's own result
-  if (an.has_audible) lib.set_analysis_cues(track_id, an.suggested_cue_ms, an.first_audible_ms);
-  if (an.has_phrases) {
-    lib.set_phrases(track_id, an.phrases);
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    if (decks_[deck].row.id == track_id) decks_[deck].phrases = an.phrases;
-  }
+  const TrackAnalysis an = analyse_track(*audio, analysis_options(lib, track_id));
+  const AnalysisState st = store_analysis(lib, track_id, an, false, true);
   if (!an.has_grid) {
+    show_stored_grid(lib, deck, track_id);  // the phrases may be new
     set_status(T("grid.no_result"));
     return;
   }
-  const double sr = audio->sample_rate;
+  if (!st.grid_written) {  // locked while it was analysed
+    set_status(T("grid.locked_note"));
+    return;
+  }
+  show_stored_grid(lib, deck, track_id);
+  set_status(T("grid.reanalysed", {{"bpm", an.bpm}}));
+}
+
+void App::show_stored_grid(Library& lib, int deck, std::int64_t track_id) {
+  double sr = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    const DeckInfo& d = decks_[deck];
+    if (!d.audio || d.row.id != track_id || d.loading) return;
+    sr = d.audio->sample_rate;
+  }
+  const auto row = lib.track(track_id);
+  if (!row) return;
   gridedit::Grid g;
-  for (const BeatSection& b : an.grid) g.push_back({b.first_beat_ms / 1000.0 * sr, b.bpm, b.bar_beat});
+  for (const BeatSection& b : lib.beatgrid(track_id)) g.push_back({b.first_beat_ms / 1000.0 * sr, b.bpm, b.bar_beat});
   g = gridedit::normalise(g, sr);
+  const auto phrases = lib.phrases(track_id);
   std::vector<MemCue> mem;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     DeckInfo& d = decks_[deck];
     if (d.row.id != track_id) return;
+    if (phrases) d.phrases = *phrases;
     grid_undo_[deck].push_back(grid_of(d.grid));
     if (grid_undo_[deck].size() > kUndoDepth) grid_undo_[deck].erase(grid_undo_[deck].begin());
     d.grid = g;
-    d.row.bpm = an.bpm;
+    d.row.bpm = row->bpm;
     mem = d.mem;
   }
-  lib.replace_beatgrid(track_id, an.grid);
-  lib.set_bpm(track_id, an.bpm);
-  send_meta(deck, track_id, g, mem, an.bpm);
+  send_meta(deck, track_id, g, mem, row->bpm);
   rows_dirty_ = true;
-  set_status(T("grid.reanalysed", {{"bpm", an.bpm}}));
 }
 
 std::string App::api_deck_prep_json(int deck) {
