@@ -335,6 +335,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void context_click(float x, float y);
   void hover(float x, float y);  // a trackpad pointer on a touch device
   bool keep_awake() const { return keep_awake_; }  // a deck is playing
+  void set_background(bool on);  // the shell's window left the screen or came back (capi.h)
   // The host's menu in place of the top row of buttons (capi.h).
   void set_host_menu(bool shown) { host_menu_ = shown; }
   std::uint32_t host_menu(dh_menu_entry* out, std::uint32_t cap);
@@ -1116,6 +1117,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::vector<session_record::Deck> recorded_decks_;  // control thread: what session.decks says
   double recorded_at_ = 0;                            // control thread: when it was written
   bool restore_decks_ = true;                         // setting session.restore_decks
+  std::mutex session_mutex_;                          // the record and its marker, written by the control thread and the shell's
+  bool background_ = false, resting_ = false;         // off the screen; and counted as closed meanwhile (session_mutex_)
+  void session_presence(bool playing);                // session_mutex_ held
   power::SleepGuard sleep_guard_;  // held while a deck plays (control thread)
   bool keep_awake_ = false;        // the same answer, for a shell that has to do it itself (iOS)
   std::unique_ptr<StemService> stems_;  // before api_: the bridge is destroyed first

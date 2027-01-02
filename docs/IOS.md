@@ -31,6 +31,12 @@ The Xcode project is generated from `platform/ios/project.yml` (needs `brew inst
   being entered again meanwhile). Folders picked this way are the export targets, so a USB stick is picked once through
   "Other folder...". Documents shows in Files (`UIFileSharingEnabled`); "Open in DeckHand" and audio drag and drop are
   supported. Background audio via `UIBackgroundModes: audio`.
+- Closing: iOS ends an app in the background without calling `applicationWillTerminate` (memory pressure, an update, a
+  reinstall from Xcode), so the core's "closed properly" marker (`session.running`) would stay and the next start would
+  report a crash. The scene delegate tells the core when the window leaves the screen and comes back
+  (`dh_app_set_background`): while it is off the screen and no deck plays, the decks are saved and the marker is off; it
+  is back as soon as a deck plays or the window returns. A process ended on screen, or while playing, still counts as
+  not closed properly.
 - `CoreBridge.swift` is the only file touching the C API.
 
 ## Differs from macOS

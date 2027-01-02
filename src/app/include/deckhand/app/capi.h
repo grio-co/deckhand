@@ -147,6 +147,10 @@ void    dh_app_hover(dh_app* app, float x_px, float y_px);
 /* True while a deck plays, as of the last frame. A shell on a system where the core cannot hold off idle sleep itself
    (iOS) does it with this. */
 bool    dh_app_keep_awake(const dh_app* app);
+/* The app's window left the screen (true) or came back (false). A phone or tablet may end a process that is in the
+   background without telling it: while it is there and no deck plays, the core keeps the decks saved and counts as
+   closed properly, so the next start does not report a crash. */
+void    dh_app_set_background(dh_app* app, bool background);
 void    dh_app_scroll(dh_app* app, float x_px, float y_px, float dx_px, float dy_px);
 /* Trackpad pinch: the change in magnification since the last call (> 0 spreads). Zooms the waveform under the
    pointer. Shells whose system reports a pinch as Ctrl + wheel need not call it. */

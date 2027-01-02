@@ -155,6 +155,9 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         c.deck.delegate = nil
         c.core = nil
     }
+    /// The system ends an app in the background without calling `applicationWillTerminate`; the core saves the decks
+    /// and counts as closed properly while it is there with nothing playing.
+    static func background(_ on: Bool) { current?.core?.setBackground(on) }
     private static var pending: [UIOpenURLContext] = []
 
     static func open(_ contexts: Set<UIOpenURLContext>) {

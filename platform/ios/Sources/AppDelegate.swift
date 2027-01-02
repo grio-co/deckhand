@@ -33,6 +33,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         DeckViewController.open(contexts)
     }
+    func sceneDidEnterBackground(_ scene: UIScene) { if window != nil { DeckViewController.background(true) } }
+    func sceneWillEnterForeground(_ scene: UIScene) { if window != nil { DeckViewController.background(false) } }
 }
 
 /// A connected external display: only ever shows the video output.
