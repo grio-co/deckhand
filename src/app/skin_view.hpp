@@ -159,6 +159,8 @@ class SkinView {
   void draw_widget(int i, SkinHost& host, const Input& in, double now_s, double dt_ms, bool hidden);
   void draw_knob(const skin::ResolvedWidget& w, const Target& t, const skin::Style& st, const skin::Rect& r, double v, bool bipolar,
                  const std::string& label);
+  void draw_hardware_fader(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double n);
+  void draw_hardware_knob(const skin::Style& st, float cx, float cy, float rad, double n);
   void draw_fader(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double n, bool bipolar);
   void draw_meter(const skin::ResolvedWidget& w, const skin::Style& st, const skin::Rect& r, double level);
   void handle_drag(SkinHost& host, const Input& in);

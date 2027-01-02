@@ -217,6 +217,7 @@ constexpr Color kHot[kHotCues] = {rgba(255, 92, 92),  rgba(255, 160, 60), rgba(2
 
 struct SkinEntry {
   std::string name, path;  // name = file or folder stem
+  bool phone = false;      // has a layout for a phone
 };
 
 // What the settings panel shows about library sync. Written by the loader thread (it owns the SyncEngine's
@@ -799,6 +800,7 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   void scan_skins();
   bool use_skin(const std::string& name, bool persist);
   void cycle_skin();
+  bool skin_fits(const SkinEntry& e) const;
   void cycle_language();
   void toggle_layout();
   void do_action(const ui::Target& t);
@@ -808,7 +810,9 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
                          const ui::Theme& th);
   void draw_wave(int di, const Rect& r, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th, bool zoomed);
   void draw_overview(int di, const Rect& r, const DeckView& v, const DeckInfo& info, Color base, const ui::Theme& th);
-  void draw_jog(int di, const Rect& r, const DeckView& v, Color base, const skin::Style& st);
+  void draw_jog(int di, const Rect& r, const DeckView& v, Color base, const skin::Style& st, bool hardware);
+  void draw_platter(float cx, float cy, float rad, float turn, float played, bool playing, Color base);
+  static constexpr float kJogTop = 0.78f;  // the part of a wheel, from the middle, that scratches; the rim bends
   void draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Rect& r, const skin::Style& st);
   void draw_sampler_grid(const Rect& r, int cols, int rows, const ui::Input& in);
   bool import_available();
