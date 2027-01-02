@@ -348,7 +348,7 @@ std::vector<FileInfo> list_audio_files(const std::string& dir, const std::atomic
       if (it->is_directory(e2)) it.disable_recursion_pending();
     } else if (it->is_regular_file(e2) && Library::audio_file_name(name)) {
       FileInfo f;
-      if (!cloud_only(u8(it->path())) && file_info(u8(it->path()), f)) out.push_back(std::move(f));  // reading it would download it
+      if (file_info(u8(it->path()), f) && !cloud_only(f.path)) out.push_back(std::move(f));  // reading one would download it
     }
     it.increment(ec);
   }
