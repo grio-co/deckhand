@@ -757,7 +757,14 @@ void App::control_main() {
         std::lock_guard<std::mutex> lock(state_mutex_);
         explicit_pref = !audio_pref_.empty();
       }
-      if ((!explicit_pref && want != have) || !engine_->running()) start_audio();
+      bool resting;
+      {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        resting = resting_;
+      }
+      const bool stalled = !resting && engine_->stalled();  // at rest in the background the output may stay stopped
+      if (stalled) DH_LOG(Warn, "the audio output stopped by itself; opening it again");
+      if ((!explicit_pref && want != have) || !engine_->running() || stalled) start_audio();
     }
   }
 }

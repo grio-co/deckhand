@@ -33,5 +33,11 @@ final class AudioSessionManager {
         report()
     }
 
+    /// Back on the screen: iOS may have stopped the sound of an app that was silent in the background, without a word.
+    func resume() {
+        do { try s.setActive(true) } catch { NSLog("DeckHand audio session: \(error)") }
+        report()
+    }
+
     private func report() { onRouteChange?() }
 }

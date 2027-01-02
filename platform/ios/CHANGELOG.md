@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- Fixed: after DeckHand had been in the background with nothing playing, the decks could stay frozen (a jog wheel ticked but its line stood still) because iOS had stopped the sound output.
 - Haptic feedback on an iPhone: pads, buttons, faders and knobs (ticks, and a bump at the resting point and the ends) and jog wheels (ticks that get harder the faster they spin).
 - On a touch screen faders and knobs stick at their resting point until pushed past it, and jog wheels have some weight.
 - The screen neither dims nor locks while DeckHand is open, whether or not a deck plays.
