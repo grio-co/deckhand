@@ -105,6 +105,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         guard let r = Renderer(view: deck) else { fatalError("Metal unavailable") }
         renderer = r
         deck.delegate = self
+        stayAwake()
         // Audio session first: the core opens its output as soon as it is created.
         audio.start()
         // And the saved file access: the core reloads the decks of the last run at once, also from outside our folder.
@@ -192,6 +193,12 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         }
     }
 
+    /// The screen neither dims nor locks while DeckHand is on it, playing or not. iOS ignores this for an app in the
+    /// background, so the phone sleeps as usual after leaving.
+    private func stayAwake() {
+        if !UIApplication.shared.isIdleTimerDisabled { UIApplication.shared.isIdleTimerDisabled = true }
+    }
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
@@ -203,8 +210,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         }
         guard let f = core.frame(dt: 1.0 / 60) else { return }
         renderer.draw(frame: f.pointee, in: deck)
-        // No auto-lock while a deck plays: a set must not go dark because nobody is touching the screen.
-        if UIApplication.shared.isIdleTimerDisabled != core.keepAwake { UIApplication.shared.isIdleTimerDisabled = core.keepAwake }
+        stayAwake()  // checked each frame: a system sheet shown over the app may have switched it back
         if f.pointee.wants_text_input != deck.isFirstResponder {
             _ = f.pointee.wants_text_input ? deck.becomeFirstResponder() : deck.resignFirstResponder()
         }
