@@ -2012,6 +2012,8 @@ struct Engine::Impl {
     const double slew = 1.0 - std::exp(-1.0 / (0.003 * sr));
     const float amp_slew = static_cast<float>(1.0 - std::exp(-1.0 / (0.004 * sr)));
     for (int i = 0; i < n; ++i) {
+      // Follow the hand sample by sample: once a chunk overshoots, and at low rates (long chunks) never settles.
+      if (d.touching) target = std::clamp((d.scratch_target - d.pos) / (kScratchTau * a.sample_rate), -12.0, 12.0);
       d.speed += (target - d.speed) * slew;
       const float amp_target = steady ? 1.0f : static_cast<float>(std::min(1.0, std::fabs(d.speed) * 25.0));
       d.amp += (amp_target - d.amp) * amp_slew;

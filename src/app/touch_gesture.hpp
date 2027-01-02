@@ -1,8 +1,9 @@
 // Touch input (dh_config.touch) turned into the single-pointer input the UI reads, plus extra fingers for the skin's
 // controls. The first finger is the pointer. On a list (track browser, playlist tree, overlay) it is held back until it
 // is clear what it means: lifted = tap, moved up or down = scroll, moved sideways or held still = an ordinary press
-// (drag and drop); held still and then lifted, it also asks for that row's menu (a right-click). Two fingers on one list or waveform pinch to zoom and drag to scroll. Any other further finger
-// drives a knob, fader or button of its own. Desktop shells never go through this.
+// (drag and drop); held still and then lifted, it also asks for that row's menu (a right-click). Two fingers on one list
+// or waveform pinch to zoom and drag to scroll. Any other further finger drives a knob, fader, button, pad or jog wheel
+// of its own. Desktop shells never go through this.
 #pragma once
 #include <array>
 #include <cmath>
@@ -22,6 +23,7 @@ class TouchGesture {
   struct Extra {
     ui::Input in;
     std::int64_t id = -1;
+    float x = 0, y = 0;  // where the finger is; `in` starts where it landed, however far it moved before the first frame
     bool fresh = false, ended = false;
   };
 
@@ -56,8 +58,8 @@ class TouchGesture {
       if (e.id >= 0) continue;
       e = Extra{};
       e.id = id;
-      e.in.x = x;
-      e.in.y = y;
+      e.in.x = e.x = x;
+      e.in.y = e.y = y;
       e.in.clicks = clicks;
       e.fresh = true;
       return;
@@ -74,8 +76,8 @@ class TouchGesture {
     } else {
       for (Extra& e : extra_)
         if (e.id == id && !e.ended) {
-          e.in.x = x;
-          e.in.y = y;
+          e.x = x;
+          e.y = y;
         }
     }
   }
@@ -110,7 +112,11 @@ class TouchGesture {
       if (e.fresh) {
         e.fresh = false;
         e.in.down = e.in.pressed = true;
-      } else if (e.ended) {
+        continue;
+      }
+      e.in.x = e.x;
+      e.in.y = e.y;
+      if (e.ended) {
         if (e.in.down) {
           e.in.down = false;
           e.in.released = true;

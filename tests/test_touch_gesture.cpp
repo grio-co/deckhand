@@ -160,6 +160,22 @@ int main() {
     frame(g, raw, 0.08);
     CHECK(g.extra()[0].id == -1);
   }
+  {  // moves between two frames are not lost: it presses where it landed, and lifts where it was last
+    TouchGesture g;
+    Input raw;
+    g.down(1, 10, 10, 1, Area::Control, -1, 0);
+    frame(g, raw, 0);
+    g.down(2, 400, 300, 1, Area::Control, -1, 0.01);
+    g.move(2, 420, 310);
+    frame(g, raw, 0.02);
+    CHECK(g.extra()[0].in.pressed && g.extra()[0].in.x == 400 && g.extra()[0].in.y == 300);
+    frame(g, raw, 0.04);
+    CHECK(g.extra()[0].in.down && g.extra()[0].in.x == 420 && g.extra()[0].in.y == 310);
+    g.move(2, 440, 320);
+    g.up(2, 450, 330, false);
+    frame(g, raw, 0.06);
+    CHECK(g.extra()[0].in.released && g.extra()[0].in.x == 450 && g.extra()[0].in.y == 330);
+  }
   std::printf("touch gestures: ok\n");
   return 0;
 }

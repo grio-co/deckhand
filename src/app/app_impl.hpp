@@ -1400,12 +1400,17 @@ class App final : public ControlSink, public ApiHost, public ui::SkinHost {
   std::uint32_t mods_ = 0;
   int held_ = 0;        // id of the control being held with the pointer
   int drag_deck_ = -1;
-  int jog_deck_ = -1;
-  bool jog_top_ = false;
-  float jog_angle_ = 0;
-  HapticTurn jog_felt_;
-  JogWeight jog_weight_;
-  double jog_at_ = 0;  // when the wheel was last moved on
+  struct JogHold {    // one wheel under one finger, so two wheels can turn at once
+    int finger = -1;  // -1: nobody; 0: the pointer (the first finger); 1...: a further finger's slot + 1
+    bool top = false;
+    float angle = 0;
+    HapticTurn felt;
+    JogWeight weight;
+    double at = 0;    // when the wheel was last moved on
+    double settle = 0;  // the finger has gone, the platter is still on its way: until then
+  };
+  JogHold jog_[kMaxDecks];
+  ui::Input jog_input(int finger) const;
   Haptic felt_ = Haptic::None;  // the strongest since the shell last asked
   bool panel_fresh_ = false;
   double import_checked_ = 0;
