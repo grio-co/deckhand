@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- The decks of the last run come back when their tracks are outside the app's folder (iCloud Drive, other Files locations): saved file access is opened before the core starts. A track that may not be opened shows its error on the deck and is logged.
 - No false "DeckHand did not close properly last time": in the background with nothing playing, the decks are saved and the run counts as closed (`dh_app_set_background`), because iOS ends a background app without telling it.
 - The Library tools' "Open folder" shows the folder in the Files app, and "Source" opens the link in the browser.
 - Merged main (pull requests 16 and 19 to 21); links `dh_power`.

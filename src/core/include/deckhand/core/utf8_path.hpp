@@ -4,11 +4,19 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace deckhand {
 
 inline std::filesystem::path utf8_path(std::string_view utf8) {
   return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
+// True when nothing is at this path. A file that is there but may not be looked at (iOS until its folder's permission is
+// open again, a folder without rights) is not missing; std::filesystem::exists without an error code throws for it.
+inline bool path_missing(std::string_view utf8) {
+  std::error_code ec;
+  return !std::filesystem::exists(utf8_path(utf8), ec) && !ec;
 }
 
 }  // namespace deckhand

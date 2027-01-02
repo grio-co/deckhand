@@ -107,6 +107,8 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         deck.delegate = self
         // Audio session first: the core opens its output as soon as it is created.
         audio.start()
+        // And the saved file access: the core reloads the decks of the last run at once, also from outside our folder.
+        files.restoreBookmarks()
         core = CoreBridge(dataDir: FileAccess.documentsURL.path, resourceDir: Bundle.main.resourcePath ?? "")
         core.onShowBluetooth = { [weak self] in
             guard let self else { return }
@@ -129,7 +131,6 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
         view.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         audio.onRouteChange = { [weak self] in self?.core.audioRouteChanged() }
         files.presenter = self
-        files.restoreBookmarks()
         files.onFile = { [weak self] url, point in self?.core.openFile(url.path, at: point) }
         core.files = files
         view.addInteraction(UIDropInteraction(delegate: self))
