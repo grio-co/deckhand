@@ -26,7 +26,8 @@ The Xcode project is generated from `platform/ios/project.yml` (needs `brew inst
   picker in its bar). Not verified with Bluetooth hardware. Bluetooth audio latency makes it unsuitable for cueing.
 - Touch: `src/app/touch_gesture.hpp` turns fingers into the core's pointer and scroll input (swipe, hold-to-drag, pinch,
   two-finger pan, extra fingers on controls). Layouts `phone`, `phone_tall` and `tablet_tall` in the default skin.
-- `FileAccess.swift`: document picker with security-scoped bookmarks (restored at launch). "Add files" takes tracks and
+- `FileAccess.swift`: document picker with security-scoped bookmarks (restored at launch, before the core is created: it
+  reloads the decks of the last run straight away). "Add files" takes tracks and
   folders; the core's "Choose..." buttons wait for the picker in a nested run loop (`CoreBridge.modal` keeps the core from
   being entered again meanwhile). Folders picked this way are the export targets, so a USB stick is picked once through
   "Other folder...". Documents shows in Files (`UIFileSharingEnabled`); "Open in DeckHand" and audio drag and drop are

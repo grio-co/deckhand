@@ -776,6 +776,7 @@ void App::loader_main() {
     try {
       run_job(lib, j);
     } catch (const std::exception& e) {
+      DH_LOG(Warn, "a background job stopped: %s", e.what());
       set_status(T("status.error", {{"message", e.what()}}));
       std::lock_guard<std::mutex> lock(state_mutex_);
       importing_ = exporting_ = false;
@@ -1262,7 +1263,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck].loading = false;
     load_failed_[deck] = track_id;
-    decks_[deck].error = std::filesystem::exists(row->path) ? error : T("deck.file_not_found", {{"path", row->path}});
+    decks_[deck].error = path_missing(row->path) ? T("deck.file_not_found", {{"path", row->path}}) : error;
     DH_LOG(Warn, "deck %d: %s", deck + 1, decks_[deck].error.c_str());
     return;
   }

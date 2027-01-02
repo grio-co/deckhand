@@ -770,7 +770,7 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   if (!row) return fail(T("status.error", {{"message", "no such track"}}));
   std::string error;
   const std::shared_ptr<TrackAudio> audio = decode_file(row->path, error);
-  if (!audio) return fail(std::filesystem::exists(row->path) ? T("status.error", {{"message", error}}) : T("deck.file_not_found", {{"path", row->path}}));
+  if (!audio) return fail(path_missing(row->path) ? T("deck.file_not_found", {{"path", row->path}}) : T("status.error", {{"message", error}}));
   PreviewInfo info;
   info.id = track_id;
   info.title = row->artist.empty() ? row->title : row->artist + " - " + row->title;
