@@ -18,6 +18,10 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
 
 ### Fixed
+- Beat grid: half a beat dropped or added part way through a track (an edit) was found by the analysis and then lost
+  when the grid was stored, because sections at one tempo were always joined into one grid. That left part of the track
+  half a beat off. Sections are now joined only when their beats also fall on the same grid (within 30 ms), as after a
+  breakdown. Tracks analysed earlier keep their stored grid until "Analyse again".
 - Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
 - Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
 

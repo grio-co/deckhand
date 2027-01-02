@@ -32,6 +32,12 @@ constexpr int kDynamicPercentDefault = 15, kDynamicPercentMin = 5, kDynamicPerce
 AnalysisOptions analysis_options(Library& lib, std::int64_t track_id);
 std::string tempo_override_key(std::int64_t track_id);
 
+// The grid the library stores for the analyser's tempo sections (`bpm`: the track's tempo; `length_ms`: its length).
+// Sections within 0.15 BPM of the tempo whose first beats fall within kSameGridMs of the previous section's beats are
+// one grid and become a single section from the start of the track; anything else is stored as analysed.
+constexpr double kSameGridMs = 30.0;
+std::vector<BeatSection> grid_for_library(const std::vector<TempoSection>& sections, double bpm, double length_ms);
+
 TrackAnalysis analyse_track(const TrackAudio& audio, const AnalysisOptions& options = {});
 
 // Where a track starts when it is loaded, in ms: the user's own main cue, else the analysis suggestion according to the

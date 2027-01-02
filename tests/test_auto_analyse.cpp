@@ -151,6 +151,39 @@ int hot_cues(Library& lib, std::int64_t id) {
   return n;
 }
 
+// What the library stores for the analyser's sections: one grid only when they agree on tempo and on where the beats are.
+void test_grid_for_library() {
+  const double beat = 60000.0 / 140.0;
+  auto sec = [](double first_ms, double bpm, int bar) {
+    TempoSection s;
+    s.first_beat_ms = first_ms;
+    s.bpm = bpm;
+    s.bar_beat = bar;
+    return s;
+  };
+  {  // a breakdown: the beat comes back on the same grid, 10 ms late -> one grid from the start of the track
+    const auto g = grid_for_library({sec(250, 140.0, 1), sec(250 + 400 * beat + 10, 140.01, 1)}, 140.0, 300000);
+    CHECK(g.size() == 1);
+    CHECK(g.front().first_beat_ms < beat && std::fabs(g.front().bpm - 140.0) < 1e-9);  // the longer (first) one
+  }
+  {  // half a beat dropped part way through: both sections stay, each on its own beats
+    const auto g = grid_for_library({sec(250, 140.0, 1), sec(250 + 280.5 * beat, 140.0, 3)}, 140.0, 300000);
+    CHECK(g.size() == 2);
+    CHECK(std::fabs(g[0].first_beat_ms - 250) < 1e-9 && std::fabs(g[1].first_beat_ms - (250 + 280.5 * beat)) < 1e-9);
+    CHECK(g[1].bar_beat == 3);
+  }
+  {  // just inside and just outside the tolerance
+    CHECK(grid_for_library({sec(250, 140.0, 1), sec(250 + 100 * beat + kSameGridMs - 1, 140.0, 1)}, 140.0, 300000).size() == 1);
+    CHECK(grid_for_library({sec(250, 140.0, 1), sec(250 + 100 * beat - kSameGridMs - 1, 140.0, 1)}, 140.0, 300000).size() == 2);
+  }
+  {  // different tempos are never merged; one section and none pass through
+    CHECK(grid_for_library({sec(250, 126.0, 1), sec(60250, 140.0, 1)}, 140.0, 300000).size() == 2);
+    const auto one = grid_for_library({sec(1000, 140.0, 2)}, 140.0, 300000);
+    CHECK(one.size() == 1 && one.front().first_beat_ms < beat && one.front().first_beat_ms >= 0);
+    CHECK(grid_for_library({}, 140.0, 300000).empty());
+  }
+}
+
 void test_tempo_choice() {
   std::printf("  the tempo setting, and a track's own choice over it\n");
   World w("tempo");
@@ -592,6 +625,7 @@ int main() {
   test_startup_catch_up();
   test_setting_off();
   test_tempo_choice();
+  test_grid_for_library();
   test_quit_while_analysing();
   std::printf("auto analyse: ok\n");
   return 0;
