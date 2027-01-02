@@ -14,6 +14,7 @@
 
 #include "deckhand/export/export.hpp"
 #include "deckhand/export/export_check.hpp"
+#include "deckhand/export/export_preflight.hpp"
 
 namespace deckhand::usbexport {
 namespace fs = std::filesystem;
@@ -563,6 +564,80 @@ bool verify_device(const std::string& stick_path, DeviceReport& report, const Ve
     validate_export(stick_path, v, vo);
     report.files_checked = v.files_checked;
     for (const auto& i : v.issues) add(i.severity == Severity::Error, i.code, plain(i));
+    if (report.tracks == 0) add(false, "library.empty", "The library holds no tracks.");
+    report.ok = std::none_of(report.problems.begin(), report.problems.end(), [](const DeviceProblem& p) { return p.error; });
+    return report.ok;
+  } catch (const std::exception& e) {
+    add(true, "verify.failed", std::string("The check itself failed: ") + e.what());
+    report.ok = false;
+    return false;
+  }
+}
+
+bool check_stick(const std::string& stick_path, const std::string& profile_id, DeviceReport& report) {
+  report = {};
+  auto add = [&](bool err, const std::string& code, const std::string& msg) { report.problems.push_back({err, code, msg}); };
+  try {
+    const PlayerProfile* profile = find_player_profile(profile_id);
+    if (!profile) {
+      add(true, "profile.unknown", "Unknown player profile: " + profile_id);
+      return false;
+    }
+    const fs::path root = stick_path;
+    std::error_code ec;
+    if (!fs::exists(root / "PIONEER/rekordbox/export.pdb", ec)) {
+      add(true, "library.missing", "There is no exported library on this stick (PIONEER/rekordbox/export.pdb is missing).");
+      return false;
+    }
+    ReadExport db;
+    std::string err;
+    if (!read_export_index(stick_path, db, err)) {
+      add(true, "library.unreadable", "The track database cannot be read back: " + err);
+      return false;
+    }
+    report.tracks = db.tracks.size();
+    ValidationReport v;
+    validate_export(stick_path, v);
+    report.files_checked = v.files_checked;
+    for (const auto& i : v.issues) add(i.severity == Severity::Error, i.code, plain(i));
+
+    // The audio that is there, for the format check.
+    std::vector<ExportTrack> present;
+    std::map<int, std::string> stick_paths;  // track id -> path as the database spells it
+    std::set<int> playable;
+    for (const ReadTrack& t : db.tracks) {
+      stick_paths[t.track.id] = t.file_path;
+      const fs::path rel = fs::path(t.file_path).relative_path();
+      if (rel.empty() || std::find(rel.begin(), rel.end(), fs::path("..")) != rel.end()) continue;  // reported above
+      if (!fs::is_regular_file(root / rel, ec)) continue;
+      playable.insert(t.track.id);
+      ExportTrack probe;
+      probe.id = t.track.id;
+      probe.source_path = (root / rel).string();
+      present.push_back(std::move(probe));
+      if (profile->max_path_bytes && t.file_path.size() > profile->max_path_bytes)
+        add(true, "format.path.too_long", t.file_path + ": the path is too long for the player's database.");
+    }
+    PreflightOptions options;
+    options.stick_is_fat32 = false;  // the file is already on the stick
+    const PreflightReport pre = preflight_export(present, *profile, options);
+    for (const TrackPreflight& t : pre.tracks)
+      for (const PreflightIssue& i : t.issues) {
+        // These are about copying a source file to a stick, not about a file already on one.
+        if (i.id == "path.too_long" || i.id == "name.changed" || i.id == "cues.not_exported") continue;
+        add(i.verdict == Verdict::WillNotPlay, "format." + i.id, stick_paths[t.track_id] + ": " + i.message);
+      }
+
+    for (const ExportPlaylist& p : db.playlists) {
+      if (p.is_folder) continue;
+      ++report.playlists;
+      std::size_t lost = 0;
+      for (const int id : p.track_ids)
+        if (!playable.count(id)) ++lost;
+      if (lost)
+        add(true, "playlist.missing_tracks", "Playlist \"" + p.name + "\": " + std::to_string(lost) + " of " +
+                                                 std::to_string(p.track_ids.size()) + " tracks are not on the stick.");
+    }
     if (report.tracks == 0) add(false, "library.empty", "The library holds no tracks.");
     report.ok = std::none_of(report.problems.begin(), report.problems.end(), [](const DeviceProblem& p) { return p.error; });
     return report.ok;

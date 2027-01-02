@@ -29,6 +29,7 @@ namespace deckhand::video {
 namespace {
 
 constexpr int kMaxLongSide = 1280;
+constexpr int kMaxDamaged = 100;  // damaged pictures in a row before the decoder gives up
 
 std::string av_err(int e) {
   char buf[128] = {0};
@@ -120,6 +121,7 @@ class FfmpegBackend {
   }
 
   int next(FramePtr* out, std::string* err) {
+    int damaged = 0;
     for (;;) {
       int r = avcodec_receive_frame(ctx_, frame_);
       if (r == 0) {
@@ -132,6 +134,8 @@ class FfmpegBackend {
         return 1;
       }
       if (r == AVERROR_EOF) return 0;
+      // Some decoders report a damaged packet here instead of on send: skip it, up to a limit.
+      if (r == AVERROR_INVALIDDATA && ++damaged <= kMaxDamaged) continue;
       if (r != AVERROR(EAGAIN)) {
         if (err) *err = "decode error: " + av_err(r);
         return -1;

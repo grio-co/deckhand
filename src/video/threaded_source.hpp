@@ -85,6 +85,7 @@ class ThreadedVideoSource final : public FrameSource {
         jumped_ = false;
         need = needs_more(t, vel);
       }
+      if (jumped) failed_ = false;  // a damaged part must not stop the video for good: a seek tries again
       if (!need || failed_) continue;
       decode_step(t, vel, jumped);
     }

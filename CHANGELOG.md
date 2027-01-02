@@ -12,8 +12,43 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 - "Analyse again" for many tracks at once: the selected tracks, and from the list on the left a playlist, folder, smart
   playlist or the whole collection. It runs in the background, can be stopped, and skips locked grids and tracks on a
   playing deck. Cues, keys and loudness stay.
+- On the Mac a Control-click opens the same menu as a right-click, in DeckHand's own window and inside Rig.
+- DeckHand opens where it was closed: the playlist or folder shown, its sort and search, the selected track, each
+  deck's pad mode, and the tracks on the decks, paused where they stood (nothing starts playing by itself). Settings,
+  General, "Load the decks again at start" turns the decks part off (`session.restore_decks` = `0`).
 
 ### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
+- Sync: retagging a file no longer moves the track to the trash on your other devices (Ogg files excepted).
+
+### Added (experimental where noted in docs/EXPERIMENTAL.md)
+- Local crash report; library backup before a new version opens it; export waveform cache and read-back check.
+- `deckhandctl check-stick`; Serato history import; cue-on-load setting; pitch bend in controller mappings.
+- Experimental controller mappings from the makers' published MIDI lists, not tested on hardware.
+
+### Fixed
+- Stem separation no longer stalls while the Mac is busy (the worker ran at macOS background priority).
+- Windows: files on a second hard disk (D:, E: ...) no longer count as "not on this computer". Only mapped shares,
+  memory sticks and cards, and discs do.
+- Sync: starting a new track no longer moves the deck already on air to its tempo; a follower matches the tempo actually playing.
+- Scratching back through a loop start no longer leaves the platter stuck; damaged audio samples no longer stay in the filters.
+- Removed cues and loops stay removed when a library is imported again; playlist edits and folder moves are safer.
+- Re-exporting skips unchanged analysis files and no longer adds duplicate converted files.
+- Separating stems for a whole folder no longer freezes the screen.
+- A pulled export drive is named in the error; damaged video and stem files are handled; recording keeps its last moment.
+
+### Added
+- Right-click a playlist or folder: separate the stems of all its tracks.
+
+### Fixed
+- A playing synced deck keeps its tempo when the other deck is stopped; loading a track on the stopped deck no longer
+  changes it.
+- USB export writes its files through to the drive before reporting that it is finished.
+- After a crash, power cut or force quit, the tracks that were on the decks are loaded again at the next start.
+- An unplugged audio output is now noticed, reopened and reported; before, a chosen device that went away left silence.
+- A very long or damaged audio file is refused with a message instead of exhausting memory (limit about 3 h 20 min at
+  44.1 kHz).
+- The computer and its screen no longer idle-sleep while a deck is playing (macOS and Windows).
 - "Analyse again": quitting during a run dropped the waiting tracks without a word, and the last status line did not add
   up to what had been asked for. That line now counts every track, with those not analysed (quit, stopped, or gone from
   the library). A track that was being analysed for the first time when the run was asked for is analysed again too.
@@ -27,6 +62,36 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   cues, grid and playlists, instead of being added a second time. Tracks on an unplugged drive are left alone.
 
 ### Added
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
+- Controller mapping for the DDJ-SB2 (`controllers/ddj-sb2.dhmap`): all four decks, jog wheels, mixer, browse, the
+  pads in hot cue, auto loop, manual loop, sampler / stems and roll modes, and the two effect sections. Written from
+  the manufacturer's MIDI message list and not yet tried on the hardware (docs/TESTING-SB2.md).
+- The cover on the jog wheel turns with the platter. Settings, General, "Cover art on the jog wheel": hidden, still, or
+  turning with the wheel (the default). Setting `jog.art` = `off` | `static` | `rotate`.
+- iOS / iPadOS: touch forms of the desktop menus (hold a list row and lift, or the Menu button then a tap), trackpad
+  secondary click and hover tips, a Paste button above the keyboard, and narrow layouts for the track list and Pads
+  panel (`dh_app_hover`). Also fixes the Pads panel's values being drawn over the step buttons on every platform.
+- iOS / iPadOS: microphone, talk-over and capture inputs; video output on an external display; OpenSSL built from the
+  pinned source, so the remote control API, the metadata lookup and encrypted sync folders are in the app. Servers are
+  verified with the system's trust evaluation (desktop tests check that it refuses a self-signed certificate).
+- iOS / iPadOS files: an "Add files" button (tracks and whole folders), folder and file choosers for sync, relink, video
+  and export, export to any folder or USB stick picked in Files, "Open in DeckHand", drag and drop of audio, and stem
+  model downloads through the system's networking. `dh_app_set_add_files` is new in the C API.
+- iOS / iPadOS touch use: layouts for iPhone portrait, iPhone landscape and iPad portrait (pages for decks, mixer, effects
+  and library on the phone); swipe to scroll lists, press and hold to drag tracks, double tap, pinch to zoom and two-finger
+  pan on the waveforms, several controls at once, a Shift button, iPad trackpad and mouse scrolling, and the Bluetooth
+  MIDI button in Settings. Multi-touch, pinch and double tap are covered by unit tests only, not tried on a device.
+- iOS: merged main again (video decks, VST3, capture, metadata, shared playlists); link `dh_video`, `dh_capture`, `dh_metadata`, `dh_api` (JSON only, server off); nil for the new platform callbacks; the vendored VST3 header is on the include path for every platform. Playback re-verified on the iPad simulator.
+- iOS: link `dh_plugins` and Accelerate (stems inference engine); verified on the iPad simulator after merging main (effect chain, sampler, browser panes).
+- Covers for matched tracks: the metadata fill and the background tagger fetch the front cover of the matched release from
+  the Cover Art Archive (sends the database's release id, nothing of yours), keep it in the data folder, and write it into
+  MP3s that have no picture. Files that already have a picture, and tags that cannot be extended safely, are left alone;
+  the audio is never touched. The platter shows a kept cover for a file without one. Two switches in Settings, Library,
+  "Metadata fill" (both on once the lookup is on); `deckhandctl metadata covers|embed-covers on|off`. Undo does not remove
+  a cover from a file. Tracks the tagger matched earlier get their covers without a new lookup.
+- macOS: Cmd-V (and a host application's Edit > Paste) pastes the clipboard's text into the text field that has the
+  keyboard, so a key such as the AcoustID or an AI key no longer has to be typed.
 - Experimental: USB export can also write a OneLibrary database (`exportLibrary.db`). Off unless you supply the key file.
   Never checked against rekordbox's own output or on a player.
 - Import from Traktor (collection.nml) and Serato (database, crates, and the cue points, loops and grid stored in MP3,
@@ -90,6 +155,9 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
   in the macOS Keychain only (never in the library, the synced settings, the logs or the REST API); the AI and AutoDJ
   settings are per machine and are not synced. Windows and Linux have no key store yet, so services that need a key
   cannot be used there.
+- Stem models: choose which installed model separates (**Use**), with each one's time and licence shown; STEMS redoes
+  a track made with another model. Source opens a model's web page, **Open models folder** and in-app steps cover adding
+  your own ONNX model, and a refused model says why.
 - Stems from the application: "Separate stems automatically when a track is loaded on a deck" (setting
   `stems.auto_separate`, off by default), and a STEMS button and `Mod+Shift+V` (`ui.separate_stems`) that separate the
   selected tracks with the setting on or off. A STEMS column shows waiting, progress, ready or failed (click a failure

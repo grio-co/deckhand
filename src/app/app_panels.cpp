@@ -1,6 +1,9 @@
 // Overlay panels drawn by the application, styled from the active skin's tokens (ui::Theme): settings,
 // sampler, MIDI learn, track details, relink, USB export destinations and the add-to-playlist menu.
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "app_impl.hpp"
 #include "deckhand/app/sync_settings.hpp"
 #include "deckhand/services/track_analysis.hpp"
@@ -156,6 +159,8 @@ void App::begin_export_menu() {
   }
 #if defined(_WIN32)
   if (const char* home = std::getenv("USERPROFILE")) export_targets_.push_back(std::string(home) + "\\Music\\DeckHand USB Export");
+#elif defined(__APPLE__) && TARGET_OS_IPHONE  // only Documents shows in the Files app
+  if (const char* home = std::getenv("HOME")) export_targets_.push_back(std::string(home) + "/Documents/DeckHand USB Export");
 #else
   if (const char* home = std::getenv("HOME")) export_targets_.push_back(std::string(home) + "/Music/DeckHand USB Export");
 #endif
@@ -187,7 +192,7 @@ void App::open_panel(Panel p) {
                                                                           {"stream.overlay", "0"}, {"obs.enabled", "0"}, {"preview.master", "0"}, {"stems.auto_attach", "1"}, {"stems.auto_separate", "0"}, {"library.analyse_on_add", "1"}, {"grid.tempo_mode", "auto"}, {"grid.dynamic_percent", "15"}, {"cue.suggest_order", "position"}, {"audio.track_storage", "memory"}, {"keysync.mode", "0"}, {"keysync.fine", "0"}, {"browser.key_musical", "0"}, {"ui.show_phrases", "1"}, {"obs.host", "127.0.0.1"},
                                                                           {"obs.port", "4455"}, {"obs.text_source", ""}, {"sync.folder", ""}, {"sync.mix_links", "1"}, {"sync.analysis", "0"},
                                                                           {"sync.audio_playlists", ""}, {"sync.music_folder", ""}, {"sync.audio_budget_mb", "0"}, {"sync.audio_import_budget_mb", "0"}, {"sync.audio_cleanup_days", "30"},
-                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}})
+                                                                          {"sync.allow_unencrypted_audio", "0"}, {"local.mode", "copy"}, {"local.auto", "0"}, {"local.folder", ""}, {"load_cue_mode", "first_downbeat"}})
         sv_[kv.first] = lib_->setting(kv.first, kv.second);
       sv_["sync.device_name"] = lib_->setting("sync.device_name", host_name());
       f_sync_folder_.text = sv_["sync.folder"];
@@ -570,11 +575,29 @@ void App::draw_settings(const Rect& m) {
   const float line = 28;
 
   if (settings_tab_ == 0) {
-  if (ui_toggle({x, y, rw, 24}, T("settings.tips"), tips_on_)) {  // mouseover tips
+  if (ui_toggle({x, y, rw, 24}, T(touch_ ? "settings.tips_touch" : "settings.tips"), tips_on_)) {  // mouseover tips
     tips_on_ = !tips_on_;
     lib_->set_setting("ui.tips", tips_on_ ? "1" : "0");
   }
+  y += line;
+  if (ui_toggle({x, y, rw, 24}, T("settings.restore_decks"), restore_decks_)) {  // the decks of the last run, paused where they stood
+    restore_decks_ = !restore_decks_;
+    lib_->set_setting("session.restore_decks", restore_decks_ ? "1" : "0");
+  }
   y += line + 6;
+  {  // the cover on the jog wheel: hidden, still, or turning with the platter
+    ui_heading(x, y, T("settings.jog_art"));
+    y += 18;
+    const char* const names[] = {"settings.jog_art_off", "settings.jog_art_static", "settings.jog_art_rotate"};
+    const char* const values[] = {"off", "static", "rotate"};
+    const float bw = std::min(160.0f, (rw - 8) / 3);
+    for (int i = 0; i < 3; ++i)
+      if (ui_button({x + (bw + 4) * static_cast<float>(i), y, bw, 24}, T(names[i]), jog_art_mode_ == i) && jog_art_mode_ != i) {
+        jog_art_mode_ = i;
+        lib_->set_setting("jog.art", values[i]);
+      }
+    y += line + 6;
+  }
   ui_heading(x, y, T("settings.keys"));
   y += 18;
   if (ui_button({x, y, 260, 24}, T("keys.open"))) {
@@ -735,6 +758,24 @@ void App::draw_settings(const Rect& m) {
       if (!analyse_add && analyser_) analyser_->enqueue_unanalysed();  // switched on: catch up with what was added meanwhile
     }
     y += line;
+    dl_.text(x, y, T("settings.load_cue"), 12, th.text);  // where the playhead is after a load
+    y += 18;
+    {
+      static const char* const kModes[] = {"first_downbeat", "file_start", "first_sound", "first_hot_cue"};
+      static const char* const kNames[] = {"settings.load_cue_downbeat", "settings.load_cue_start", "settings.load_cue_sound", "settings.load_cue_hot"};
+      const float bw = (rw - 12) / 4;
+      std::string cur = sv_["load_cue_mode"];
+      if (cur != "file_start" && cur != "first_sound" && cur != "first_hot_cue") cur = "first_downbeat";
+      for (int i = 0; i < 4; ++i) {
+        if (ui_button({x + (bw + 4) * static_cast<float>(i), y, bw, 24}, T(kNames[i]), cur == kModes[i]) && cur != kModes[i]) {
+          sv_["load_cue_mode"] = kModes[i];
+          save_setting("load_cue_mode", sv_["load_cue_mode"]);
+        }
+      }
+    }
+    y += line;
+    dl_.text(x, y, skin_->fit(T("settings.load_cue_hint"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+    y += 22;
     {  // beat grid: one tempo, several, or decided from the track; under Automatic, how much change it takes
       dl_.text(x, y + 5, T("settings.tempo_mode"), 12, th.text);
       y += 22;
@@ -1407,7 +1448,13 @@ void App::draw_learn(const Rect& m) {
   if (ui_button({x, y, 150, 26}, T("learn.save"), can_save, th.good) && can_save) {
     const std::string device = hub_->learn_device();
     std::string error;
-    if (hub_->learn_commit() && save_user_mapping(device, {learn_line_}, data_dir_ + "/controllers", &error)) {
+    const std::string header = hub_->learn_header();  // read before the commit, which resets the learn state
+    if (learn_line_.rfind("in hid ", 0) == 0 && header.empty()) {  // a file without the hid line would not load again
+      hub_->learn_cancel();
+      set_status(T("learn.hid_unsaved"));
+      learn_line_.clear();
+      learn_action_.clear();
+    } else if (hub_->learn_commit() && save_user_mapping(device, {learn_line_}, data_dir_ + "/controllers", &error, header)) {
       learn_saved_ = true;
       learn_note_ = T("learn.saved", {{"path", data_dir_ + "/controllers"}});
       learn_line_.clear();

@@ -2,6 +2,7 @@
 // redirects (https, same host), response size cap. Built only with a TLS library; otherwise a transport that always fails.
 #include "deckhand/metadata/metadata.hpp"
 #include "http_parse.hpp"
+#include "system_trust.hpp"
 
 #if DECKHAND_METADATA_TLS
 #include <mutex>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <vector>
 
 #include "../api/sockport.hpp"
 #if defined(_WIN32)
@@ -21,13 +23,44 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/SecCertificate.h>
+#include <Security/SecPolicy.h>
 #include <Security/SecTrust.h>
+#include <TargetConditionals.h>
 #endif
 #endif
 
 namespace deckhand::metadata {
 
 #if DECKHAND_METADATA_TLS
+#if defined(__APPLE__)
+bool system_trusts(const std::vector<std::string>& ders, const std::string& host) {
+  if (ders.empty() || host.empty()) return false;
+  CFMutableArrayRef certs = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+  bool ok = true;
+  for (const std::string& d : ders) {
+    CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(d.data()), static_cast<CFIndex>(d.size()));
+    SecCertificateRef cert = data ? SecCertificateCreateWithData(nullptr, data) : nullptr;
+    if (data) CFRelease(data);
+    if (!cert) {
+      ok = false;
+      break;
+    }
+    CFArrayAppendValue(certs, cert);
+    CFRelease(cert);
+  }
+  CFStringRef name = CFStringCreateWithCString(nullptr, host.c_str(), kCFStringEncodingUTF8);
+  SecPolicyRef policy = name ? SecPolicyCreateSSL(true, name) : nullptr;
+  SecTrustRef trust = nullptr;
+  ok = ok && policy && SecTrustCreateWithCertificates(certs, policy, &trust) == errSecSuccess && trust &&
+       SecTrustEvaluateWithError(trust, nullptr);
+  if (trust) CFRelease(trust);
+  if (policy) CFRelease(policy);
+  if (name) CFRelease(name);
+  CFRelease(certs);
+  return ok;
+}
+#endif
+
 namespace {
 namespace net = deckhand::api::net;
 using Clk = std::chrono::steady_clock;
@@ -37,7 +70,40 @@ int ms_left(Clk::time_point deadline) {
   return d > 0 ? static_cast<int>(d) : 0;
 }
 
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
 bool file_exists(const std::string& p) { return std::ifstream(p).good(); }
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+// iOS does not list its root certificates, so the system judges the server's chain itself (chain, host name, validity
+// and revocation policy, as for URLSession). Replaces OpenSSL's verification; anything unexpected fails.
+int verify_with_system(X509_STORE_CTX* store, void*) {
+  const auto reject = [store] {
+    X509_STORE_CTX_set_error(store, X509_V_ERR_APPLICATION_VERIFICATION);
+    return 0;
+  };
+  auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+  const char* host = ssl ? SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) : nullptr;
+  if (!host) return reject();
+  std::vector<std::string> ders;
+  const auto add = [&ders](X509* x) {
+    unsigned char* der = nullptr;
+    const int n = i2d_X509(x, &der);
+    if (n <= 0) return false;
+    ders.emplace_back(reinterpret_cast<char*>(der), static_cast<std::size_t>(n));
+    OPENSSL_free(der);
+    return true;
+  };
+  X509* leaf = X509_STORE_CTX_get0_cert(store);
+  if (!leaf || !add(leaf)) return reject();
+  STACK_OF(X509)* rest = X509_STORE_CTX_get0_untrusted(store);
+  for (int i = 0; rest && i < sk_X509_num(rest); ++i)
+    if (X509* x = sk_X509_value(rest, i); x != leaf && !add(x)) return reject();
+  if (!system_trusts(ders, host)) return reject();
+  X509_STORE_CTX_set_error(store, X509_V_OK);
+  return 1;
+}
+#endif
 
 bool load_trust(SSL_CTX* ctx, const std::string& ca_file) {
   if (!ca_file.empty()) return SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) == 1;
@@ -54,6 +120,8 @@ bool load_trust(SSL_CTX* ctx, const std::string& ca_file) {
     }
     CertCloseStore(store, 0);
   }
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+  SSL_CTX_set_cert_verify_callback(ctx, verify_with_system, nullptr);
 #else
 #if defined(__APPLE__)
   // DeckHand's OpenSSL is built from source and has no certificate store: take the system's root certificates from the
@@ -262,7 +330,7 @@ class HttpsTransport : public Transport {
       }
       if (head.status >= 301 && head.status <= 308 && head.status != 304 && head.status != 306) {
         const auto loc = head.headers.find("location");
-        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second);
+        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second, plain ? rq.redirect_hosts : std::vector<std::string>());
         if (next.empty() || hop == 3 || !plain) {  // a request that carries a body or a key is not sent anywhere else
           out.error = "redirect refused";
           break;

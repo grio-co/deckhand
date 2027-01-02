@@ -31,7 +31,7 @@ const char* job_state_name(JobState s) {
 namespace {
 void lower_thread_priority() {
 #if defined(__APPLE__)
-  pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // not BACKGROUND: that stalls entirely on a busy Mac
 #elif defined(_WIN32)
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #elif defined(__linux__)
@@ -215,7 +215,7 @@ void StemQueue::run() {
     if (j->abort) { requeue(); continue; }
     std::string key = content_key(audio, model_id_);
     update(*j, [&](JobInfo& i) { i.key = key; });
-    if (cache_.has_stems(key)) { cache_.open(key); finish(JobState::AlreadyCached); continue; }
+    if (cache_.has_stems(key) && cache_.open(key)) { finish(JobState::AlreadyCached); continue; }  // a damaged file is made again
     if (!model) {
       model = factory_ ? factory_(&err) : nullptr;
       if (!model) { finish(JobState::Failed, err.empty() ? "no model available" : err); continue; }

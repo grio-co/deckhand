@@ -21,7 +21,8 @@ One directive per line; `#` starts a comment; bytes are hex; decks and slots cou
 
 Input kinds: `button` (non-zero = press, zero or note-off = release), `abs` (7-bit),
 `abs14` (MSB and LSB controller numbers), `rel` (0x40 = no movement), `rel2` (0x01.. clockwise,
-0x7F.. counter-clockwise).
+0x7F.. counter-clockwise), and `bend` (pitch bend, `in bend E0 tempo deck=1`: status byte only, the two
+data bytes are the 14-bit position).
 
 Other directives: `defaults pickup=1 deadzone=0.03` (soft takeover and centre dead zone for every
 absolute control, see below). Annotated examples that use every directive:
@@ -288,6 +289,10 @@ feeds the master effect state, sampler level, master BPM and sampler slot states
 - Shipped mapping: DDJ-FLX4 (`controllers/ddj-flx4.dhmap`), written from the manufacturer's
   published MIDI message list. It has been checked against that document and by automated tests,
   but **not yet on the hardware**. See docs/TESTING-FLX4.md.
+- Shipped mapping: DDJ-SB2 (`controllers/ddj-sb2.dhmap`), also from the manufacturer's list and also **not yet on the
+  hardware** (docs/TESTING-SB2.md). The unit switches its sides to decks 3 / 4 itself and sends on those decks' own
+  channels, so all four decks are mapped directly. Four pads per deck: hot cue (1-4 and 5-8), auto loop, manual loop,
+  sampler / stems and roll. FX1 / FX2 drive the effect slots of decks 1 / 2.
 
 ## Not yet
 - A MIDI/HID learn UI, a controller-state readback at connect (use `pickup=1` to avoid jumps), and text or

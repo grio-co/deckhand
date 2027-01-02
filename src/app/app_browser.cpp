@@ -193,8 +193,12 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
     const ColDef* d = col_def(id);
     if (!d) continue;
     if (id == "source" && view_ != TreeItem::Folder) continue;  // only a folder view knows where a track came from
+    // A phone's list has no room for the wide columns (with them the title and artist vanish); a tablet held upright
+    // has room for a shorter Preview.
+    if (touch_ && table.w < 500 && (id == "preview" || id == "stems")) continue;
     const auto it = bwidth_.find(id);
-    cols.push_back({d, it != bwidth_.end() ? it->second : d->w});
+    const float cw = it != bwidth_.end() ? it->second : d->w;
+    cols.push_back({d, touch_ && table.w < 700 && id == "preview" ? std::min(cw, 130.0f) : cw});
   }
   if (cols.empty()) return;
   const float badge = 30;

@@ -72,6 +72,21 @@ void App::draw_metadata_section(float x, float& y, float rw) {
     y += 16;
   }
   y += 6;
+  // Covers: on unless switched off, and like the rest dead while the lookup itself is off.
+  if (ui_toggle({x, y, rw, 24}, T("settings.metadata_covers"), st.covers_on) && meta_ && on) meta_->set_covers_enabled(!st.covers_on);
+  y += 28;
+  dl_.text(x, y, skin_->fit(T("metadata.covers_sent"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+  y += 18;
+  if (ui_toggle({x, y, rw, 24}, T("settings.metadata_covers_embed"), st.covers_embed) && meta_ && st.covers_on) meta_->set_covers_embed(!st.covers_embed);
+  y += 28;
+  dl_.text(x, y, skin_->fit(T("metadata.covers_embed_note"), 11, 0, rw), 11, th.dim, Align::Left, rw);
+  y += 16;
+  if (st.covers_on && (st.covers_waiting > 0 || st.covers_written > 0)) {
+    const std::string line = T("metadata.covers_progress", {{"waiting", static_cast<double>(st.covers_waiting)}, {"written", static_cast<double>(st.covers_written)}});
+    dl_.text(x, y, skin_->fit(line, 11, 0, rw), 11, th.text, Align::Left, rw);
+    y += 16;
+  }
+  y += 6;
   if (ui_toggle({x, y, rw, 24}, T("settings.metadata_acoustid"), st.acoustid_on) && meta_ && on) meta_->set_acoustid_enabled(!st.acoustid_on);
   y += 28;
   for (const char* k : {"metadata.acoustid_sent", "metadata.acoustid_sent2"}) {

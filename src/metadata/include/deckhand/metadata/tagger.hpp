@@ -16,6 +16,7 @@
 
 #include "deckhand/api/json.hpp"
 #include "deckhand/api/server.hpp"
+#include "deckhand/metadata/cover.hpp"
 #include "deckhand/metadata/metadata.hpp"
 
 namespace deckhand::metadata {
@@ -34,6 +35,8 @@ struct TaggerConfig {
   double min_confidence = 0.80;
   int settle_seconds = 60;           // a file is left alone until it has not changed for this long (a recording still running)
   int scan_interval_seconds = 60;
+  bool covers = true;                // fetch the front cover of a matched release into <data>/covers
+  bool embed_covers = true;          // ... and write it into an MP3 that has no picture of its own
 
   api::Json to_json() const;
   static TaggerConfig from_json(const api::Json& j);
@@ -52,6 +55,9 @@ struct StoredLookup {
   std::int64_t looked_up = 0;        // unix seconds
   std::string artist, title;         // what was asked
   Lookup lookup;
+  std::string cover;                 // cover_state_name(): "" = not tried yet
+  std::string cover_message;
+  std::int64_t cover_tried = 0;      // unix seconds
 };
 api::Json lookup_to_json(const Lookup& l);
 Lookup lookup_from_json(const api::Json& j);
@@ -93,10 +99,16 @@ class Tagger {
     int waiting = 0;    // changed too recently, or more than this pass took
     int looked_up = 0;
     int matched = 0;
+    int covers = 0;     // matched files whose cover was dealt with in this pass
+    int embedded = 0;   // ... of which written into the file
   };
   Tagger(TaggerConfig config, ResultStore& store, std::shared_ptr<Provider> provider, std::shared_ptr<Identifier> identifier, Hooks hooks);
 
-  // Looks up at most max_files files that are new, or changed since their stored lookup. Does nothing while the config is off.
+  // Without one, or with TaggerConfig::covers off, no cover is fetched or written.
+  void set_covers(std::shared_ptr<Covers> covers) { covers_ = std::move(covers); }
+
+  // Looks up at most max_files files that are new, or changed since their stored lookup, then gives at most max_files matched
+  // files their cover. Does nothing while the config is off.
   Pass run_once(int max_files, const std::atomic<bool>* cancel = nullptr);
   // Looks one file up now, wherever it is, and stores the answer. Status::Disabled while the config is off.
   StoredLookup lookup_file(const std::string& path, const std::atomic<bool>* cancel = nullptr);
@@ -104,12 +116,14 @@ class Tagger {
 
  private:
   StoredLookup look(const FileInfo& f, const std::atomic<bool>* cancel);
+  bool wants_cover(const StoredLookup& s, std::int64_t t) const;
   std::int64_t now() const;
 
   TaggerConfig config_;
   ResultStore& store_;
   std::shared_ptr<Provider> provider_;
   std::shared_ptr<Identifier> identifier_;
+  std::shared_ptr<Covers> covers_;
   Hooks hooks_;
 };
 
@@ -122,6 +136,7 @@ class TaggerService {
     std::shared_ptr<Clock> clock;
     Tagger::Hooks hooks;
     std::string fpcalc;                   // "" = find_fpcalc()
+    std::string covers_dir;               // "" = the folder "covers" beside dir (<data>/covers)
   };
   explicit TaggerService(std::string dir, Parts parts = {});
 
@@ -145,6 +160,7 @@ class TaggerService {
   ResultStore store_;
   std::shared_ptr<Provider> provider_;
   std::shared_ptr<RateLimitedClient> sound_http_;
+  std::shared_ptr<Covers> covers_;
   std::unique_ptr<Tagger> tagger_;
   bool have_config_ = false;
   std::mutex status_m_;

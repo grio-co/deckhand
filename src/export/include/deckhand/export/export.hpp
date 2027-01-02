@@ -145,6 +145,8 @@ struct ExportOptions {
   // fail_after_commits >= 0 makes the commit phase fail after that many files were moved into place.
   std::int64_t available_bytes_override = -1;
   int fail_after_commits = -1;
+  // Test hook: called with each written database and analysis file just before it is read back and checked.
+  std::function<void(const std::string& file)> before_verify;
 };
 
 bool export_usb(const std::vector<ExportTrack>& tracks, const std::vector<ExportPlaylist>& playlists,

@@ -135,6 +135,69 @@ void test_requests(const fs::path& data) {
   CHECK(wait_for(failed, 4));
   CHECK(svc.row_state(4).kind == Kind::Failed && !svc.row_state(4).error.empty());
 }
+
+void test_model_choice(const fs::path& data) {
+  CHECK(pick_stem_model({}, "x").empty());
+  CHECK(pick_stem_model({"a", "demucs-htdemucs", "demucs-htdemucs-ft"}, "") == "demucs-htdemucs");
+  CHECK(pick_stem_model({"a", "demucs-htdemucs", "demucs-htdemucs-ft"}, "demucs-htdemucs-ft") == "demucs-htdemucs-ft");
+  CHECK(pick_stem_model({"a", "demucs-htdemucs"}, "removed") == "demucs-htdemucs");
+  CHECK(pick_stem_model({"b", "c"}, "") == "b");
+
+  // Two hand-added models in the folder, and one manifest DeckHand must refuse with a reason.
+  fs::remove_all(data);
+  fs::create_directories(data / "models");
+  std::string sha;
+  for (const char* id : {"first", "second"}) {
+    const fs::path model = data / "models" / (std::string(id) + ".onnx");
+    fs::copy_file(fs::path(DH_STEMS_TEST_DIR) / "gain4_bsct.onnx", model);
+    CHECK(stems::sha256_file(model, sha));
+    std::ofstream(data / "models" / (std::string(id) + ".dhstems.json"))
+        << R"({"format":"deckhand-stems-model/1","id":")" << id << R"(","file":")" << id << R"(.onnx","licence":"test","source_url":"https://example.org/","sha256":")"
+        << sha << R"(","sample_rate":44100,"segment_frames":4096,"input":{"name":"mix","layout":"BTC"},)"
+        << R"("output":{"name":"stems","layout":"BSCT"},"stems":["drums","bass","other","vocals"]})";
+  }
+  std::ofstream(data / "models" / "broken.dhstems.json") << R"({"format":"deckhand-stems-model/1","id":"broken"})";
+  StemService svc(data.string(), DH_RESOURCE_DIR, [] { return false; });
+  std::vector<std::string> problems;
+  const auto local = svc.local_models(&problems);
+  CHECK(local.size() == 2 && local[0].id == "first" && local[0].file_present);
+  CHECK(problems.size() == 1 && problems[0].find("broken.dhstems.json: ") == 0);
+  CHECK(fs::is_directory(svc.models_folder()));
+  CHECK(svc.model_in_use() == "first");
+
+  std::mutex m;
+  std::condition_variable cv;
+  int ready = 0;
+  svc.set_ready_sink([&](std::int64_t) {
+    { std::lock_guard<std::mutex> l(m); ++ready; cv.notify_all(); }
+    // Stay inside the finished job for a while: the next request arrives before the queue has let go of it.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  });
+  const auto wait_for = [&](int n) {
+    std::unique_lock<std::mutex> l(m);
+    return cv.wait_for(l, std::chrono::seconds(60), [&] { return ready >= n; });
+  };
+  stems::Audio a;
+  a.sample_rate = 44100;
+  a.l.assign(20000, 0.1f);
+  a.r.assign(20000, -0.1f);
+  const fs::path wav = data / "a.wav";
+  std::string error;
+  CHECK(stems::write_wav(wav.string(), a, 16, &error));
+  std::uint64_t job = 0;
+  CHECK(svc.enqueue(1, wav.string(), "a", job, error) == StemService::Result::Ok);
+  CHECK(wait_for(1));
+  CHECK(svc.has_current_stems(1) && svc.track(1).model == "first");
+
+  svc.set_model("second");  // the old stems stay playable but are no longer the chosen model's
+  CHECK(svc.model_in_use() == "second" && !svc.has_current_stems(1) && !svc.stems_file(1).empty());
+  CHECK(!svc.model_switch_pending());  // nothing is waiting, so the new choice starts at once
+  CHECK(svc.enqueue(1, wav.string(), "a", job, error) == StemService::Result::Ok);
+  CHECK(wait_for(2));
+  CHECK(svc.has_current_stems(1) && svc.track(1).model == "second");
+  svc.set_model("");  // automatic: any model's stems will do
+  CHECK(svc.has_current_stems(1));
+}
 }  // namespace
 
 int main() {
@@ -161,6 +224,7 @@ int main() {
   CHECK(svc.install("demucs-htdemucs", false, error) == StemService::Result::NeedLicence);
   test_first_enqueue(fs::temp_directory_path() / "deckhand_test_stems_enqueue");
   test_requests(fs::temp_directory_path() / "deckhand_test_stems_requests");
+  test_model_choice(fs::temp_directory_path() / "deckhand_test_stems_choice");
   fs::remove_all(fs::temp_directory_path() / "deckhand_test_stems_requests");
 
   // A recipe combines installed models: with its parts missing the install is refused (409), naming what is missing.

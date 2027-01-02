@@ -12,6 +12,7 @@
  ],
  "quality": "Upstream README reports 9.00 dB SDR on MUSDB18-HQ for htdemucs.",
  "speed": "One model pass per chunk: about four times faster than htdemucs_ft.",
+ "minutes_per_4min": 1.5,
  "files": [
   {
    "name": "955717e8-8726e21a.th",

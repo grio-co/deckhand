@@ -182,14 +182,27 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     let p = convert(event.locationInWindow, from: nil)
     dh_app_pointer(core, kind, 0, Float(p.x) * scale, Float(p.y) * scale, Int32(clicks))
   }
-  public override func mouseDown(with event: NSEvent) { pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+  /// True from a Control-click until its button is released: the Mac's other way to right-click, so its release and
+  /// drags are not a click's.
+  private var controlClick = false
+  public override func mouseDown(with event: NSEvent) {
+    controlClick = event.modifierFlags.contains(.control)
+    guard controlClick else { return pointer(DH_PTR_DOWN, event, clicks: event.clickCount) }
+    // Without Control, which on a row would add it to the selection where a right-click picks it.
+    if let core { dh_app_modifiers(core, modifiers(event) & ~UInt32(DH_MOD_CONTROL)) }
+    rightMouseDown(with: event)
+  }
   public override func rightMouseDown(with event: NSEvent) {
     guard let core else { return }
     let p = convert(event.locationInWindow, from: nil)
     dh_app_context_click(core, Float(p.x) * scale, Float(p.y) * scale)
   }
-  public override func mouseUp(with event: NSEvent) { pointer(DH_PTR_UP, event, clicks: 0) }
-  public override func mouseDragged(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
+  public override func mouseUp(with event: NSEvent) {
+    guard controlClick else { return pointer(DH_PTR_UP, event, clicks: 0) }
+    controlClick = false
+    if let core { dh_app_modifiers(core, modifiers(event)) }
+  }
+  public override func mouseDragged(with event: NSEvent) { if !controlClick { pointer(DH_PTR_MOVE, event, clicks: 0) } }
   public override func mouseMoved(with event: NSEvent) { pointer(DH_PTR_MOVE, event, clicks: 0) }
 
   public override func magnify(with event: NSEvent) {
@@ -258,9 +271,23 @@ public final class DeckHandView: MTKView, MTKViewDelegate {
     } else if !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control),
               let text = event.characters, !text.isEmpty {
       text.withCString { dh_app_text(core, $0) }
+    } else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "v" {
+      pasteText()  // an application without an Edit menu sends Cmd-V here as a key
     } else {
       super.keyDown(with: event)
     }
+  }
+
+  /// Edit > Paste of the host application (and its Cmd-V): the clipboard's text goes to the field that has the keyboard.
+  @objc public func paste(_ sender: Any?) { pasteText() }
+
+  /// Types the clipboard's text into the core: its first line, without control characters or the spaces around it.
+  private func pasteText() {
+    guard let core, let raw = NSPasteboard.general.string(forType: .string) else { return }
+    let line = raw.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
+    let text = String(line.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+      .trimmingCharacters(in: .whitespaces)
+    if !text.isEmpty { text.withCString { dh_app_text(core, $0) } }
   }
 
   // MARK: drag and drop

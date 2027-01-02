@@ -1,6 +1,8 @@
 // Audio file decoding and tag reading through FFmpeg (libavformat, libavcodec, libswresample), linked
 // dynamically (LGPL). Handles MP3, AAC/M4A, FLAC, WAV, AIFF, Ogg Vorbis/Opus and anything else FFmpeg opens.
 // Output matches the Apple decoder: interleaved stereo float at the file's own sample rate.
+#include <stdexcept>
+#include <new>
 #include <algorithm>
 #include <memory>
 #include <mutex>
@@ -84,7 +86,7 @@ void append_stereo(std::vector<float>& pcm, const float* in, int frames, int in_
 
 }  // namespace
 
-std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+static std::shared_ptr<TrackAudio> decode_unguarded(const std::string& path, std::string& error) {
   FormatPtr format;
   int r = open_input(path, format);
   if (r < 0 || !format) {
@@ -141,7 +143,8 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
   audio->sample_rate = static_cast<std::uint32_t>(rate);
   if (format->duration > 0) {
     const double est = static_cast<double>(format->duration) / AV_TIME_BASE * rate;
-    if (est < 1e9) audio->pcm.reserve(static_cast<std::size_t>(est) * 2 + 8192);
+    if (est < 1e9)
+      audio->pcm.reserve(static_cast<std::size_t>(std::min(est, static_cast<double>(max_decoded_frames()))) * 2 + 8192);
   }
 
   PacketPtr packet(av_packet_alloc());
@@ -173,7 +176,7 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
     }
   };
 
-  while (!failed) {
+  while (!failed && audio->pcm.size() / 2 <= max_decoded_frames()) {
     const int read = av_read_frame(format.get(), packet.get());
     if (read < 0) break;  // end of file (or an unreadable tail: keep what was decoded)
     if (packet->stream_index == stream_index) {
@@ -198,6 +201,10 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
   }
 
   audio->frames = audio->pcm.size() / 2;
+  if (audio->frames > max_decoded_frames()) {
+    error = too_long_error(path);
+    return nullptr;
+  }
   audio->pcm.shrink_to_fit();
   if (audio->frames == 0) {
     error = (failed ? "decode failed: " : "file contains no audio: ") + path;
@@ -205,6 +212,17 @@ std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& er
   }
   build_waveform(*audio);
   return audio;
+}
+
+std::shared_ptr<TrackAudio> decode_file(const std::string& path, std::string& error) {
+  try {
+    return decode_unguarded(path, error);
+  } catch (const std::bad_alloc&) {
+    error = "not enough memory to load: " + path;
+  } catch (const std::length_error&) {
+    error = too_long_error(path);
+  }
+  return nullptr;
 }
 
 bool read_file_tags(const std::string& path, FileTags& out) {

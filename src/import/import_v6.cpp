@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "deckhand/import/import.hpp"
 #include "deckhand/log/log.hpp"
@@ -129,6 +130,10 @@ ImportStats import_library_v6(Library& lib, const ImportOptions& o) {
         const double in_ms = cues.f64(1);
         const double out_ms = cues.f64(2);
         if (in_ms < 0) continue;
+        Cue gone;
+        gone.slot = kind == 0 ? -1 : hot_slot(kind);
+        gone.start_ms = in_ms;
+        if (lib.cue_was_removed(id, gone)) continue;  // removed in DeckHand since an earlier import
         const bool loop = out_ms > in_ms;
         add_cue.bind(1, id).bind(2, loop ? "loop" : kind == 0 ? "memory" : "hot");
         if (kind == 0) {
@@ -198,10 +203,21 @@ ImportStats import_library_v6(Library& lib, const ImportOptions& o) {
     put_map.run();
     ++stats.playlists;
   }
+  std::unordered_map<std::string, std::string> source_parent;
+  for (const auto& l : lists) source_parent[l.id] = l.parent;
+  // A damaged source can hold folders inside each other: those in the loop stay at the top level.
+  const auto in_cycle = [&](const std::string& id) {
+    std::unordered_set<std::string> seen;
+    for (auto it = source_parent.find(id); it != source_parent.end(); it = source_parent.find(it->second)) {
+      if (it->second == id) return true;
+      if (!seen.insert(it->second).second) return false;
+    }
+    return false;
+  };
   for (const auto& l : lists) {
     const auto parent = list_ids.find(l.parent);
     Stmt u(db, "UPDATE playlists SET parent_id=?1 WHERE id=?2");
-    if (parent != list_ids.end()) {
+    if (parent != list_ids.end() && !in_cycle(l.id)) {
       u.bind(1, parent->second);
     } else {
       u.bind_null(1);

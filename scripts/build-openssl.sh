@@ -5,6 +5,7 @@
 # macOS: built for DECKHAND_EMBED_MIN_MACOS (default 14.4, the minimum of the host app that embeds DeckHand) so that no
 #        object in the app or the embed library needs a newer macOS than that. DECKHAND_OPENSSL_ARCHS="arm64 x86_64"
 #        builds both and joins them with lipo (default: this machine's architecture).
+# iOS:   DECKHAND_OPENSSL_IOS=iphonesimulator|iphoneos (arm64, minimum 17.0).
 # Linux: built for this machine's architecture (used by scripts/build-linux.sh and the Linux container).
 # Windows is cross-built in scripts/windows/Dockerfile from the same pin.
 #
@@ -24,7 +25,14 @@ V=$OPENSSL_VERSION
 log() { echo "build-openssl: $*" >&2; }
 die() { log "error: $*"; exit 1; }
 
-case $(uname -s) in
+case $(uname -s)${DECKHAND_OPENSSL_IOS:+-ios} in
+  Darwin-ios)
+    OS=ios
+    MIN=17.0
+    ARCHS=arm64
+    case $DECKHAND_OPENSSL_IOS in iphonesimulator | iphoneos) ;; *) die "DECKHAND_OPENSSL_IOS must be iphonesimulator or iphoneos" ;; esac
+    TARGET=$DECKHAND_OPENSSL_IOS$MIN
+    ;;
   Darwin)
     OS=macos
     MIN=${DECKHAND_EMBED_MIN_MACOS:-14.4}
@@ -75,6 +83,7 @@ build_one() {  # $1 = arch, $2 = staging folder (files land there as if installe
   dest=$2
   case "$OS-$arch" in
     macos-arm64) conf=darwin64-arm64-cc ;;
+    ios-arm64) if [ "$DECKHAND_OPENSSL_IOS" = iphoneos ]; then conf=ios64-xcrun; else conf=iossimulator-arm64-xcrun; fi ;;
     macos-x86_64) conf=darwin64-x86_64-cc ;;
     linux-x86_64) conf=linux-x86_64 ;;
     linux-aarch64 | linux-arm64) conf=linux-aarch64 ;;
@@ -90,6 +99,10 @@ build_one() {  # $1 = arch, $2 = staging folder (files land there as if installe
       export MACOSX_DEPLOYMENT_TARGET="$MIN"
       # shellcheck disable=SC2086
       ./Configure "$conf" $OPTS --prefix="$PREFIX" --libdir=lib -mmacosx-version-min="$MIN"
+    elif [ "$OS" = ios ]; then
+      if [ "$DECKHAND_OPENSSL_IOS" = iphoneos ]; then minflag=-miphoneos-version-min; else minflag=-mios-simulator-version-min; fi
+      # shellcheck disable=SC2086
+      ./Configure "$conf" $OPTS --prefix="$PREFIX" --libdir=lib "$minflag=$MIN"
     else
       # shellcheck disable=SC2086
       ./Configure "$conf" $OPTS --prefix="$PREFIX" --libdir=lib

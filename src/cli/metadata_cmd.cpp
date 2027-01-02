@@ -49,11 +49,14 @@ int usage() {
                "  auto on|off                 look up tracks that watched folders bring in, by themselves (off by default)\n"
                "  acoustid on|off             name files without an artist or title by their sound (off by default)\n"
                "  acoustid-key KEY            the application key from acoustid.org that the above needs\n"
+               "  covers on|off               fetch the front cover of matched releases (on by default; DeckHand and the tagger do it)\n"
+               "  embed-covers on|off         write the cover into MP3s that have no picture (on by default)\n"
                "  fill (--ids 1,2 | --playlist ID | --search TEXT) [--min-confidence 0.8] [--fields album,year,genre] [--overwrite 1]\n"
                "       [--overwrite-edited 1] [--apply 1]   look the selected tracks up; prints proposals, writes only with --apply 1\n"
                "  undo BATCH_ID               undo an earlier --apply\n"
                "Only the artist and title of the tracks are sent (to musicbrainz.org); with acoustid on, also an audio fingerprint of\n"
-               "files that have neither (to acoustid.org). See docs/METADATA.md.\n");
+               "files that have neither (to acoustid.org); with covers on, the database's id of a matched release (to coverartarchive.org).\n"
+               "See docs/METADATA.md.\n");
   return 2;
 }
 
@@ -77,10 +80,12 @@ int metadata_command(int argc, char** argv) {
       if (!metadata::sync_tagger_config(lib, data, &err)) std::fprintf(stderr, "warning: background tagger settings not written: %s\n", err.c_str());
     };
     if (sub == "status") {
-      std::printf("lookup: %s\nautomatic fill: %s\nname files by their sound: %s (key %s, fpcalc %s)\nbuilt with network support: %s\nuser agent: %s\n",
+      std::printf("lookup: %s\nautomatic fill: %s\nname files by their sound: %s (key %s, fpcalc %s)\ncovers: %s\nwrite covers into MP3s without a picture: %s\n"
+                  "built with network support: %s\nuser agent: %s\n",
                   metadata::enabled(lib) ? "on" : "off", lib.setting(metadata::kSettingAuto, "0") == "1" ? "on" : "off",
                   lib.setting(metadata::kSettingAcoustId, "0") == "1" ? "on" : "off",
                   lib.setting(metadata::kSettingAcoustIdKey).empty() ? "not set" : "set", metadata::find_fpcalc().empty() ? "not found" : "found",
+                  metadata::covers_enabled(lib) ? "on" : "off", metadata::covers_enabled(lib) && metadata::covers_embed(lib) ? "on" : "off",
                   metadata::network_built() ? "yes" : "no", metadata::user_agent().c_str());
       return 0;
     }
@@ -97,6 +102,14 @@ int metadata_command(int argc, char** argv) {
       tell_tagger();
       std::printf("%s is now %s%s\n", sub == "auto" ? "automatic fill" : "naming files by their sound", on ? "on" : "off",
                   on && !metadata::enabled(lib) ? " (nothing happens until the lookup itself is on: deckhandctl metadata enable)" : "");
+      return 0;
+    }
+    if ((sub == "covers" || sub == "embed-covers") && argc >= 4 && (!std::strcmp(argv[3], "on") || !std::strcmp(argv[3], "off"))) {
+      const bool on = !std::strcmp(argv[3], "on");
+      if (sub == "covers") metadata::set_covers_enabled(lib, on);
+      else metadata::set_covers_embed(lib, on);
+      tell_tagger();
+      std::printf("%s is now %s\n", sub == "covers" ? "fetching covers" : "writing covers into MP3s without a picture", on ? "on" : "off");
       return 0;
     }
     if (sub == "acoustid-key" && argc >= 4) {
