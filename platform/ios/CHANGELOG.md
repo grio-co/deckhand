@@ -1,5 +1,6 @@
 # iOS changelog
 ## Unreleased
+- No false "DeckHand did not close properly last time": in the background with nothing playing, the decks are saved and the run counts as closed (`dh_app_set_background`), because iOS ends a background app without telling it.
 - The Library tools' "Open folder" shows the folder in the Files app, and "Source" opens the link in the browser.
 - Merged main (pull requests 16 and 19 to 21); links `dh_power`.
 - The screen does not auto-lock while a deck plays (`dh_app_keep_awake`).

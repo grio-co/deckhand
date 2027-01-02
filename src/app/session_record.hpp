@@ -29,5 +29,10 @@ void remove(const std::string& data_dir);
 // when the one of an earlier run is still there (that run did not close properly).
 bool mark_running(const std::string& data_dir);
 void mark_closed(const std::string& data_dir);
+// A phone or tablet ends a process that is in the background without telling it, and that is not a crash. True when a
+// run counts as closed for now: it is off the screen and no deck plays (a playing deck keeps the process alive).
+bool at_rest(bool background, bool playing);
+// Going to rest: the decks as they stand now, then the marker off. Coming back is mark_running.
+void rest(const std::string& data_dir, const std::vector<Deck>& decks);
 
 }  // namespace deckhand::session_record

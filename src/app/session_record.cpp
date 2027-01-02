@@ -75,4 +75,11 @@ void mark_closed(const std::string& data_dir) {
   std::filesystem::remove(marker_of(data_dir), ec);
 }
 
+bool at_rest(bool background, bool playing) { return background && !playing; }
+
+void rest(const std::string& data_dir, const std::vector<Deck>& decks) {
+  save(data_dir, decks);
+  mark_closed(data_dir);
+}
+
 }  // namespace deckhand::session_record

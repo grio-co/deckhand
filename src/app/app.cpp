@@ -667,10 +667,14 @@ void App::control_main() {
     sleep_guard_.set(any_playing);
     keep_awake_ = any_playing;
     const double now = now_seconds();
-    if (std::vector<session_record::Deck> on_decks = decks_on_now(); session_record::worth_saving(recorded_decks_, on_decks, now - recorded_at_)) {
-      session_record::save(data_dir_, on_decks);
-      recorded_decks_ = std::move(on_decks);
-      recorded_at_ = now;
+    {
+      std::lock_guard<std::mutex> lock(session_mutex_);
+      session_presence(any_playing);  // a deck that stops in the background: at rest from then on
+      if (std::vector<session_record::Deck> on_decks = decks_on_now(); session_record::worth_saving(recorded_decks_, on_decks, now - recorded_at_)) {
+        session_record::save(data_dir_, on_decks);
+        recorded_decks_ = std::move(on_decks);
+        recorded_at_ = now;
+      }
     }
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {
@@ -1200,6 +1204,29 @@ void App::restore_sampler(Library& lib, bool reload) {
     engine_->sampler_load(i, std::move(sample));
     std::lock_guard<std::mutex> lock(state_mutex_);
     sampler_names_[i] = name;
+  }
+}
+
+void App::set_background(bool on) {
+  bool playing = false;
+  for (int i = 0; i < kMaxDecks; ++i) {
+    const DeckView v = engine_->deck(i);
+    playing = playing || (v.loaded && v.playing);
+  }
+  std::lock_guard<std::mutex> lock(session_mutex_);
+  background_ = on;
+  session_presence(playing);  // now, not at the control thread's next turn: the process may be stopped before it
+}
+
+// Keeps the marker of a running session in step with whether the system may end this process without a word.
+void App::session_presence(bool playing) {
+  const bool rest = session_record::at_rest(background_, playing);
+  if (rest == resting_) return;
+  resting_ = rest;
+  if (rest) {
+    session_record::rest(data_dir_, decks_on_now());
+  } else {
+    session_record::mark_running(data_dir_);
   }
 }
 
@@ -2142,6 +2169,7 @@ void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.sc
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
 void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
 bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
+void dh_app_set_background(dh_app* app, bool background) { app->app.set_background(background); }
 void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
 uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }
 void dh_app_menu_run(dh_app* app, const char* id) {
