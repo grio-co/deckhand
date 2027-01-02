@@ -2,8 +2,10 @@
 // redirects (https, same host), response size cap. Built only with a TLS library; otherwise a transport that always fails.
 #include "deckhand/metadata/metadata.hpp"
 #include "http_parse.hpp"
+#include "system_trust.hpp"
 
 #if DECKHAND_METADATA_TLS
+#include <mutex>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -12,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <vector>
 
 #include "../api/sockport.hpp"
 #if defined(_WIN32)
@@ -20,13 +23,44 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/SecCertificate.h>
+#include <Security/SecPolicy.h>
 #include <Security/SecTrust.h>
+#include <TargetConditionals.h>
 #endif
 #endif
 
 namespace deckhand::metadata {
 
 #if DECKHAND_METADATA_TLS
+#if defined(__APPLE__)
+bool system_trusts(const std::vector<std::string>& ders, const std::string& host) {
+  if (ders.empty() || host.empty()) return false;
+  CFMutableArrayRef certs = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+  bool ok = true;
+  for (const std::string& d : ders) {
+    CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(d.data()), static_cast<CFIndex>(d.size()));
+    SecCertificateRef cert = data ? SecCertificateCreateWithData(nullptr, data) : nullptr;
+    if (data) CFRelease(data);
+    if (!cert) {
+      ok = false;
+      break;
+    }
+    CFArrayAppendValue(certs, cert);
+    CFRelease(cert);
+  }
+  CFStringRef name = CFStringCreateWithCString(nullptr, host.c_str(), kCFStringEncodingUTF8);
+  SecPolicyRef policy = name ? SecPolicyCreateSSL(true, name) : nullptr;
+  SecTrustRef trust = nullptr;
+  ok = ok && policy && SecTrustCreateWithCertificates(certs, policy, &trust) == errSecSuccess && trust &&
+       SecTrustEvaluateWithError(trust, nullptr);
+  if (trust) CFRelease(trust);
+  if (policy) CFRelease(policy);
+  if (name) CFRelease(name);
+  CFRelease(certs);
+  return ok;
+}
+#endif
+
 namespace {
 namespace net = deckhand::api::net;
 using Clk = std::chrono::steady_clock;
@@ -36,7 +70,40 @@ int ms_left(Clk::time_point deadline) {
   return d > 0 ? static_cast<int>(d) : 0;
 }
 
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
 bool file_exists(const std::string& p) { return std::ifstream(p).good(); }
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+// iOS does not list its root certificates, so the system judges the server's chain itself (chain, host name, validity
+// and revocation policy, as for URLSession). Replaces OpenSSL's verification; anything unexpected fails.
+int verify_with_system(X509_STORE_CTX* store, void*) {
+  const auto reject = [store] {
+    X509_STORE_CTX_set_error(store, X509_V_ERR_APPLICATION_VERIFICATION);
+    return 0;
+  };
+  auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+  const char* host = ssl ? SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) : nullptr;
+  if (!host) return reject();
+  std::vector<std::string> ders;
+  const auto add = [&ders](X509* x) {
+    unsigned char* der = nullptr;
+    const int n = i2d_X509(x, &der);
+    if (n <= 0) return false;
+    ders.emplace_back(reinterpret_cast<char*>(der), static_cast<std::size_t>(n));
+    OPENSSL_free(der);
+    return true;
+  };
+  X509* leaf = X509_STORE_CTX_get0_cert(store);
+  if (!leaf || !add(leaf)) return reject();
+  STACK_OF(X509)* rest = X509_STORE_CTX_get0_untrusted(store);
+  for (int i = 0; rest && i < sk_X509_num(rest); ++i)
+    if (X509* x = sk_X509_value(rest, i); x != leaf && !add(x)) return reject();
+  if (!system_trusts(ders, host)) return reject();
+  X509_STORE_CTX_set_error(store, X509_V_OK);
+  return 1;
+}
+#endif
 
 bool load_trust(SSL_CTX* ctx, const std::string& ca_file) {
   if (!ca_file.empty()) return SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) == 1;
@@ -53,6 +120,8 @@ bool load_trust(SSL_CTX* ctx, const std::string& ca_file) {
     }
     CertCloseStore(store, 0);
   }
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+  SSL_CTX_set_cert_verify_callback(ctx, verify_with_system, nullptr);
 #else
 #if defined(__APPLE__)
   // DeckHand's OpenSSL is built from source and has no certificate store: take the system's root certificates from the
@@ -138,7 +207,7 @@ bool connect_to(const http::Url& u, Clk::time_point deadline, Conn& c, std::stri
 }
 
 // One request on one connection. Returns false with *err on transport failure.
-bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::time_point deadline, std::size_t cap,
+bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& req, Clk::time_point deadline, std::size_t cap,
                 http::Head* head, std::string* body, std::string* err) {
   Conn c;
   if (!connect_to(u, deadline, c, err)) return false;
@@ -167,7 +236,6 @@ bool fetch_once(SSL_CTX* ctx, const http::Url& u, const std::string& ua, Clk::ti
     *err = "certificate not trusted";
     return false;
   }
-  const std::string req = http::build_request(u, ua);
   for (std::size_t sent = 0; sent < req.size();) {
     const int w = SSL_write(c.ssl, req.data() + sent, static_cast<int>(req.size() - sent));
     if (w > 0) {
@@ -242,18 +310,8 @@ class HttpsTransport : public Transport {
       out.error = "network disabled (DECKHAND_NO_NETWORK)";
       return out;
     }
-    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
-    if (!ctx) {
-      out.error = "TLS setup failed";
-      return out;
-    }
-    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
-    if (!load_trust(ctx, ca_)) {
-      SSL_CTX_free(ctx);
-      out.error = "no system certificate store found";
-      return out;
-    }
+    SSL_CTX* ctx = context(&out.error);
+    if (!ctx) return out;
     const auto deadline = Clk::now() + std::chrono::milliseconds(rq.timeout_ms);
     std::string url = rq.url;
     for (int hop = 0; hop <= 3; ++hop) {
@@ -264,14 +322,16 @@ class HttpsTransport : public Transport {
       }
       http::Head head;
       std::string body, err;
-      if (!fetch_once(ctx, u, rq.user_agent, deadline, rq.max_bytes, &head, &body, &err)) {
+      const bool plain = rq.body.empty() && rq.headers.empty() && (rq.method.empty() || rq.method == "GET");
+      const std::string wire = plain ? http::build_request(u, rq.user_agent) : http::build_request(u, rq.user_agent, rq.method, rq.headers, rq.body);
+      if (!fetch_once(ctx, u, wire, deadline, rq.max_bytes, &head, &body, &err)) {
         out.error = err;
         break;
       }
       if (head.status >= 301 && head.status <= 308 && head.status != 304 && head.status != 306) {
         const auto loc = head.headers.find("location");
-        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second);
-        if (next.empty() || hop == 3) {
+        const std::string next = loc == head.headers.end() ? std::string() : http::resolve_redirect(u, loc->second, plain ? rq.redirect_hosts : std::vector<std::string>());
+        if (next.empty() || hop == 3 || !plain) {  // a request that carries a body or a key is not sent anywhere else
           out.error = "redirect refused";
           break;
         }
@@ -287,9 +347,46 @@ class HttpsTransport : public Transport {
     SSL_CTX_free(ctx);
     return out;
   }
+  ~HttpsTransport() override {
+    if (ctx_) SSL_CTX_free(ctx_);
+  }
 
  private:
+  // The TLS context with the trusted roots loaded, made on the first request and kept: reading the system's roots can
+  // take seconds (on macOS it asks the trust service), which a program making many requests must not pay every time.
+  // Made again after a day, so a long-running program follows changes to the system's roots. The caller owns one
+  // reference (SSL_CTX_free); a failure is not kept, so the next request tries again.
+  SSL_CTX* context(std::string* error) {
+    std::lock_guard<std::mutex> lock(m_);
+    const auto now = Clk::now();
+    if (ctx_ && now - made_ > std::chrono::hours(24)) {
+      SSL_CTX_free(ctx_);
+      ctx_ = nullptr;
+    }
+    if (!ctx_) {
+      SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+      if (!ctx) {
+        *error = "TLS setup failed";
+        return nullptr;
+      }
+      SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+      SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+      if (!load_trust(ctx, ca_)) {
+        SSL_CTX_free(ctx);
+        *error = "no system certificate store found";
+        return nullptr;
+      }
+      ctx_ = ctx;
+      made_ = now;
+    }
+    SSL_CTX_up_ref(ctx_);
+    return ctx_;
+  }
+
   std::string ca_;
+  std::mutex m_;
+  SSL_CTX* ctx_ = nullptr;
+  Clk::time_point made_{};
 };
 }  // namespace
 bool network_built() { return true; }

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <condition_variable>
 #include <deque>
@@ -208,6 +209,8 @@ struct Deck {
   float tempo_fader = 0;      // -1..1
   float tempo_range = 0.06f;
   bool sync = false;
+  mutable double sync_hold = 0;  // the tempo last followed; kept while there is no deck to follow (0 = none)
+  std::uint64_t air = 0;      // order in which the decks went on air (0 = not playing); leads between synced decks
   bool touching = false;
   double scratch_target = 0;
   double speed = 0;
@@ -335,6 +338,7 @@ struct Engine::Impl {
   bool dev_ok = false;
   std::string dev_name;
   bool fallback = false;  // running on miniaudio's null device because no real output could be opened
+  std::atomic<bool> out_stopped{false};  // the device stopped by itself (unplugged): running() is false until reopened
 
   std::uint32_t sr = 44100;
   int channels = 2;
@@ -361,6 +365,7 @@ struct Engine::Impl {
   bool stem_quit = false;
 
   Deck decks[kMaxDecks];
+  std::uint64_t air_last = 0;
   mixer::Settings mix;
   float crossfader = 0.5f, head_mix = 0.5f, head_level = 0.8f, master_level = 0.8f;
   float g_master_prev = 1, g_head_prev = 1, s_head_mix = 0.5f;
@@ -630,6 +635,12 @@ struct Engine::Impl {
 
   double own_tempo(const Deck& d) const { return 1.0 + static_cast<double>(d.tempo_fader) * d.tempo_range; }
 
+  // Between two synced decks the one that has been on air longer leads (a tie, or both stopped: the lower index), so
+  // starting a freshly loaded deck never moves the tempo of the one already playing.
+  bool leads(int a, int b) const {
+    const std::uint64_t ra = decks[a].air ? decks[a].air : UINT64_MAX, rb = decks[b].air ? decks[b].air : UINT64_MAX;
+    return ra < rb || (ra == rb && a < b);
+  }
   // The deck a synced deck follows, or -1.
   int sync_master(int di) const {
     int best = -1;
@@ -639,8 +650,10 @@ struct Engine::Impl {
         if (o == di || o < 0 || o >= kMaxDecks) continue;
         const Deck& od = decks[o];
         if (!od.trk || bpm_at(od) <= 0) continue;
-        if (od.sync && o > di) continue;          // two synced decks: the lower index leads
+        if (od.sync && !leads(o, di)) continue;   // two synced decks: see leads()
         if (pass == 0 && !od.playing) continue;   // prefer a playing deck
+        // a deck that is on air never takes its tempo from a stopped one: loading a track there would change it
+        if (pass == 1 && decks[di].playing) continue;
         best = o;
         break;
       }
@@ -698,7 +711,9 @@ struct Engine::Impl {
     const double mine = bpm_at(d);
     if (d.sync && mine > 0) {
       const int o = sync_master(di);
-      if (o >= 0) return bpm_at(decks[o]) * own_tempo(decks[o]) / mine;
+      // A synced leader sounds at what it follows or holds, not at its own fader. leads() is a strict order: no cycles.
+      if (o >= 0) return d.sync_hold = bpm_at(decks[o]) * (decks[o].sync ? effective_tempo(decks[o], o) : own_tempo(decks[o])) / mine;
+      if (d.playing && d.sync_hold > 0) return d.sync_hold;  // the other deck stopped: hold the tempo
     }
     return own_tempo(d);
   }
@@ -878,6 +893,8 @@ struct Engine::Impl {
         if (d.trk) garbage.push(d.trk);  // freed later, off the audio thread
         stems_reset(d, di);
         d.trk = c.track;
+        d.sync_hold = 0;
+        d.air = 0;
         d.key_index = c.track ? c.track->key_index : -1;
         d.ks_cand = d.ks_target = -1;
         d.ks_result = 0;
@@ -931,6 +948,7 @@ struct Engine::Impl {
       case Op::TempoRange: d.tempo_range = std::clamp(c.f, 0.0f, 1.0f); return;
       case Op::SyncToggle:
         d.sync = !d.sync;
+        d.sync_hold = 0;
         if (d.sync && d.trk) phase_align(d, di);
         return;
       default: break;
@@ -2073,6 +2091,7 @@ struct Engine::Impl {
         d.xf_pos = d.pos;
         d.xf_left = 128;
         d.pos = len > 1 ? d.loop_out - std::fmod(d.loop_in - d.pos, len) : d.loop_out;
+        if (d.touching) d.scratch_target += len;  // else the platter chases a target outside the loop for ever
       }
       if (d.pos >= static_cast<double>(total)) {
         d.pos = static_cast<double>(total);
@@ -2458,6 +2477,12 @@ struct Engine::Impl {
     }
   }
 
+  // A damaged float file can hold NaN / Inf; one such sample would stay in the filter and effect memory for good.
+  static void scrub(float* b, int n) {
+    for (int i = 0; i < n * 2; ++i)
+      if (!std::isfinite(b[i])) b[i] = 0;
+  }
+
   void render_chunk(float* out, int n) {
     float master[kChunk * 2];
     float cue[kChunk * 2];
@@ -2469,6 +2494,10 @@ struct Engine::Impl {
     const float inv_n = 1.0f / static_cast<float>(n);
     double pos0[kMaxDecks];
     for (int di = 0; di < kMaxDecks; ++di) pos0[di] = decks[di].pos;
+    for (Deck& d : decks) {
+      if (!d.trk || !d.playing) d.air = 0;
+      else if (!d.air) d.air = ++air_last;
+    }
 
     for (int di = 0; di < kMaxDecks; ++di) {
       Deck& d = decks[di];
@@ -2498,10 +2527,12 @@ struct Engine::Impl {
       }
       d.g_tail_prev = -1;
       render_deck(d, di, buf, n);
+      scrub(buf, n);
       const FxCtx cx = make_ctx(d, fxb[di], n, pos0[di]);
       if (d.stems) {
         for (int k = 0; k < kStems; ++k) {
           if (!sbuf_on[k]) continue;
+          scrub(sbuf[k], n);
           chains[fx_target_stem(di, k)].run(sbuf[k], n, cx, fx_garbage);
           for (int i = 0; i < n * 2; ++i) buf[i] += sbuf[k][i];
           float pk = 0;
@@ -2607,11 +2638,13 @@ struct Engine::Impl {
       float sb[kChunk * 2];
       std::memset(sb, 0, sizeof(float) * 2 * static_cast<std::size_t>(n));
       render_sampler(sb, n);
+      scrub(sb, n);
       chains[kFxTargetSampler].run(sb, n, mcx, fx_garbage);
       for (int i = 0; i < n * 2; ++i) master[i] += sb[i];
     } else {
       render_sampler(master, n);
     }
+    scrub(master, n);
     chains[kFxMaster].run(master, n, mcx, fx_garbage);
 
     // microphone channel: its own clock-joined input (or the offline feed), processed, mixed into the master bus
@@ -3301,6 +3334,9 @@ struct Engine::Impl {
     }
     cap_pushes.fetch_add(1, std::memory_order_relaxed);
   }
+  static void output_notification(const ma_device_notification* n) {
+    if (n->type == ma_device_notification_type_stopped) static_cast<Impl*>(n->pDevice->pUserData)->out_stopped.store(true);
+  }
   static void capture_callback(ma_device* device, void*, const void* input, ma_uint32 frames) {
     if (input) static_cast<Impl*>(device->pUserData)->capture(static_cast<const float*>(input), frames);
   }
@@ -3554,9 +3590,10 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
   cfg.periodSizeInFrames = config.period_frames;
   cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = &Impl::data_callback;
+  cfg.notificationCallback = &Impl::output_notification;
   cfg.pUserData = &s;
-  if (ma_device_init(&s.ctx, &cfg, &s.dev) != MA_SUCCESS) {
-    error = "could not open audio device: " + s.dev_name;
+  if (const ma_result r = ma_device_init(&s.ctx, &cfg, &s.dev); r != MA_SUCCESS) {
+    error = "could not open audio device: " + s.dev_name + " (" + ma_result_description(r) + ")";
     ma_context_uninit(&s.ctx);
     s.ctx_ok = false;
     return false;
@@ -3583,6 +3620,7 @@ bool Engine::start(const OutputConfig& requested, std::string& error) {
     stop();
     return false;
   }
+  s.out_stopped.store(false);  // closing the device before this one stopped it too
   DH_LOG(Info, "audio: %s, %d ch, %u Hz, period %u, headphones %s, direct %s", s.dev_name.c_str(), s.channels,
          s.sr, s.dev.playback.internalPeriodSizeInFrames, s.phones_ch >= 0 ? "on" : "off (stereo device)",
          s.dev.playback.converter.isPassthrough ? "yes" : "no (converted)");
@@ -3625,7 +3663,10 @@ void Engine::stop() {
   s.fallback = false;
 }
 
-bool Engine::running() const { return impl_->dev_ok && !impl_->fallback; }  // false on the null fallback: callers retry
+void Engine::test_drop_output() {
+  if (impl_->dev_ok) ma_device_stop(&impl_->dev);
+}
+bool Engine::running() const { return impl_->dev_ok && !impl_->fallback && !impl_->out_stopped.load(); }  // false on the null fallback: callers retry
 std::string Engine::device_name() const { return impl_->dev_name; }
 int Engine::output_channels() const { return impl_->channels; }
 std::uint32_t Engine::sample_rate() const { return impl_->sr; }

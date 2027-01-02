@@ -27,6 +27,7 @@ public final class DeckHandSession: NSObject, NSWindowDelegate {
     guard view.start(configuration) else { return nil }
     self.view = view
     super.init()
+    view.keepsMenuInMenuBar = true  // the host's menu bar gets a "DeckHand" menu for as long as this session runs
   }
 
   /// Show the view inside `container` (an inline panel). If it is popped out, it stays in its window until docked.
@@ -76,6 +77,7 @@ public final class DeckHandSession: NSObject, NSWindowDelegate {
   public func shutdown() {
     window?.delegate = nil
     window?.close()
+    view.keepsMenuInMenuBar = false
     view.shutdown()
   }
 

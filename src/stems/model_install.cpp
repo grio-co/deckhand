@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "deckhand/stems/model_install.hpp"
 
 #include <algorithm>
@@ -63,6 +66,7 @@ bool parse_catalogue_entry(const std::string& text, CatalogueEntry& out, std::st
   for (char ch : c.id) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' || ch == '.')) return fail(err, "bad id");
   c.name = sget(j, "name"); c.kind = sget(j, "kind"); c.summary = sget(j, "summary"); c.quality = sget(j, "quality");
   c.speed = sget(j, "speed"); c.upstream_url = sget(j, "upstream_url");
+  if (const Json* v = j.get("minutes_per_4min"); v && v->is_num() && v->n > 0) c.minutes_per_4min = v->n;
   if (const Json* s = j.get("stems")) for (auto& x : s->a) if (x.is_str()) c.stems.push_back(x.s);
   const Json* files = j.get("files");
   if (!files || files->t != Json::T::Arr || (files->a.empty() && c.kind != "recipe")) return fail(err, "no files");  // a recipe downloads nothing
@@ -114,6 +118,7 @@ std::vector<CatalogueEntry> list_catalogue(const fs::path& dir, std::vector<std:
 }
 
 // ---- downloader: the system curl, no shell, no extra dependency ---------------------------------------------------------
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)  // iOS: download_ios.mm
 DownloadFn default_downloader() {
   return [](const std::string& url, const fs::path& dest, std::uint64_t, const std::function<void(std::uint64_t)>& bytes_cb,
             const std::atomic<bool>* cancel, std::string* error) -> bool {
@@ -160,6 +165,8 @@ DownloadFn default_downloader() {
 #endif
   };
 }
+
+#endif
 
 // ---- install / list / remove --------------------------------------------------------------------------------------------
 InstallResult install_model(const fs::path& data, const CatalogueEntry& e, bool accept, const std::function<void(float)>& progress,

@@ -26,7 +26,13 @@ struct TrackAnalysis {
 StoredPhrases to_stored_phrases(const PhraseAnalysis& p);
 PhraseAnalysis from_stored_phrases(const StoredPhrases& s);
 
-TrackAnalysis analyse_track(const TrackAudio& audio);
+// The tempo mode and Automatic threshold for one track: its own override ("grid.tempo.<id>"), else the setting
+// "grid.tempo_mode" (auto, steady, dynamic) with "grid.dynamic_percent".
+constexpr int kDynamicPercentDefault = 15, kDynamicPercentMin = 5, kDynamicPercentMax = 50;
+AnalysisOptions analysis_options(Library& lib, std::int64_t track_id);
+std::string tempo_override_key(std::int64_t track_id);
+
+TrackAnalysis analyse_track(const TrackAudio& audio, const AnalysisOptions& options = {});
 
 // Where a track starts when it is loaded, in ms: the user's own main cue, else the analysis suggestion according to the
 // setting `load_cue_mode` (first_downbeat (default) | first_sound | file_start), else 0. A track analysed before load cues

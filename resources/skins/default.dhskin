@@ -60,7 +60,7 @@ template tog bind label on {
 }
 
 template topbar dummy {
-  row h=32 bg=panel radius=r pad=8,0 gap=6 {
+  row show="app.top_row" h=32 bg=panel radius=r pad=8,0 gap=6 {
     label text="@app.title" font=title color=text w=110
     spacer
     button bind="app.language" show="app.multi_language" font=small bg=panel2 border=line border_w=1 radius=r w=40 margin=0,3 {
@@ -75,6 +75,18 @@ template topbar dummy {
       state hover { bg=hover }
       state pressed { bg=press }
       state on { bg=accent color=bg }
+    }
+    use btn bind="app.pad_mode" label="@app.pad_mode" w=84 on=accent
+    use btn bind="app.pads" label="@app.pads" w=84 on=accent
+    button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r w=84 margin=0,3 {
+      state hover { bg=hover }
+      state pressed { bg=press }
+    }
+    button bind="app.shift" show="app.touch" text="@touch.shift" font=small bg=panel2 border=line border_w=1 radius=r w=52 margin=0,3 {
+      state on { bg=warn color=bg }
+    }
+    button bind="app.menu_mode" show="app.touch" text="@touch.menu" font=small bg=panel2 border=line border_w=1 radius=r w=52 margin=0,3 {
+      state on { bg=warn color=bg }
     }
     use btn bind="app.sampler" label="@app.sampler" w=84 on=accent
     use btn bind="app.learn" label="@app.learn" w=84 on=accent
@@ -394,6 +406,7 @@ template library vis {
         use tog bind="browser.trash" label="@browser.trash" on=accent
         use tog bind="browser.edit" label="@browser.edit" on=accent
         use tog bind="browser.add_to" label="@browser.add_to" on=accent
+        use tog bind="browser.stems" label="@browser.stems" on=accent
         button action="window.toggle:browser" show="app.multi_window" text="@browser.pop_out" text_on="@browser.dock" font=small bg=panel2 radius=r w=64 {
           state hover { bg=hover }
           state on { bg=accent color=bg }
@@ -566,5 +579,424 @@ strings {
 window browser role=browser size=1400x460 min=1240x300 title="@window.browser" visible=false place="main over 80 120" {
   column bg=bg pad=4 gap=gap {
     use library vis="app.multi_window"
+  }
+}
+
+// ---- Touch layouts -------------------------------------------------------------------------------------------
+// Used on touch screens only (dh_config.touch), chosen by the screen's size: "phone" (landscape), "phone_tall"
+// (portrait) and "tablet_tall" (tablet portrait). A tablet in landscape uses the desktop windows above.
+// Phones show one page at a time: app.page.<name> switches, show="app.page.<name>" is true on that page.
+
+template pagebtn page label {
+  button bind="app.page.${page}" text="${label}" font=small bg=panel2 border=line border_w=1 radius=r {
+    state pressed { bg=press }
+    state on { bg=accent color=bg }
+  }
+}
+
+template pagebar dummy {
+  row h=40 gap=3 {
+    use pagebtn page=decks label="@page.decks"
+    use pagebtn page=mixer label="@page.mixer"
+    use pagebtn page=fx label="@page.fx"
+    use pagebtn page=library label="@page.library"
+  }
+}
+
+// Two rows: eight buttons in one are cut to "..." on a phone.
+template toolbar dummy {
+  column h=58 gap=2 {
+    row h=28 gap=3 {
+      use tog bind="app.settings" label="@app.settings" on=accent
+      use tog bind="app.sampler" label="@app.sampler" on=accent
+      use tog bind="app.learn" label="@app.learn" on=accent
+      use tog bind="app.export" label="@app.export_usb" on=accent
+      use tog bind="app.pads" label="@app.pads" on=accent
+    }
+    row h=28 gap=3 {
+      button bind="app.rec" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3 {
+        state on { bg=bad color=bg }
+      }
+      use tog bind="app.layout" label="@app.layout_toggle" on=accent
+      use tog bind="app.pad_mode" label="@app.pad_mode" on=accent
+      use tog bind="app.shift" label="@touch.shift" on=warn
+      use tog bind="app.menu_mode" label="@touch.menu" on=warn
+      button bind="app.add_files" show="app.can_add_files" text="@app.add_files" font=small bg=panel2 border=line border_w=1 radius=r margin=0,3
+    }
+  }
+}
+
+// Transport, tempo, platter and pads: what a deck needs while playing.
+template phone_deck n color {
+  column bg=panel radius=r pad=4 gap=3 {
+    row h=30 gap=6 {
+      label bind="deck[${n}].letter" w=20 font=title color=${color}
+      column gap=0 {
+        label bind="deck[${n}].title" font=ui color=text h=15
+        label bind="deck[${n}].artist" font=small color=dim
+      }
+      column w=54 gap=0 {
+        label bind="deck[${n}].bpm" font=title color=text text_align=right h=16
+        label bind="deck[${n}].key" font=small color=dim text_align=right
+      }
+      column w=54 gap=0 {
+        label bind="deck[${n}].time" font=small color=text text_align=right h=15
+        label bind="deck[${n}].loop" font=small color=accent text_align=right
+      }
+    }
+    waveform bind="deck[${n}].waveform" mode=overview color=${color} bg=panel2 radius=2 h=18
+    row flex=3 gap=4 {
+      jog bind="deck[${n}].jog" aspect=1 color=${color} bg=panel2 border=line border_w=1 anim=beat_flash glow=${color}
+      column w=40 gap=2 {
+        button bind="deck[${n}].tempo_range" font=small bg=panel2 border=line border_w=1 radius=r h=18 {
+          state pressed { bg=press }
+        }
+        fader bind="deck[${n}].tempo" orientation=vertical color=${color} bg=panel2 radius=2
+        label bind="deck[${n}].tempo" font=small color=dim text_align=center h=12
+      }
+      column flex=1 gap=4 {
+        button bind="deck[${n}].sync" text="@deck.sync" font=ui bg=panel2 border=line border_w=1 radius=r {
+          state pressed { bg=press }
+          state on { bg=accent color=bg }
+        }
+        button bind="deck[${n}].cue" text="@deck.cue" font=ui bg=panel2 border=line border_w=1 radius=r {
+          state pressed { bg=press }
+          state on { bg=warn color=bg }
+        }
+        button bind="deck[${n}].play" text="@deck.play" text_on="@deck.pause" font=ui bg=panel2 border=line border_w=1 radius=r {
+          state pressed { bg=press }
+          state on { bg=good color=bg }
+        }
+      }
+    }
+    row flex=2 gap=3 {
+      pads bind="deck[${n}].pads" cols=4 rows=2 bg=panel2 radius=r color=${color}
+      column w=40 gap=0 {
+        use tog bind="deck[${n}].pads.bank" label="@deck.pad_bank" on=accent
+        label bind="deck[${n}].pads.bank.label" font=small color=dim text_align=center h=12
+      }
+    }
+  }
+}
+
+// Modes, key and effects of one deck.
+template phone_fx n color {
+  column bg=panel radius=r pad=4 gap=4 {
+    row h=20 gap=6 {
+      label bind="deck[${n}].letter" w=20 font=title color=${color}
+      label bind="deck[${n}].title" font=ui color=text
+    }
+    row gap=3 {
+      use tog bind="deck[${n}].key_lock" label="@deck.key_lock" on=accent
+      use tog bind="deck[${n}].quantize" label="@deck.quantize" on=accent
+      use tog bind="deck[${n}].slip" label="@deck.slip" on=accent
+      use tog bind="deck[${n}].reverse" label="@deck.reverse" on=accent
+      use tog bind="deck[${n}].grid.edit" label="@deck.grid_edit" on=warn
+    }
+    row gap=3 show="deck[${n}].stems.available" {
+      use tog bind="deck[${n}].stem.vocals.active" label="@deck.stem_vocals" on=good
+      use tog bind="deck[${n}].stem.drums.active" label="@deck.stem_drums" on=good
+      use tog bind="deck[${n}].stem.bass.active" label="@deck.stem_bass" on=good
+      use tog bind="deck[${n}].stem.other.active" label="@deck.stem_other" on=good
+    }
+    row gap=3 {
+      use tog bind="deck[${n}].key_shift.minus" label="@deck.key_down" on=accent
+      label bind="deck[${n}].key_shift" font=small color=text text_align=center
+      use tog bind="deck[${n}].key_shift.plus" label="@deck.key_up" on=accent
+      use tog bind="deck[${n}].key_shift.reset" label="@deck.key_reset" on=accent
+      use tog bind="deck[${n}].key_sync" label="@deck.key_sync" on=good
+      use tog bind="deck[${n}].key_match" label="@deck.key_match" on=accent
+    }
+    use fxrow n=${n} s=1 color=${color}
+    use fxrow n=${n} s=2 color=${color}
+    use fxrow n=${n} s=3 color=${color}
+    row gap=3 {
+      use tog bind="deck[${n}].chain" label="@fx.chain" on=accent
+    }
+  }
+}
+
+// The four knobs that sit under the crossfader, and the microphone and master effect rows.
+template phone_master dummy {
+  column gap=4 {
+    row h=22 gap=4 {
+      label text="@mixer.master" font=small color=dim w=52
+      meter bind="mixer.master.level" orientation=horizontal bg=panel
+    }
+    row h=30 gap=4 {
+      button bind="mixer.mic.on" text="@mixer.mic" font=small bg=panel radius=r w=40 {
+        state on { bg=good color=bg }
+      }
+      button bind="mixer.mic.talkover" text="@mixer.talkover" font=small bg=panel radius=r w=44 {
+        state on { bg=accent color=bg }
+      }
+      fader bind="mixer.mic.level" orientation=horizontal color=text bg=panel radius=2
+      meter bind="mixer.mic.meter" orientation=horizontal w=36 bg=panel
+    }
+    row h=30 gap=3 {
+      button bind="mixer.master.fx[1].select" font=small bg=panel radius=r flex=3 {
+        state pressed { bg=press }
+      }
+      button bind="mixer.master.fx[1].on" text="@fx.on" font=small bg=panel radius=r w=36 {
+        state on { bg=accent color=bg }
+      }
+      fader bind="mixer.master.fx[1].wet" orientation=horizontal color=accent bg=panel radius=2 flex=3
+    }
+    row flex=1 gap=6 {
+      knob bind="mixer.master.volume" text="@mixer.master" font=small color=text
+      knob bind="mixer.headphone.volume" text="@mixer.headphones" font=small color=text
+      knob bind="mixer.headphone.mix" text="@mixer.headphone_mix" font=small color=text
+      knob bind="mixer.sampler.level" text="@mixer.sampler" font=small color=accent
+    }
+    fader bind="mixer.crossfader" orientation=horizontal color=accent bg=panel radius=2 h=40
+  }
+}
+
+template phone_library dummy {
+  column gap=3 {
+    row h=30 gap=3 {
+      label bind="browser.search" text="@browser.search" editable=true font=ui color=text bg=panel2 radius=r flex=2 pad=6,0
+      button bind="deck[1].load" text="@browser.load" args="deck=A" font=small color=deck1 bg=panel2 radius=r
+      button bind="deck[2].load" text="@browser.load" args="deck=B" font=small color=deck2 bg=panel2 radius=r
+    }
+    row h=28 gap=3 {
+      use tog bind="browser.add_to" label="@browser.add_to" on=accent
+      use tog bind="browser.edit" label="@browser.edit" on=accent
+      use tog bind="browser.columns" label="@browser.columns" on=accent
+      use tog bind="browser.compatible" label="@browser.compatible" on=good
+      use tog bind="browser.trash" label="@browser.trash" on=accent
+      button bind="browser.remove" show="browser.can_remove" text="@browser.remove" font=small bg=panel2 radius=r
+    }
+    browser bind="browser.tracks" columns="title,artist,bpm,key,time" row_h=32 font=ui color=text
+    row h=32 gap=4 {
+      use tog bind="preview.play" label="@preview.play" on=good
+      use tog bind="preview.stop" label="@preview.stop" on=bad
+      waveform bind="preview.wave" mode=overview color=accent bg=panel2 radius=2 flex=3
+    }
+  }
+}
+
+// The portrait iPad is too narrow for one header row, so the library buttons get their own.
+template tablet_library dummy {
+  row flex=2 gap=gap {
+    column w=220 gap=4 {
+      tree bind="browser.tree" text="@browser.collection" bg=panel radius=r font=ui color=text
+      row h=30 gap=3 {
+        use tog bind="browser.playlist.add_list" label="@playlist.add_list" on=accent
+        use tog bind="browser.playlist.add_folder" label="@playlist.add_folder" on=accent
+        use tog bind="browser.playlist.add_smart" label="@playlist.add_smart" on=accent
+      }
+      row h=30 gap=3 {
+        use tog bind="browser.playlist.rename" label="@playlist.rename" on=accent
+        use tog bind="browser.playlist.delete" label="@playlist.delete" on=bad
+        use tog bind="browser.playlist.share" label="@playlist.share" on=accent
+      }
+    }
+    column bg=panel radius=r pad=6 gap=4 {
+      row h=32 gap=4 {
+        label bind="browser.search" text="@browser.search" editable=true font=ui color=text bg=panel2 radius=r flex=2 pad=6,0
+        label bind="browser.count" text="@browser.tracks" font=small color=dim w=70
+        button bind="deck[1].load" text="@browser.load" args="deck=A" font=small color=deck1 bg=panel2 radius=r
+        button bind="deck[2].load" text="@browser.load" args="deck=B" font=small color=deck2 bg=panel2 radius=r
+      }
+      row h=30 gap=3 {
+        use tog bind="browser.add_to" label="@browser.add_to" on=accent
+        use tog bind="browser.edit" label="@browser.edit" on=accent
+        use tog bind="browser.locate" label="@browser.locate" on=accent
+        use tog bind="browser.trash" label="@browser.trash" on=accent
+        button bind="browser.remove" show="browser.can_remove" text="@browser.remove" font=small bg=panel2 radius=r
+      }
+      row h=30 gap=3 {
+        use tog bind="browser.compatible" label="@browser.compatible" on=good
+        use tog bind="browser.columns" label="@browser.columns" on=accent
+        use tog bind="browser.layouts" label="@browser.layouts" on=accent
+        use tog bind="browser.split" label="@browser.split" on=accent
+      }
+      browser bind="browser.tracks" columns="title,artist,bpm,key,time" row_h=32 font=ui color=text
+      row h=32 gap=4 {
+        use tog bind="preview.play" label="@preview.play" on=good
+        use tog bind="preview.stop" label="@preview.stop" on=bad
+        waveform bind="preview.wave" mode=overview color=accent bg=panel2 radius=2 flex=3
+        fader bind="preview.level" orientation=horizontal color=text bg=panel2 radius=2 w=70
+      }
+    }
+  }
+}
+
+template phone_lists dummy {
+  column gap=3 {
+    tree bind="browser.tree" text="@browser.collection" bg=panel radius=r font=ui color=text
+    row h=30 gap=3 {
+      use tog bind="browser.playlist.add_list" label="@playlist.add_list" on=accent
+      use tog bind="browser.playlist.add_folder" label="@playlist.add_folder" on=accent
+      use tog bind="browser.playlist.add_smart" label="@playlist.add_smart" on=accent
+    }
+    row h=30 gap=3 {
+      use tog bind="browser.playlist.rename" label="@playlist.rename" on=accent
+      use tog bind="browser.playlist.delete" label="@playlist.delete" on=bad
+      use tog bind="browser.playlist.share" label="@playlist.share" on=accent
+    }
+  }
+}
+
+// iPhone portrait has no height for two rows of playlist buttons.
+template phone_lists_tall dummy {
+  column gap=3 {
+    tree bind="browser.tree" text="@browser.collection" bg=panel radius=r font=ui color=text
+    row h=30 gap=2 {
+      use tog bind="browser.playlist.add_list" label="@playlist.add_list" on=accent
+      use tog bind="browser.playlist.add_folder" label="@playlist.add_folder" on=accent
+      use tog bind="browser.playlist.add_smart" label="@playlist.add_smart" on=accent
+      use tog bind="browser.playlist.rename" label="@playlist.rename" on=accent
+      use tog bind="browser.playlist.delete" label="@playlist.delete" on=bad
+      use tog bind="browser.playlist.share" label="@playlist.share" on=accent
+    }
+  }
+}
+
+window phone size=760x380 min=560x300 title="@app.title" {
+  column bg=bg pad=3 gap=3 {
+    row h=58 gap=8 {
+      use pagebar dummy=1
+      use toolbar dummy=1
+    }
+    column h=56 gap=2 show="app.page.decks" {
+      waveform bind="deck[1].waveform" mode=zoomed color=deck1 bg=panel radius=r
+      waveform bind="deck[2].waveform" mode=zoomed color=deck2 bg=panel radius=r
+      waveform bind="deck[3].waveform" mode=zoomed color=deck3 bg=panel radius=r show="app.layout"
+      waveform bind="deck[4].waveform" mode=zoomed color=deck4 bg=panel radius=r show="app.layout"
+    }
+    column show="app.page.decks" {
+      row gap=4 show="!app.layout" {
+        use phone_deck n=1 color=deck1
+        use phone_deck n=2 color=deck2
+      }
+      row gap=4 show="app.layout" {
+        use phone_deck n=3 color=deck3
+        use phone_deck n=4 color=deck4
+      }
+    }
+    row gap=4 show="app.page.mixer" {
+      use strip n=1 color=deck1
+      column show="app.layout" w=90 {
+        use strip4 n=3 color=deck3
+      }
+      column w=300 bg=panel2 radius=r pad=4 {
+        use phone_master dummy=1
+      }
+      column show="app.layout" w=90 {
+        use strip4 n=4 color=deck4
+      }
+      use strip n=2 color=deck2
+    }
+    column show="app.page.fx" {
+      row gap=4 show="!app.layout" {
+        use phone_fx n=1 color=deck1
+        use phone_fx n=2 color=deck2
+      }
+      row gap=4 show="app.layout" {
+        use phone_fx n=3 color=deck3
+        use phone_fx n=4 color=deck4
+      }
+    }
+    row gap=4 show="app.page.library" {
+      column w=200 {
+        use phone_lists dummy=1
+      }
+      use phone_library dummy=1
+    }
+  }
+}
+
+window phone_tall size=400x780 min=320x520 title="@app.title" {
+  column bg=bg pad=3 gap=3 {
+    use pagebar dummy=1
+    use toolbar dummy=1
+    column h=72 gap=2 show="app.page.decks" {
+      waveform bind="deck[1].waveform" mode=zoomed color=deck1 bg=panel radius=r
+      waveform bind="deck[2].waveform" mode=zoomed color=deck2 bg=panel radius=r
+      waveform bind="deck[3].waveform" mode=zoomed color=deck3 bg=panel radius=r show="app.layout"
+      waveform bind="deck[4].waveform" mode=zoomed color=deck4 bg=panel radius=r show="app.layout"
+    }
+    column gap=4 show="app.page.decks" {
+      column gap=4 show="!app.layout" {
+        use phone_deck n=1 color=deck1
+        use phone_deck n=2 color=deck2
+      }
+      column gap=4 show="app.layout" {
+        use phone_deck n=3 color=deck3
+        use phone_deck n=4 color=deck4
+      }
+      fader bind="mixer.crossfader" orientation=horizontal color=accent bg=panel radius=2 h=36
+    }
+    column gap=4 show="app.page.mixer" {
+      row flex=1 gap=4 bg=panel2 radius=r pad=4 {
+        use strip n=1 color=deck1
+        column show="app.layout" {
+          use strip4 n=3 color=deck3
+        }
+        column show="app.layout" {
+          use strip4 n=4 color=deck4
+        }
+        use strip n=2 color=deck2
+      }
+      column h=230 bg=panel2 radius=r pad=4 {
+        use phone_master dummy=1
+      }
+    }
+    column show="app.page.fx" {
+      column gap=4 show="!app.layout" {
+        use phone_fx n=1 color=deck1
+        use phone_fx n=2 color=deck2
+      }
+      column gap=4 show="app.layout" {
+        use phone_fx n=3 color=deck3
+        use phone_fx n=4 color=deck4
+      }
+    }
+    column gap=4 show="app.page.library" {
+      column h=120 {
+        use phone_lists_tall dummy=1
+      }
+      use phone_library dummy=1
+    }
+  }
+}
+
+window tablet_tall size=830x1160 min=700x900 title="@app.title" {
+  column bg=bg pad=4 gap=gap {
+    use topbar dummy=1
+    column h=14% gap=2 {
+      waveform bind="deck[1].waveform" mode=zoomed color=deck1 bg=panel radius=r
+      waveform bind="deck[2].waveform" mode=zoomed color=deck2 bg=panel radius=r
+    }
+    use gridtools n=1 color=deck1
+    use gridtools n=2 color=deck2
+    column h=26% {
+      row gap=gap show="!app.layout" {
+        use phone_deck n=1 color=deck1
+        use phone_deck n=2 color=deck2
+      }
+      row gap=gap show="app.layout" {
+        use phone_deck n=3 color=deck3
+        use phone_deck n=4 color=deck4
+      }
+    }
+    row h=22% gap=gap {
+      use phone_fx n=1 color=deck1
+      column w=300 bg=panel2 radius=r pad=6 gap=4 {
+        row flex=1 gap=8 {
+          use strip n=1 color=deck1
+          use strip n=2 color=deck2
+        }
+        fader bind="mixer.crossfader" orientation=horizontal color=accent bg=panel radius=2 h=30
+      }
+      use phone_fx n=2 color=deck2
+    }
+    row h=96 bg=panel2 radius=r pad=6 gap=8 {
+      use phone_master dummy=1
+    }
+    use tablet_library dummy=1
+    use statusbar dummy=1
   }
 }

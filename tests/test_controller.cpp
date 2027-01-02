@@ -52,6 +52,26 @@ int main(int argc, char** argv) {
   CHECK(!parse_mapping("name \"x\"\nmatch \"x\"\nin button 90 ZZ play\n", bad, error));
   CHECK(error.find("line 3") != std::string::npos);
 
+  {  // pitch bend (a tempo slider on many controllers): both data bytes are the position
+    Mapping bend;
+    CHECK(!parse_mapping("name \"b\"\nmatch \"b\"\nin bend B0 tempo deck=1\n", bend, error));  // not a bend status
+    CHECK(parse_mapping("name \"b\"\nmatch \"DDJ-FLX4\"\nin bend E0 tempo deck=1\n", bend, error));
+    Sink s;
+    FakeIO bend_io;
+    ControllerHub h(s, {bend});
+    h.set_io(&bend_io);
+    const auto at = [&](std::uint8_t lsb, std::uint8_t msb) {
+      const std::uint8_t msg[3] = {0xE0, lsb, msb};
+      h.midi("DDJ-FLX4", msg, 3);
+      return s.last();
+    };
+    CHECK(at(0x00, 0x00).op == Op::Tempo && s.last().deck == 0 && s.last().f == -1.0f);
+    CHECK(at(0x7F, 0x7F).f == 1.0f);
+    CHECK(std::fabs(at(0x00, 0x40).f) < 0.001f);
+    const float coarse = s.last().f;
+    CHECK(at(0x7F, 0x40).f > coarse);  // the low byte counts too
+  }
+
   Sink sink;
   FakeIO io;
   ControllerHub hub(sink, {m});
@@ -154,7 +174,7 @@ int main(int argc, char** argv) {
   CHECK(hub.connected().empty());
 
   // ---- shipped and example mappings parse cleanly ----
-  for (const char* file : {"controllers/ddj-flx4.dhmap", "controllers/generic-2deck.dhmap.example",
+  for (const char* file : {"controllers/ddj-flx4.dhmap", "controllers/ddj-sb2.dhmap", "controllers/generic-2deck.dhmap.example",
                            "controllers/shift-layer.dhmap.example"}) {
     std::ifstream ef(file);
     CHECK(ef.good());
@@ -817,7 +837,156 @@ out 94 73 color_fx deck=1 effect=crush
     r.send(0x90, 0x02, 0x7F);
     CHECK(!r.sink.commands.empty());
   }
+  {  // the user's pad set-up, SHIFT as the unit's own software has it, and SMART CFX (the shipped DDJ-FLX4 mapping)
+    PadConfig pc;
+    CHECK(PadConfig::from_text(pc.to_text()) == pc);
+    CHECK(PadConfig::from_text("garbage;jump=x;fx=nothing:x;hotcue=99") == PadConfig());
+    pc.hotcue[2] = 5;
+    pc.jump[0] = -4;
+    pc.fx[8] = pad_effect_kind("flanger");
+    pc.fx_beats[8] = 2;
+    CHECK(pad_effect_kind("flanger") > 0 && PadConfig::from_text(pc.to_text()) == pc && !(pc == PadConfig()));
+    Sink s2;
+    FakeIO i2;
+    ControllerHub h2(s2, {m});
+    h2.set_io(&i2);
+    CHECK(h2.connected().size() == 1);
+    const auto note = [&](std::uint8_t st, std::uint8_t d1, std::uint8_t v) {
+      const std::uint8_t msg[3] = {st, d1, v};
+      h2.midi("DDJ-FLX4", msg, 3);
+    };
+    const auto press = [&](std::uint8_t st, std::uint8_t d1) { note(st, d1, 0x7F); };
+    const auto release = [&](std::uint8_t st, std::uint8_t d1) { note(st, d1, 0x00); };
+    h2.set_pad_config(pc);
+    press(0x97, 0x02);  // pad 3 now holds hot cue 6
+    CHECK(s2.last().op == Op::HotCueDown && s2.last().i == 5);
+    release(0x97, 0x02);
+    press(0x98, 0x02);  // SHIFT + pad 3 deletes that cue
+    CHECK(s2.last().op == Op::HotCueClear && s2.last().i == 5);
+    h2.set_pad_mode(0, 2);
+    CHECK(pad_state_mode(h2.pad_state(), 0) == 2 && pad_state_mode(h2.pad_state(), 1) == 0);
+    press(0x97, 0x20);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == -4.0f);
+    std::size_t n = s2.commands.size();
+    press(0x98, 0x27);  // SHIFT + pad 8: every jump size doubles; no jump
+    CHECK(s2.commands.size() == n && pad_state_jump_page(h2.pad_state()) == 1);
+    press(0x97, 0x20);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == -8.0f);
+    press(0x98, 0x26);  // and back
+    press(0x98, 0x26);
+    CHECK(pad_state_jump_page(h2.pad_state()) == -1);
+    press(0x97, 0x21);
+    CHECK(s2.last().op == Op::BeatJump && s2.last().f == 0.5f);
+    h2.set_pad_mode(0, 1);
+    n = s2.commands.size();
+    press(0x98, 0x10);  // SHIFT + pad 1 in pad FX: pad 9
+    bool picked = false, timed = false;
+    for (std::size_t i = n; i < s2.commands.size(); ++i) {
+      picked = picked || (s2.commands[i].op == Op::FxSelect && static_cast<int>(s2.commands[i].d) == pad_effect_kind("flanger"));
+      timed = timed || (s2.commands[i].op == Op::FxTime && s2.commands[i].f == 2.0f);
+    }
+    CHECK(picked && timed && s2.last().op == Op::FxEnable && s2.last().f == 1.0f);
+    release(0x98, 0x10);
+    CHECK(s2.last().op == Op::FxEnable && s2.last().f == 0.0f);
+    h2.set_pad_mode(0, 3);  // sampler: SHIFT + pad stops a loop, leaves a one-shot alone, loads into an empty slot
+    DeckView dv[kMaxDecks]{};
+    MixerView mx{};
+    SamplerView sv[kSamplerSlots]{};
+    sv[0].loaded = true;
+    sv[1].loaded = sv[1].loop = true;
+    h2.tick(dv, kMaxDecks, &mx, sv, kSamplerSlots, 0.0);
+    n = s2.commands.size();
+    press(0x98, 0x30);
+    CHECK(s2.commands.size() == n && s2.loaded == -1);
+    press(0x98, 0x31);
+    CHECK(s2.commands.size() == n + 1 && s2.last().op == Op::SamplerStop && s2.last().deck == 1 && s2.last().i == 0);
+    press(0x98, 0x32);
+    CHECK(s2.commands.size() == n + 1 && s2.loaded == kLoadToSamplerSlot + 2);
+    n = s2.commands.size();
+    press(0x96, 0x00);  // SMART CFX: the next colour effect on both decks
+    CHECK(s2.commands.size() == n + 2 && s2.commands[n].op == Op::ColorFx && s2.commands[n].deck == 0 && s2.last().op == Op::ColorFx && s2.last().deck == 1);
+  }
   CHECK(std::string(pad_mode_name(3)) == "sampler" && std::string(pad_mode_name(8)) == "stems" && std::string(pad_mode_name(9)).empty());
+
+  {  // ---- the shipped DDJ-SB2 mapping: the messages of the manufacturer's list do what the unit's labels say ----
+    std::ifstream sf("controllers/ddj-sb2.dhmap");
+    CHECK(sf.good());
+    std::stringstream st;
+    st << sf.rdbuf();
+    Mapping sb;
+    std::string err;
+    if (!parse_mapping(st.str(), sb, err)) std::fprintf(stderr, "%s\n", err.c_str());
+    CHECK(err.empty() && sb.name == "DDJ-SB2" && sb.master_channel == 0 && sb.phones_channel == 2 && sb.init.size() == 4);
+    Rig r(sb, "PIONEER DDJ-SB2");  // matched by a part of the device's name
+    Sink& k = r.sink;
+    CHECK(r.hub->connected().size() == 1);
+    for (std::uint8_t ch = 0; ch < 4; ++ch) CHECK(r.io.has(static_cast<std::uint8_t>(0x90 + ch), 0x17, 0x7F));  // vinyl mode, every deck
+    // The unit switches a side to deck 3 / 4 by itself and then sends on that deck's channel.
+    for (std::uint8_t d = 0; d < 4; ++d) {
+      r.send(static_cast<std::uint8_t>(0x90 + d), 0x0B, 0x7F);  // PLAY
+      CHECK(k.last().op == Op::PlayToggle && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x90 + d), 0x0C, 0x7F);  // CUE
+      CHECK(k.last().op == Op::CueDown && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x90 + d), 0x0C, 0x00);
+      CHECK(k.last().op == Op::CueUp && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x03, 0x7F);  // hot cue pad 4 (pads: channels 8..11)
+      CHECK(k.last().op == Op::HotCueDown && k.last().i == 3 && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x0B, 0x7F);  // SHIFT + pad 4
+      CHECK(k.last().op == Op::HotCueClear && k.last().i == 3 && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x41, 0x7F);  // hot cue 5-8 mode, pad 2 = hot cue 6
+      CHECK(k.last().op == Op::HotCueDown && k.last().i == 5 && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x12, 0x7F);  // auto loop pad 3 = 4 beats
+      CHECK(k.last().op == Op::BeatLoop && k.last().f == 4.0f && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x20, 0x7F);  // manual loop: in, out, exit, reloop
+      CHECK(k.last().op == Op::LoopIn && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x21, 0x7F);
+      CHECK(k.last().op == Op::LoopOut && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x22, 0x7F);
+      CHECK(k.last().op == Op::LoopExit && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x97 + d), 0x23, 0x7F);
+      CHECK(k.last().op == Op::Reloop && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0xB0 + d), 0x13, 0x7F);  // channel fader, 14-bit
+      r.send(static_cast<std::uint8_t>(0xB0 + d), 0x33, 0x7F);
+      CHECK(k.last().op == Op::Fader && k.last().deck == d && k.last().f > 0.999f);
+      r.send(0xB6, static_cast<std::uint8_t>(0x17 + d), 0x7F);  // FILTER CH1..CH4
+      CHECK(k.last().op == Op::Filter && k.last().deck == d);
+      r.send(static_cast<std::uint8_t>(0x90 + d), 0x1A, 0x7F);  // KEY LOCK
+      CHECK(k.last().op == Op::KeyLock && k.last().deck == d);
+      r.send(0x96, static_cast<std::uint8_t>(0x46 + d), 0x7F);  // LOAD
+      CHECK(k.loaded == d);
+    }
+    r.send(0x90, 0x36, 0x7F);  // jog: touch, then the platter clockwise (65 = one tick) and the wheel side back
+    CHECK(k.last().op == Op::JogTouch && k.last().i == 1);
+    r.send(0xB0, 0x22, 0x41);
+    CHECK(k.last().op == Op::JogTurn && k.last().i == 1 && k.last().d > 0);
+    r.send(0xB1, 0x21, 0x3F);
+    CHECK(k.last().op == Op::JogTurn && k.last().i == 0 && k.last().d < 0 && k.last().deck == 1);
+    r.send(0xB2, 0x00, 0x7F);  // tempo deck 3: maximum is the "+" end
+    r.send(0xB2, 0x20, 0x7F);
+    CHECK(k.last().op == Op::Tempo && k.last().deck == 2 && k.last().f > 0.999f);
+    r.send(0xB6, 0x1F, 0x00);  // crossfader hard left
+    r.send(0xB6, 0x3F, 0x00);
+    CHECK(k.last().op == Op::Crossfader && k.last().f == 0.0f);
+    const int before = k.browsed;
+    r.send(0xB6, 0x40, 0x01);  // BROWSE one step clockwise, then press
+    CHECK(k.browsed == before + 1);
+    r.send(0xB6, 0x40, 0x7F);
+    CHECK(k.browsed == before);
+    r.send(0x96, 0x41, 0x7F);
+    CHECK(k.presses == 1);
+    std::size_t sent_before = k.commands.size();
+    r.send(0x97, 0x30, 0x7F);  // sampler pad 1
+    CHECK(k.commands.size() == sent_before + 1 && k.last().i == 0);
+    r.send(0x94, 0x47, 0x7F);  // FX1 ON 1: deck 1's first effect slot; FX2 knob 3: deck 2's third
+    CHECK(k.commands.size() == sent_before + 2 && k.last().deck == 0);
+    r.send(0xB5, 0x06, 0x7F);
+    r.send(0xB5, 0x26, 0x7F);
+    CHECK(k.last().deck == 1);
+    sent_before = k.commands.size();
+    r.send(0x90, 0x72, 0x7F);  // DECK: the unit's own business
+    r.send(0x90, 0x70, 0x7F);  // PAD TRANS: not mapped
+    CHECK(k.commands.size() == sent_before);
+  }
 
   std::puts("controller ok");
   return 0;

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "deckhand/audio/engine.hpp"
+#include "deckhand/midi/pad_config.hpp"
 
 namespace deckhand {
 
@@ -67,6 +68,7 @@ std::unique_ptr<HidIO> create_hid_io(HidIO::Receive receive, HidIO::Changed chan
 // ---- mapping ----------------------------------------------------------------------
 enum class InKind : std::uint8_t {
   Button, Abs, Abs14, Rel, Rel2,
+  Bend,  // MIDI pitch bend: 14 bits in the two data bytes, so it is matched by its status byte alone (data1 = 0)
   // HID report fields: HidButton (also `touch`), HidAbs (normalised 0..1), HidRel (wrapping running
   // position, delta with wrap handling), HidDelta (the field is itself a signed per-report delta)
   HidButton, HidAbs, HidRel, HidDelta,
@@ -155,6 +157,10 @@ struct InRule {
   int modifier = -1;              // action modifier: which one it holds
   int fx_unit = -1;               // effect unit (0-based) whose assignment the effect actions follow; -1 = deck= / unit=master
   int fx_target = -1;             // fx_assign: 0..3 deck, kFxMaster
+  int userpad = -1;               // userpad=1..16 (0-based here): hotcue / padfx / beatjump take what the user set for this pad
+  bool loops_only = false;        // sampler_stop loops=1: stops the slot only if it is a loop (a one-shot plays on); an empty
+                                  // slot gets the track selected in the browser instead
+  int page = 0;                   // beatjump page=-1|1: no jump; halves / doubles every userpad jump size ("beat down / up")
 };
 
 struct OutRule {
@@ -175,6 +181,7 @@ struct OutRule {
   bool has_deck = false;             // deck= was written (a deck layer shift applies to the rule)
   int effect = -1, offset = 0, modifier = -1;
   int fx_unit = -1, fx_target = -1;  // fx_on: follow unit N's assignment; fx_assign: lit while unit N is on target
+  int userpad = -1;                  // userpad=1..16 (0-based here): hotcue / fx_on show what the user set for this pad
 };
 
 // One output report of a HID device: the hub composes it from this template plus the out rules.
@@ -321,6 +328,11 @@ class ControllerHub {
   bool learn_commit();
   std::vector<std::string> connected() const;  // mapping names in use
   // ---- per-controller settings (see DeviceOptions); keyed by mapping name, effective at once ----
+  // ---- pads: what rules with userpad= do, the pad mode of each deck and SHIFT (for the pads shown on screen) ----
+  void set_pad_config(const PadConfig& c);
+  PadConfig pad_config() const;
+  unsigned pad_state() const;             // see pad_state_mode / pad_state_shift (pad_config.hpp)
+  void set_pad_mode(int deck, int mode);  // as if the controller's pad mode button was pressed (also with none connected)
   void set_device_options(const std::string& mapping_name, const DeviceOptions& o);
   DeviceOptions device_options(const std::string& mapping_name) const;
   // Deck layer of a connected two-deck controller (0 = decks 1/2, 1 = decks 3/4) and a switch for the panel / API
@@ -372,6 +384,9 @@ class ControllerHub {
     bool have_deck[kMaxDecks] = {false, false, false, false};
     MixerView mixer;
     bool have_mixer = false;
+    bool sampler_loop[kSamplerSlots] = {};    // slot plays as a loop (from tick())
+    bool sampler_loaded[kSamplerSlots] = {};  // slot holds a sample (from tick())
+    bool have_samplers = false;
     std::uint8_t slices[kSamplerSlots] = {};  // sampler slots cut into 8 / 16 slices (from tick(), else our own commands)
   };
   struct Learn;
@@ -412,6 +427,9 @@ class ControllerHub {
   bool learn_gamepads_ = false;
   std::vector<std::pair<int, int>> learn_allow_;
   std::vector<HidDeviceInfo> hid_known_;  // devices seen by the last scan (learn_header, names)
+  PadConfig pad_config_;
+  int jump_page_ = 0;                       // beat jump sizes of the userpad pads are multiplied by 2^jump_page_
+  int pad_mode_[kMaxDecks] = {0, 0, 0, 0};  // the mode chosen last per deck: what a controller that connects starts with
   bool mic_on_ = false, mic_talk_ = false;  // last mic command the hub sent (LED states mic_on / mic_talkover)
   mutable std::mutex mutex_;
   std::vector<Active> active_;

@@ -20,6 +20,8 @@ class HubApi {
   virtual std::string learn_device() = 0;
   virtual std::string learn_error() = 0;
   virtual bool learn_commit() = 0;
+  // HID: the "hid ..." line of a new mapping file ("" for MIDI, and from a hub that cannot tell).
+  virtual std::string learn_header() { return {}; }
   virtual std::vector<std::string> connected() = 0;
   virtual bool audio_hint(std::string& match, int& master, int& phones) = 0;
   // Per-controller settings (jog sensitivity, calibration, soft takeover, LEDs), mapping reload and choice. The defaults
@@ -30,6 +32,10 @@ class HubApi {
   virtual double jog_ticks(const std::string& mapping) { (void)mapping; return 0; }
   virtual bool reload_mappings(const std::vector<Mapping>& mappings) { (void)mappings; return false; }
   virtual bool prefer_mappings(const std::vector<std::string>& names) { (void)names; return false; }
+  // Pads: what the configurable pads do, a deck's pad mode, and mode + SHIFT of every deck (pad_state_mode / _shift).
+  virtual bool set_pad_config(const PadConfig& c) { (void)c; return false; }
+  virtual bool set_pad_mode(int deck, int mode) { (void)deck; (void)mode; return false; }
+  virtual unsigned pad_state() { return 0; }
 };
 
 class LocalHub final : public HubApi {
@@ -42,6 +48,7 @@ class LocalHub final : public HubApi {
   std::string learn_device() override { return h_.learn_device(); }
   std::string learn_error() override { return h_.learn_error(); }
   bool learn_commit() override { return h_.learn_commit(); }
+  std::string learn_header() override { return h_.learn_header(); }
   std::vector<std::string> connected() override { return h_.connected(); }
   bool audio_hint(std::string& m, int& a, int& b) override { return h_.audio_hint(m, a, b); }
   bool set_options(const std::string& mapping, const DeviceOptions& o) override { h_.set_device_options(mapping, o); return true; }
@@ -53,6 +60,9 @@ class LocalHub final : public HubApi {
   double jog_ticks(const std::string& mapping) override { return h_.last_jog_ticks(mapping); }
   bool reload_mappings(const std::vector<Mapping>& mappings) override { h_.reload_mappings(mappings); return true; }
   bool prefer_mappings(const std::vector<std::string>& names) override { h_.prefer_mappings(names); return true; }
+  bool set_pad_config(const PadConfig& c) override { h_.set_pad_config(c); return true; }
+  bool set_pad_mode(int deck, int mode) override { h_.set_pad_mode(deck, mode); return true; }
+  unsigned pad_state() override { return h_.pad_state(); }
 
  private:
   ControllerHub& h_;
@@ -83,6 +93,9 @@ class RemoteHub final : public HubApi {
   double jog_ticks(const std::string& mapping) override { return e_.hub_jog_ticks(mapping); }
   bool reload_mappings(const std::vector<Mapping>&) override { return e_.hub_reload_mappings(); }  // the engine process reads its own folders
   bool prefer_mappings(const std::vector<std::string>& names) override { return e_.hub_prefer_mappings(names); }
+  bool set_pad_config(const PadConfig& c) override { return e_.hub_set_pad_config(c.to_text()); }
+  bool set_pad_mode(int deck, int mode) override { return e_.hub_set_pad_mode(deck, mode); }
+  unsigned pad_state() override { return e_.hub_pad_state(); }
 
  private:
   RemoteEngine& e_;

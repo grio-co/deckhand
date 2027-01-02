@@ -25,6 +25,8 @@ const ColDef kCols[] = {
     {"plays", 52, false, true, SortKey::PlayCount},  {"played", 90, false, false, SortKey::LastPlayed},
     {"color", 44, false, false, SortKey::Color},     {"format", 54, false, false, SortKey::Format},
     {"bitrate", 62, false, true, SortKey::Bitrate},
+    {"preview", 230, false, false, SortKey::Default},  // the whole track's waveform with its cues; a click plays from there
+    {"stems", 62, false, false, SortKey::Default},    // waiting, progress, ready or failed (click: why)
     {"source", 1.0f, true, false, SortKey::Default},  // folder view: the playlist a track came from
 };
 constexpr int kColCount = static_cast<int>(sizeof kCols / sizeof kCols[0]);
@@ -81,7 +83,21 @@ void App::load_browser_settings(const std::string& skin_default) {
   if (bcols_.empty())
     for (const std::string& id : split(skin_default, ','))
       if (col_def(id) && std::find(bcols_.begin(), bcols_.end(), id) == bcols_.end()) bcols_.push_back(id);
-  if (bcols_.empty()) bcols_ = {"title", "artist", "bpm", "key", "time"};
+  if (bcols_.empty()) bcols_ = {"preview", "title", "artist", "bpm", "key", "time"};
+  if (lib_->setting("browser.preview_offered", "") != "1") {  // once: the preview column joins an existing layout, in front
+    lib_->set_setting("browser.preview_offered", "1");
+    if (std::find(bcols_.begin(), bcols_.end(), "preview") == bcols_.end()) {
+      bcols_.insert(bcols_.begin(), "preview");
+      save_browser_settings();
+    }
+  }
+  if (lib_->setting("browser.stems_offered", "") != "1") {  // once: the stems column joins an existing layout
+    lib_->set_setting("browser.stems_offered", "1");
+    if (std::find(bcols_.begin(), bcols_.end(), "stems") == bcols_.end()) {
+      bcols_.insert(std::find(bcols_.begin(), bcols_.end(), "bpm"), "stems");
+      save_browser_settings();
+    }
+  }
   bwidth_.clear();
   for (const std::string& kv : split(lib_->setting("browser.widths", ""), ',')) {
     const auto eq = kv.find('=');
@@ -177,8 +193,12 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
     const ColDef* d = col_def(id);
     if (!d) continue;
     if (id == "source" && view_ != TreeItem::Folder) continue;  // only a folder view knows where a track came from
+    // A phone's list has no room for the wide columns (with them the title and artist vanish); a tablet held upright
+    // has room for a shorter Preview.
+    if (touch_ && table.w < 500 && (id == "preview" || id == "stems")) continue;
     const auto it = bwidth_.find(id);
-    cols.push_back({d, it != bwidth_.end() ? it->second : d->w});
+    const float cw = it != bwidth_.end() ? it->second : d->w;
+    cols.push_back({d, touch_ && table.w < 700 && id == "preview" ? std::min(cw, 130.0f) : cw});
   }
   if (cols.empty()) return;
   const float badge = 30;
@@ -265,6 +285,13 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
   for (int i = first; i < last; ++i) {
     const TrackRow& t = rows_[static_cast<std::size_t>(i)];
     const Rect row{body.x, body.y + static_cast<float>(i) * row_h - scroll_, body.w, row_h};
+    if (in_.context && row.contains(in_.x, in_.y) && body.contains(in_.x, in_.y)) {  // right-click: the row joins or becomes the selection
+      if (multi_.count(i) == 0 && i != sel_) {
+        multi_.clear();
+        sel_ = i;
+      }
+      track_menu(t.id);
+    }
     const bool chosen = multi_.count(i) != 0 || i == sel_;
     if (chosen) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.accent, focus_tree_ ? 70 : (i == sel_ ? 150 : 100)));
     else if (i % 2) dl_.rect(row.x, row.y, row.w, row.h, with_alpha(th.text, 8));
@@ -274,7 +301,15 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
       if (views_[di].loaded && views_[di].track_id == t.id)
         dl_.text(row.x + 6 + 9.0f * static_cast<float>(di), ty + 1, deck_letter(di), 10, deck_color(di), Align::Left, 0, 1);
     }
+    if (dynamic_ids_.count(t.id)) {  // the grid has more than one tempo: worth a look
+      dl_.text(row.x + badge - 24, ty, "~", 12, th.accent, Align::Left, 0, 1);
+      tip({row.x + badge - 26, row.y, 12, row.h}, T("browser.dynamic_tip"));
+    }
     if (missing) dl_.text(row.x + badge - 12, ty, "!", 12, th.warn, Align::Left, 0, 1);
+    else if (track_remote(t)) {  // plays from a share or an external drive
+      draw_remote_mark(row.x + badge - 14, ty, th.accent);
+      tip({row.x + badge - 16, row.y, 16, row.h}, T("local.tip_remote"));
+    }
     bool cell_click = false;  // a click that belongs to a cell (rating, colour) does not select the row
     for (std::size_t c = 0; c < cols.size(); ++c) {
       const std::string id = cols[c].def->id;
@@ -296,7 +331,21 @@ void App::draw_tracks_locked(const Rect& table, const ui::Theme& th, float row_h
       else if (id == "played" && t.last_played_ms > 0) dl_.text(x0[c] + 4, ty, date_only(t.last_played_ms / 1000), 12, soft, Align::Left, cw - 6);
       else if (id == "format") dl_.text(x0[c] + 4, ty, upper(t.format), 12, soft, Align::Left, cw - 6);
       else if (id == "bitrate" && t.bitrate > 0) dl_.text(x1[c] - 8, ty, std::to_string(t.bitrate), 12, soft, Align::Right);
-      else if (id == "rating") {  // five dots: click one to set the rating, click the last lit one again to clear
+      else if (id == "preview") {
+        if (draw_row_wave({x0[c] + 2, row.y + 2, cw - 8, row_h - 4}, t, in_.pressed && body.contains(in_.x, in_.y))) cell_click = true;
+      } else if (id == "stems" && stems_) {
+        const StemRowState s = stems_->row_state(t.id);
+        using Kind = StemRowState::Kind;
+        const std::string text = s.kind == Kind::Queued    ? T("stems.col_queued")
+                                 : s.kind == Kind::Running ? fmt("%.0f%%", s.progress * 100.0)
+                                 : s.kind == Kind::Ready   ? T("stems.col_ready")
+                                 : s.kind == Kind::Failed  ? T("stems.col_failed")
+                                                           : std::string();
+        dl_.text(x0[c] + 4, ty, skin_->fit(text, 12, 0, cw - 6), 12, s.kind == Kind::Failed ? th.warn : soft, Align::Left, cw - 6);
+        const Rect cell{x0[c], row.y, cw, row_h};
+        if (s.kind == Kind::Failed && in_.pressed && cell.contains(in_.x, in_.y) && body.contains(in_.x, in_.y))
+          set_status(T("status.stems_failed", {{"title", t.title}, {"error", s.error}}));  // the click still selects the row
+      } else if (id == "rating") {  // five dots: click one to set the rating, click the last lit one again to clear
         const float dw = std::min(15.0f, (cw - 8) / 5.0f), cy = row.y + row_h / 2;
         for (int k = 1; k <= 5; ++k) {
           const float cx = x0[c] + 6 + dw * (static_cast<float>(k) - 0.5f);
@@ -725,18 +774,10 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   PreviewInfo info;
   info.id = track_id;
   info.title = row->artist.empty() ? row->title : row->artist + " - " + row->title;
-  const std::size_t columns = 600, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 600);
+  info.overview.resize(600);  // a track without a waveform: flat
+  store_overview(lib, track_id, *audio);
+  const double start_at = preview_seek_frac_.exchange(-1);
   auto t = std::make_unique<LoadedTrack>();
   t->audio = audio;
   t->track_id = track_id;
@@ -749,7 +790,14 @@ void App::load_preview(Library& lib, std::int64_t track_id, bool play) {
   m.op = Op::PreviewMaster;
   m.i = preview_master_ ? 1 : 0;
   engine_->send(m);
+  const double frames = static_cast<double>(audio->frames);
   engine_->preview_load(std::move(t));
+  if (start_at > 0) {  // a click in the track list's waveform: from there
+    Command s;
+    s.op = Op::PreviewSeek;
+    s.d = std::min(start_at, 0.999) * frames;
+    engine_->send(s);
+  }
   if (play) {
     Command c;
     c.op = Op::PreviewPlay;

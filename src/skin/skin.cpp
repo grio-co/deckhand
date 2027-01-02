@@ -909,8 +909,9 @@ class Builder {
     Window w;
     w.id = s.args[0];
     if (sk.find_window(w.id)) { err(s.line, "duplicate window '" + w.id + "'"); return; }
-    w.role = w.id == "four" ? "main" : w.id;
-    w.variant = w.id == "four";
+    // Alternative main layouts: "four" (four decks) and the touch-screen ones, picked by the application.
+    w.variant = w.id == "four" || w.id == "phone" || w.id == "phone_tall" || w.id == "tablet_tall";
+    w.role = w.variant ? "main" : w.id;
     bool visible_set = false, resizable_set = false, aspect_set = false;
     bool scale_pct_default = false;
     for (auto& pr : s.props) {

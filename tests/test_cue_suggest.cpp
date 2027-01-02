@@ -104,6 +104,21 @@ int main() {
   CHECK(kept == 2);
   CHECK(lib.user_cues(a).size() == 2);  // the suggestions are not counted as the user's cues
   for (const AppliedCue& w : real.written) CHECK(w.slot >= 0 && w.slot != 0 && w.slot != 2 && w.slot < 8);
+  {  // by default the new hot cues are numbered in track order: a later cue never has a lower slot than an earlier one
+    CHECK(real.written.size() >= 3);
+    bool rank_differs = false;
+    for (const AppliedCue& x : real.written)
+      for (const AppliedCue& y : real.written) {
+        if (x.suggestion.position_ms < y.suggestion.position_ms) CHECK(x.slot < y.slot);
+        if (x.suggestion.rank < y.suggestion.rank && x.suggestion.position_ms > y.suggestion.position_ms) rank_differs = true;
+      }
+    for (const AppliedCue& w : real.written) {  // and that is what was stored
+      bool stored = false;
+      for (const Cue& c : after) stored = stored || (c.slot == w.slot && c.start_ms == w.suggestion.position_ms);
+      CHECK(stored);
+    }
+    CHECK(rank_differs);  // the track is one where the two orders are not the same
+  }
   // Applying again adds nothing (the positions are taken), and never touches the first batch.
   const ApplyResult again = apply_suggestions(lib, a, o, &cache, false);
   CHECK(again.written.empty() && lib.cues(a).size() == after.size());
@@ -111,6 +126,34 @@ int main() {
   CHECK(lib.undo_batch(batch).status == UndoStatus::Ok);
   const std::vector<Cue> undone = lib.cues(a);
   CHECK(undone.size() == 2 && undone[0].label == "mine" && undone[1].label == "mine");
+  {  // Redo: what detection wrote is deleted (by its names), the user's own cues stay, and detecting again puts it back.
+    CHECK(is_suggested_cue_name("Drop") && is_suggested_cue_name("Load / Mix in") && !is_suggested_cue_name("mine") && !is_suggested_cue_name(""));
+    const ApplyResult first = apply_suggestions(lib, a, o, &cache, false);
+    CHECK(!first.written.empty());
+    const std::vector<int> gone = clear_suggested_hot_cues(lib, a);
+    int hot_written = 0;
+    for (const AppliedCue& w : first.written) hot_written += w.slot >= 0;
+    CHECK(static_cast<int>(gone.size()) == hot_written);
+    int mine = 0;
+    for (const Cue& c : lib.cues(a)) {
+      if (c.slot >= 0) CHECK(!is_suggested_cue_name(c.label));
+      mine += c.label == "mine";
+    }
+    CHECK(mine == 2);
+    const ApplyResult second = apply_suggestions(lib, a, o, &cache, false);
+    CHECK(second.written.size() == first.written.size());
+    CHECK(clear_suggested_hot_cues(lib, a).size() == gone.size());  // back to the user's own cues for what follows
+    for (const Cue& c : lib.cues(a))
+      if (c.slot < 0 && is_suggested_cue_name(c.label)) CHECK(false);  // (no memory cues were asked for)
+  }
+  {  // cue.suggest_order = rank: the order of usefulness in the free slots, as before
+    lib.set_setting("cue.suggest_order", "rank");
+    const ApplyResult ranked = apply_suggestions(lib, a, o, &cache, true);
+    CHECK(ranked.written.size() == real.written.size());
+    for (std::size_t i = 1; i < ranked.written.size(); ++i)
+      CHECK(ranked.written[i].slot > ranked.written[i - 1].slot && ranked.written[i].suggestion.rank >= ranked.written[i - 1].suggestion.rank);
+    lib.set_setting("cue.suggest_order", "position");
+  }
 
   // All eight slots taken: nothing is written, every suggestion is skipped with its reason.
   std::vector<Cue> full;

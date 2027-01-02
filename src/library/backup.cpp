@@ -3,9 +3,11 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 
@@ -93,12 +95,29 @@ void copy_database(Db& from, Db& to) {
 }
 
 std::string reason_of(const std::string& name) {
-  for (const char* r : {"upgrade", "before-restore", "manual"})
+  for (const char* r : {"upgrade", "before-restore", "manual", "daily"})
     if (name.ends_with(std::string("-") + r + ".db")) return r;
   return {};
 }
 
-// <dir>/backups/<stem>-<stamp>-<reason>.db
+// Compares dotted version numbers: "0.10.0" is newer than "0.9".
+bool newer_version(const std::string& a, const std::string& b) {
+  std::size_t i = 0, j = 0;
+  const auto part = [](const std::string& s, std::size_t& at) {
+    unsigned long long v = 0;
+    while (at < s.size() && std::isdigit(static_cast<unsigned char>(s[at]))) v = v * 10 + static_cast<unsigned>(s[at++] - '0');
+    while (at < s.size() && s[at] != '.') ++at;
+    if (at < s.size()) ++at;
+    return v;
+  };
+  while (i < a.size() || j < b.size()) {
+    const auto x = part(a, i), y = part(b, j);
+    if (x != y) return x > y;
+  }
+  return false;
+}
+
+// <dir>/backups/<stem>-<stamp>[-<label>]-<reason>.db
 fs::path backup_dir(const fs::path& db) { return db.parent_path() / "backups"; }
 
 std::vector<fs::path> backup_files(const std::string& db_path) {
@@ -116,14 +135,15 @@ std::vector<fs::path> backup_files(const std::string& db_path) {
 
 }  // namespace
 
-std::string backup_library(const std::string& db_path, const std::string& reason) {
+namespace {
+std::string copy_library(const std::string& db_path, const std::string& reason, const std::string& label) {
   const fs::path db = utf8_path(db_path);
   if (!fs::is_regular_file(db)) throw std::runtime_error("no library at " + db_path);
   fs::create_directories(backup_dir(db));
   owner_only(backup_dir(db), true);
   fs::path dst;
   do {
-    dst = backup_dir(db) / utf8_path(utf8(db.stem()) + "-" + stamp() + "-" + reason + ".db");
+    dst = backup_dir(db) / utf8_path(utf8(db.stem()) + "-" + stamp() + label + "-" + reason + ".db");
   } while (fs::exists(dst));
   const fs::path part = utf8_path(utf8(dst) + ".part");
   try {
@@ -143,15 +163,79 @@ std::string backup_library(const std::string& db_path, const std::string& reason
     fs::remove(part, ec);
     throw;
   }
-  if (reason == "upgrade") {
+  if (reason == "upgrade" || reason == "daily") {
+    const int kept = reason == "upgrade" ? kUpgradeBackupsKept : kDailyBackupsKept;
     int seen = 0;
     for (const auto& f : backup_files(db_path)) {
-      if (reason_of(utf8(f.filename())) != "upgrade" || ++seen <= kUpgradeBackupsKept) continue;
+      if (reason_of(utf8(f.filename())) != reason || ++seen <= kept) continue;
       std::error_code ec;
       fs::remove(f, ec);
     }
   }
   return utf8(dst);
+}
+}  // namespace
+
+std::string backup_library(const std::string& db_path, const std::string& reason) { return copy_library(db_path, reason, {}); }
+
+std::string backup_before_new_version(const std::string& db_path, const std::string& app_version) {
+  if (!fs::is_regular_file(utf8_path(db_path))) return {};
+  const std::string last = setting_in(db_path, "app.version");
+  if (!last.empty() && !newer_version(app_version, last)) return {};
+  std::string label = "-v";
+  for (const char ch : last.empty() ? std::string("unknown") : last)
+    label += std::isalnum(static_cast<unsigned char>(ch)) || ch == '.' ? ch : '_';
+  return copy_library(db_path, "upgrade", label);
+}
+
+std::string library_problem(const std::string& db_path) {
+  try {
+    inspect(db_path);
+    return {};
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+}
+
+std::string daily_backup(const std::string& db_path) {
+  for (const auto& f : backup_files(db_path)) {  // newest first
+    if (reason_of(utf8(f.filename())) != "daily") continue;
+    std::error_code ec;
+    const auto written = fs::last_write_time(f, ec);
+    if (!ec && fs::file_time_type::clock::now() - written < std::chrono::hours(20)) return {};
+    break;
+  }
+  return backup_library(db_path, "daily");
+}
+
+namespace {
+fs::path restore_note(const std::string& db_path) { return utf8_path(db_path).parent_path() / "restore-pending.txt"; }
+}  // namespace
+
+void request_restore(const std::string& db_path, const std::string& backup_path) {
+  inspect(backup_path);
+  std::ofstream out(restore_note(db_path), std::ios::binary | std::ios::trunc);
+  out << backup_path;
+  if (!out.flush()) throw std::runtime_error("cannot write the restore note");
+}
+
+std::string pending_restore(const std::string& db_path) {
+  std::ifstream in(restore_note(db_path), std::ios::binary);
+  std::string path;
+  std::getline(in, path);
+  return path;
+}
+
+void cancel_restore(const std::string& db_path) {
+  std::error_code ec;
+  fs::remove(restore_note(db_path), ec);
+}
+
+std::string apply_pending_restore(const std::string& db_path) {
+  const std::string from = pending_restore(db_path);
+  cancel_restore(db_path);
+  if (!from.empty()) restore_library(db_path, from);
+  return from;
 }
 
 std::vector<LibraryBackup> library_backups(const std::string& db_path) {

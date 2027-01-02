@@ -4,6 +4,20 @@ DeckHand copies its library before a new version upgrades it, into `backups/` be
 (`library-<UTC time>-upgrade.db`; the newest five are kept). If the copy cannot be made, the library is not upgraded
 and DeckHand reports why.
 
+### Going back to an older DeckHand
+
+When a newer DeckHand first opens an existing library, it copies it first, named after the version that used it last
+(`library-<UTC time>-v<old version>-upgrade.db`, `vunknown` for versions that did not record one). These count among the
+five "before an update" copies. To go back: quit DeckHand, install the old version, then restore that copy with
+`deckhandctl restore FILE` or from Settings > Library. Changes made in the newer version since then are not in the copy.
+Only the application does this (not `deckhandctl`), and it goes by the version number in the build.
+
+## Crash reports
+
+If DeckHand or its audio engine crashes, a small text file is written to the data folder: version, operating system,
+signal or exception and stack addresses. Nothing is uploaded. At the next start it is moved to `crash-reports/` (newest
+ten kept) and the status line says where it is.
+
 By hand (add `--data DIR` for a non-default data folder):
 
     deckhandctl backup              # copy now (safe while DeckHand runs)
@@ -20,7 +34,14 @@ Copies contain everything in the library, including the folder-sync passphrase (
 are readable by their owner only. `restore` keeps the passphrase of the library it replaces, so that an older copy
 does not bring back unencrypted sync; a damaged library's passphrase cannot be kept, so check Settings afterwards.
 
-Only `library.db` is covered: not settings files outside it, API tokens or audio files. There is no screen for this in the app yet.
+Only `library.db` is covered: not settings files outside it, API tokens or audio files.
+
+## In the application
+
+At start DeckHand runs a quick check of the library and, if it passes and the last "daily" copy is older than 20 hours,
+takes a new one (the newest seven are kept). A damaged library is reported in the status line and not copied. Settings >
+Library lists the copies, has "Back up now", and restores one: the choice is noted in `restore-pending.txt` and carried
+out at the next start, before the library is opened.
 
 ## Metadata safety
 

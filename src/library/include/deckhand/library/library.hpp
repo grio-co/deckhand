@@ -69,7 +69,7 @@ struct AutomixPoints {
   std::optional<double> mix_in_ms;           // where the track starts playing when it is mixed in
   std::optional<double> mix_out_ms;          // where the track has been mixed out completely (the transition ends here)
   std::optional<double> transition_beats;    // preferred transition length
-  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out"
+  std::optional<std::string> transition_type;  // "crossfade" | "cut" | "fade" | "echo_out" | "filter"
   std::optional<double> max_play_ms;         // longest time the track plays, counted from its mix-in
   bool empty() const { return !mix_in_ms && !mix_out_ms && !transition_beats && !transition_type && !max_play_ms; }
 };
@@ -411,6 +411,7 @@ class Library {
   Db& db() { return db_; }
 
   std::int64_t track_count();
+  std::vector<std::int64_t> dynamic_tempo_ids();  // tracks whose beat grid has more than one tempo section
   std::vector<PlaylistNode> playlists();
   // playlist_id 0 = whole collection. search matches title / artist / album.
   std::vector<TrackRow> tracks(std::int64_t playlist_id, const std::string& search,
@@ -436,6 +437,8 @@ class Library {
   // Memory cues and saved loops (kind Memory / Loop without a slot), replaced as a set. Hot cues are not touched.
   std::vector<Cue> memory_cues(std::int64_t track_id);
   void replace_memory_cues(std::int64_t track_id, const std::vector<Cue>& cues);
+  // True when a cue of this slot (-1 = memory) at this position was removed here; importers then leave it out.
+  bool cue_was_removed(std::int64_t track_id, const Cue& cue);
   // Grid lock: analysis (and re-analysis) leaves a locked grid alone; hand edits lock it.
   bool grid_locked(std::int64_t track_id);
   void set_grid_locked(std::int64_t track_id, bool locked);
@@ -448,6 +451,10 @@ class Library {
   void set_analysis_cues(std::int64_t track_id, std::optional<double> load_cue_ms, std::optional<double> first_sound_ms);
   void set_last_sound_ms(std::int64_t track_id, std::optional<double> ms);  // not journalled (derived data)
   // Phrase sections and compact per-bar data (derived data, not journalled). nullopt when never analysed.
+  // A small picture of the whole track for the track list: triples of low / mid / high peaks (0..255), left to right.
+  // Empty when none is stored (the track was never decoded). A cache: not journalled, not synced.
+  std::vector<std::uint8_t> overview(std::int64_t track_id);
+  void set_overview(std::int64_t track_id, const std::vector<std::uint8_t>& lmh);
   std::optional<StoredPhrases> phrases(std::int64_t track_id);
   void set_phrases(std::int64_t track_id, const StoredPhrases& p);
   void clear_phrases(std::int64_t track_id);
@@ -619,6 +626,13 @@ class Library {
   RelocateResult relocate_apply(const std::vector<RelocateMatch>& matches);
   // Manual relink: the track's file is now at new_path. Journalled ("path"); undoable.
   RelocateResult relink_track(std::int64_t track_id, const std::string& new_path);
+  // Stores the file's size and content hash, so the track can be recognised after a move. Nothing is read when both are
+  // known and the file still has that size; a file that changed in place gets a new fingerprint.
+  void record_fingerprint(std::int64_t track_id);
+  // For a file that is about to be added: if exactly one track whose own file has gone is this file (same content; for a
+  // track without a fingerprint, same name and length), that track is relinked to `path` and its id returned, keeping its
+  // cues, grid and playlists. Nothing is guessed, and a track on an unplugged drive is left alone.
+  std::optional<std::int64_t> adopt_moved_file(const std::string& path, std::int64_t duration_ms);
   // Before relinking: other missing tracks that sat in the same old folder (or below it) whose file exists at the same
   // place relative to the new folder. Feed report.found to relocate_apply().
   RelocateReport relink_siblings(std::int64_t track_id, const std::string& new_path);
@@ -630,6 +644,16 @@ class Library {
                                              bool descending = false, std::map<std::int64_t, std::string>* sources = nullptr);
   // The library by the directories of its files. Children of `dir` ("" = top: the roots of the paths).
   std::vector<DiskFolder> disk_folders(const std::string& dir = {});
+  // Watched music folders: directories whose audio files are added to the library when they are scanned (at start and
+  // when one is opened). Kept in the setting "library.watch_folders" (one per line), which stays on this machine.
+  std::vector<std::string> watch_folders();
+  bool add_watch_folder(const std::string& dir);     // false when it, or a folder that contains it, is watched already
+  bool remove_watch_folder(const std::string& dir);  // false when it was not watched; the tracks stay in the library
+  bool in_watch_folder(const std::string& dir);      // dir is a watched folder or lies inside one
+  // Audio files in dir and below that the library does not hold yet (hidden files and directories are skipped).
+  std::vector<std::string> new_files_in(const std::string& dir, const std::function<bool()>& cancelled = {});
+  // True when a file of this name is taken for audio by its extension (what new_files_in looks for).
+  static bool audio_file_name(const std::string& name);
   std::vector<std::int64_t> disk_folder_track_ids(const std::string& dir, bool recursive, const std::string& search,
                                                   SortKey sort = SortKey::Default, bool descending = false);
 
@@ -639,6 +663,10 @@ class Library {
   // True when the substring search index exists. SQLite builds without FTS5 (some distribution
   // packages) run without it: search falls back to a scan and the schema stays at version 2.
   bool search_indexed() const { return fts_; }
+
+  // Remembers those of `before` that the track no longer has (see cue_was_removed). For writers of the cues table
+  // that bypass the calls above, such as sync.
+  void note_removed_cues(std::int64_t track_id, const std::vector<Cue>& before);
 
  private:
   void migrate();

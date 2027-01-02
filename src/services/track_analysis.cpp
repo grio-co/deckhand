@@ -1,6 +1,8 @@
 #include "deckhand/services/track_analysis.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "deckhand/analysis/analysis.hpp"
 
@@ -66,10 +68,23 @@ PhraseAnalysis from_stored_phrases(const StoredPhrases& s) {
   return p;
 }
 
-TrackAnalysis analyse_track(const TrackAudio& audio) {
+std::string tempo_override_key(std::int64_t track_id) { return "grid.tempo." + std::to_string(track_id); }
+
+AnalysisOptions analysis_options(Library& lib, std::int64_t track_id) {
+  AnalysisOptions o;
+  std::string mode = lib.setting(tempo_override_key(track_id));
+  if (mode.empty()) mode = lib.setting("grid.tempo_mode", "auto");
+  if (mode == "steady") o.tempo_mode = TempoMode::Steady;
+  else if (mode == "dynamic") o.tempo_mode = TempoMode::Dynamic;
+  const int percent = std::atoi(lib.setting("grid.dynamic_percent", std::to_string(kDynamicPercentDefault)).c_str());
+  o.dynamic_share = std::clamp(percent, kDynamicPercentMin, kDynamicPercentMax) / 100.0;
+  return o;
+}
+
+TrackAnalysis analyse_track(const TrackAudio& audio, const AnalysisOptions& options) {
   TrackAnalysis out;
   if (audio.frames == 0 || audio.pcm.empty()) return out;
-  const AnalysisResult r = analyse(audio.pcm.data(), audio.frames, audio.sample_rate);
+  const AnalysisResult r = analyse(audio.pcm.data(), audio.frames, audio.sample_rate, options);
   const double length_ms = static_cast<double>(audio.frames) / audio.sample_rate * 1000.0;
 
   if (r.beats.ok && !r.beats.sections.empty()) {

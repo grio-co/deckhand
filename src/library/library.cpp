@@ -6,16 +6,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 #include <sqlite3.h>
 
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/library/backup.hpp"
 #include "deckhand/library/keys.hpp"
 #include "deckhand/log/log.hpp"
@@ -413,6 +416,13 @@ void Library::migrate() {
   }
 }
 
+std::vector<std::int64_t> Library::dynamic_tempo_ids() {
+  std::vector<std::int64_t> ids;
+  Stmt s(db_, "SELECT track_id FROM beatgrids GROUP BY track_id HAVING count(*) > 1");
+  while (s.step()) ids.push_back(s.i64(0));
+  return ids;
+}
+
 std::int64_t Library::track_count() {
   Stmt s(db_, "SELECT count(*) FROM tracks");
   return s.step() ? s.i64(0) : 0;
@@ -588,6 +598,7 @@ std::int64_t Library::upsert_track(const NewTrack& t, bool overwrite_edited) {
   Stmt h(db_, "DELETE FROM track_edits WHERE track_id = ?1");
   h.bind(1, id);
   h.run();
+  if (const std::string key = "cues.removed." + std::to_string(id); !setting(key).empty()) set_setting(key, "");
   return id;
 }
 
@@ -638,6 +649,7 @@ std::vector<Cue> Library::memory_cues(std::int64_t track_id) {
 
 void Library::replace_memory_cues(std::int64_t track_id, const std::vector<Cue>& list) {
   OptionalTx tx(db_);
+  const std::vector<Cue> before = memory_cues(track_id);
   Stmt d(db_, "DELETE FROM cues WHERE track_id = ?1 AND slot IS NULL");
   d.bind(1, track_id);
   d.run();
@@ -653,6 +665,7 @@ void Library::replace_memory_cues(std::int64_t track_id, const std::vector<Cue>&
     else i.bind(6, c.color);
     i.run();
   }
+  note_removed_cues(track_id, before);
   tx.commit();
 }
 
@@ -681,9 +694,15 @@ void Library::set_track_color(std::int64_t track_id, int color) {
 }
 
 void Library::clear_hot_cue(std::int64_t track_id, int slot) {
+  OptionalTx tx(db_);
+  std::vector<Cue> before;
+  for (Cue& c : cues(track_id))
+    if (c.slot == slot) before.push_back(std::move(c));
   Stmt d(db_, "DELETE FROM cues WHERE track_id = ?1 AND slot = ?2 AND kind IN ('hot', 'loop')");
   d.bind(1, track_id).bind(2, slot);
   d.run();
+  note_removed_cues(track_id, before);
+  tx.commit();
 }
 
 void Library::set_bpm(std::int64_t track_id, double bpm) {
@@ -819,6 +838,37 @@ std::optional<StoredPhrases> Library::phrases(std::int64_t track_id) {
     p.sections.push_back(std::move(x));
   }
   return p;
+}
+
+std::vector<std::uint8_t> Library::overview(std::int64_t track_id) {
+  std::vector<std::uint8_t> out;
+  Stmt q(db_, "SELECT data FROM waveforms WHERE track_id = ?1 AND kind = 'lmh2-hex'");
+  q.bind(1, track_id);
+  if (!q.step()) return out;
+  const std::string hex = q.text(0);
+  const auto nib = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+  out.reserve(hex.size() / 2);
+  for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+    const int a = nib(hex[i]), b = nib(hex[i + 1]);
+    if (a < 0 || b < 0) return {};
+    out.push_back(static_cast<std::uint8_t>(a << 4 | b));
+  }
+  out.resize(out.size() / 3 * 3);
+  return out;
+}
+
+void Library::set_overview(std::int64_t track_id, const std::vector<std::uint8_t>& lmh) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(lmh.size() * 2);
+  for (const std::uint8_t b : lmh) {
+    hex.push_back(kHex[b >> 4]);
+    hex.push_back(kHex[b & 15]);
+  }
+  Stmt u(db_, "INSERT OR REPLACE INTO waveforms(track_id, kind, data) VALUES (?1, 'lmh2-hex', ?2)");
+  u.bind(1, track_id);
+  u.bind(2, std::string_view(hex));
+  u.run();
 }
 
 void Library::clear_phrases(std::int64_t track_id) {
@@ -1398,6 +1448,11 @@ UndoResult Library::undo_edit(std::int64_t edit_id) { return undo_records(read_e
 UndoResult Library::undo_batch(std::int64_t batch_id) { return undo_records(read_edits("WHERE batch_id = ?1", batch_id, 1000000)); }
 
 std::int64_t Library::create_playlist(std::int64_t parent, const std::string& name, bool is_folder) {
+  if (parent) {  // a folder deleted meanwhile, or not a folder: the list goes to the top level
+    Stmt s(db_, "SELECT 1 FROM playlists WHERE id = ?1 AND is_folder = 1");
+    s.bind(1, parent);
+    if (!s.step()) parent = 0;
+  }
   Stmt i(db_,
          "INSERT INTO playlists(parent_id, name, is_folder, position) VALUES (?1, ?2, ?3,"
          " (SELECT coalesce(max(position), -1) + 1 FROM playlists WHERE coalesce(parent_id, 0) = ?4))");
@@ -1428,8 +1483,19 @@ std::int64_t Library::delete_playlist(std::int64_t id) {
 }
 
 bool Library::move_playlist(std::int64_t id, std::int64_t new_parent, int position) {
+  {
+    Stmt s(db_, "SELECT 1 FROM playlists WHERE id = ?1");
+    s.bind(1, id);
+    if (!s.step()) return false;
+  }
+  if (new_parent) {
+    Stmt s(db_, "SELECT 1 FROM playlists WHERE id = ?1 AND is_folder = 1");
+    s.bind(1, new_parent);
+    if (!s.step()) return false;
+  }
+  std::set<std::int64_t> seen;  // a damaged library can hold a cycle of folders: the walk must end
   for (std::int64_t p = new_parent; p != 0;) {  // refuse to move a folder into its own subtree
-    if (p == id) return false;
+    if (p == id || !seen.insert(p).second) return false;
     Stmt s(db_, "SELECT coalesce(parent_id, 0) FROM playlists WHERE id = ?1");
     s.bind(1, p);
     if (!s.step()) return false;
@@ -1474,15 +1540,24 @@ std::vector<std::int64_t> Library::playlist_track_ids(std::int64_t playlist_id) 
 }
 
 void Library::set_playlist_tracks(std::int64_t playlist_id, const std::vector<std::int64_t>& track_ids) {
+  OptionalTx tx(db_);  // all or nothing: a failure must not leave the list cut short
+  {
+    Stmt e(db_, "SELECT 1 FROM playlists WHERE id = ?1");
+    e.bind(1, playlist_id);
+    if (!e.step()) return;  // deleted meanwhile
+  }
   Stmt d(db_, "DELETE FROM playlist_tracks WHERE playlist_id = ?1");
   d.bind(1, playlist_id);
   d.run();
-  Stmt i(db_, "INSERT INTO playlist_tracks(playlist_id, position, track_id) VALUES (?1, ?2, ?3)");
+  // Ids of tracks no longer in the library (removed while a drag or a picker still held them) are skipped.
+  Stmt i(db_, "INSERT INTO playlist_tracks(playlist_id, position, track_id) SELECT ?1, ?2, id FROM tracks WHERE id = ?3");
   int pos = 0;
   for (const auto id : track_ids) {
-    i.bind(1, playlist_id).bind(2, pos++).bind(3, id);
+    i.bind(1, playlist_id).bind(2, pos).bind(3, id);
     i.run();
+    if (sqlite3_changes(db_.handle()) > 0) ++pos;
   }
+  tx.commit();
 }
 
 void Library::add_to_playlist(std::int64_t playlist_id, std::int64_t track_id, int position) {

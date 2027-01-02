@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "check.hpp"
 #include "deckhand/library/library.hpp"
@@ -180,6 +181,89 @@ int main() {
     CHECK(lib.disk_folder_track_ids(jazz, true, "Four").size() == 1);
     CHECK(lib.disk_folder_track_ids(rock, true, "").size() == 2);
     (void)t4;
+  }
+  {  // watched music folders: remembered per machine, scanned for files the library does not hold yet
+    Library lib((dir / "watch.db").string());
+    const fs::path music = dir / "music";
+    put(music / "one.mp3", "1");
+    put(music / "deep" / "two.flac", "2");
+    put(music / "deep" / "notes.txt", "x");
+    put(music / "deep" / "._two.flac", "junk");     // hidden file
+    put(music / ".hidden" / "three.mp3", "3");      // hidden directory
+    const std::string root = music.generic_string();
+    CHECK(lib.watch_folders().empty());
+    CHECK(lib.add_watch_folder(root + "/"));        // trailing slash is dropped
+    CHECK(!lib.add_watch_folder(root));             // already watched
+    CHECK(!lib.add_watch_folder(root + "/deep"));   // inside a watched folder
+    CHECK(lib.watch_folders() == std::vector<std::string>{root});
+    CHECK(lib.in_watch_folder(root + "/deep") && !lib.in_watch_folder(root + "x") && !lib.in_watch_folder(dir.generic_string()));
+    auto fresh = lib.new_files_in(root);
+    CHECK((fresh == std::vector<std::string>{root + "/deep/two.flac", root + "/one.mp3"}));
+    for (const std::string& f : fresh) add(lib, f, "t");
+    CHECK(lib.new_files_in(root).empty());           // nothing twice
+    put(music / "deep" / "later.wav", "4");          // a file that appears afterwards is found by the next scan
+    fresh = lib.new_files_in(root);
+    CHECK(fresh.size() == 1 && fresh[0] == root + "/deep/later.wav");
+    CHECK(lib.new_files_in(root + "/deep").size() == 1);
+    CHECK(lib.new_files_in((dir / "nowhere").string()).empty());
+    // watching the parent replaces the folders inside it; removing forgets the folder and keeps the tracks
+    CHECK(lib.add_watch_folder(dir.generic_string()));
+    CHECK(lib.watch_folders() == std::vector<std::string>{dir.generic_string()});
+    CHECK(lib.remove_watch_folder(dir.generic_string()) && !lib.remove_watch_folder(dir.generic_string()));
+    CHECK(lib.watch_folders().empty() && lib.track_count() == 2);
+  }
+  {  // a moved file added again takes over its old entry
+    Library lib((dir / "moved.db").string());
+    const fs::path from = dir / "mv" / "from", to = dir / "mv" / "to";
+    put(from / "one.mp3", "ONE-content");
+    put(from / "two.mp3", "TWO-content!");
+    put(from / "copy.mp3", "COPY-content");
+    const auto one = add(lib, from / "one.mp3", "One"), two = add(lib, from / "two.mp3", "Two", 200000), copy = add(lib, from / "copy.mp3", "Copy");
+    lib.record_fingerprint(one);
+    lib.record_fingerprint(copy);
+    lib.set_hot_cue(one, 0, 1000.0, -1.0);
+    // a copy while the original is still there is a new file
+    put(to / "copy.mp3", "COPY-content");
+    CHECK(!lib.adopt_moved_file((to / "copy.mp3").string(), 0));
+    // moved and renamed: found by content, cues stay
+    put(to / "renamed.mp3", "ONE-content");
+    fs::remove(from / "one.mp3");
+    CHECK(lib.adopt_moved_file((to / "renamed.mp3").string(), 0) == one);
+    CHECK(lib.track(one)->path == (to / "renamed.mp3").string() && lib.cues(one).size() == 1 && lib.track_count() == 3);
+    // no fingerprint (added by an earlier version): same name and length, not the name alone
+    put(to / "two.mp3", "TWO-content!");
+    fs::remove(from / "two.mp3");
+    CHECK(!lib.adopt_moved_file((to / "two.mp3").string(), 0));
+    CHECK(!lib.adopt_moved_file((to / "two.mp3").string(), 90000));
+    CHECK(lib.adopt_moved_file((to / "two.mp3").string(), 200400) == two);
+    // a drive that is not plugged in: its tracks are not moved anywhere
+    NewTrack away;
+    away.path = "/Volumes/deckhand-test-not-mounted/x.mp3";
+    away.title = "Away";
+    away.duration_ms = 1000;
+    lib.upsert_track(away);
+    put(to / "x.mp3", "X");
+    CHECK(!lib.adopt_moved_file((to / "x.mp3").string(), 1000));
+    // a file changed where it lies (a cover written into its tags) gets a new fingerprint the next time it is seen,
+    // so it is still recognised after a later move
+    put(from / "grown.mp3", "GROWN");
+    const auto grown = add(lib, from / "grown.mp3", "Grown");
+    lib.record_fingerprint(grown);
+    put(from / "grown.mp3", "GROWN-with-a-cover");
+    lib.record_fingerprint(grown);
+    put(to / "grown-moved.mp3", "GROWN-with-a-cover");
+    fs::remove(from / "grown.mp3");
+    CHECK(lib.adopt_moved_file((to / "grown-moved.mp3").string(), 0) == grown);
+  }
+  {  // track overviews for the track list: stored, replaced, per track
+    Library lib((dir / "ov.db").string());
+    const std::int64_t a = add(lib, dir / "ov-a.mp3", "A"), b = add(lib, dir / "ov-b.mp3", "B");
+    CHECK(lib.overview(a).empty());
+    const std::vector<std::uint8_t> lmh = {0, 1, 2, 255, 128, 16, 9, 9, 9};
+    lib.set_overview(a, lmh);
+    CHECK(lib.overview(a) == lmh && lib.overview(b).empty());
+    lib.set_overview(a, {7, 8, 9});
+    CHECK(lib.overview(a) == std::vector<std::uint8_t>({7, 8, 9}));
   }
   fs::remove_all(dir, ec);
   std::puts("relocate: all checks passed");

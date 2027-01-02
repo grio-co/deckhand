@@ -3,10 +3,16 @@
 // code-drawn fallback in app_legacy.cpp.
 #include "deckhand/sync/sync.hpp"
 #include "app_impl.hpp"
+#include "session_record.hpp"
+#include "crash_report.hpp"
+#include "diagnostics_devices.hpp"
+#include "cover_art.hpp"
+#include "deckhand/metadata/tagger.hpp"
 #include "mixer_prefs.hpp"
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
 #include "deckhand/core/key_math.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/broadcast/json.hpp"
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/sync_settings.hpp"
@@ -34,6 +40,32 @@
 
 namespace deckhand {
 
+namespace {
+// Tracks kept inside the data folder (recordings, captures, files copied into the iOS app's Documents) follow it when
+// it moves: iOS gives an app a new container path on reinstall and on some updates, and a desktop data folder can be
+// moved by hand. The folder's absolute path is remembered in ".data-dir"; when it differs at start-up, paths under the
+// old location are rewritten. Only '/'-rooted paths (macOS, iOS, Linux).
+void follow_moved_data_dir(Library& lib, const std::string& data_dir) {
+  std::string here = data_dir;
+  while (here.size() > 1 && here.back() == '/') here.pop_back();
+  if (here.empty() || here[0] != '/') return;
+  const std::filesystem::path marker = utf8_path(here + "/.data-dir");
+  std::string before;
+  {
+    std::ifstream in(marker);
+    std::getline(in, before);
+  }
+  if (!before.empty() && before != here && before[0] == '/') {
+    const int n = lib.relink_prefix(before + "/", here + "/");
+    DH_LOG(Info, "Data folder moved from %s; %d track path(s) updated", before.c_str(), n);
+  }
+  if (before != here) {
+    std::ofstream out(marker, std::ios::trunc);
+    out << here << '\n';
+  }
+}
+}  // namespace
+
 // =================================================================================
 App::App(const dh_platform& platform, const dh_config& config)
     : platform_(platform),
@@ -56,8 +88,35 @@ App::App(const dh_platform& platform, const dh_config& config)
   log::set_level(static_cast<log::Level>(std::clamp(config.log_level, 0, 4)));
   log::set_file(data_dir_ + "/deckhand.log");
   DH_LOG(Info, "DeckHand starting; data in %s", data_dir_.c_str());
+  const std::vector<std::string> crashes = crash_report::take(data_dir_);
+  crash_report::install(data_dir_, "app");
 
-  lib_ = std::make_unique<Library>(data_dir_ + "/library.db");
+  const std::string db_path = data_dir_ + "/library.db";
+  std::string restore_status;  // the key of the line to show once the language is loaded
+  try {
+    if (!apply_pending_restore(db_path).empty()) restore_status = "backup.restored";
+  } catch (const std::exception& e) {
+    DH_LOG(Error, "the library was not restored: %s", e.what());
+    restore_status = "backup.restore_failed";
+  }
+  bool version_copied = true;  // false: not recorded, so that the copy is tried again next time
+  try {
+    const std::string copy = backup_before_new_version(db_path, crash_report::app_version());
+    if (!copy.empty()) DH_LOG(Info, "new DeckHand version: the library was copied first, to %s", copy.c_str());
+  } catch (const std::exception& e) {
+    version_copied = false;
+    DH_LOG(Error, "the library was not copied before this new version: %s", e.what());
+  }
+  try {
+    lib_ = std::make_unique<Library>(db_path);
+  } catch (const std::exception& e) {
+    const std::vector<LibraryBackup> copies = library_backups(db_path);
+    if (copies.empty()) throw;
+    throw std::runtime_error(std::string(e.what()) + " (to restore the newest copy, run: deckhandctl restore \"" + copies.front().path + "\")");
+  }
+  follow_moved_data_dir(*lib_, data_dir_);
+
+  if (version_copied) lib_->set_setting("app.version", crash_report::app_version());
 
   if (!resource_dir_.empty()) {
     i18n_.load_builtin(resource_dir_ + "/lang/en.dhlang");
@@ -73,6 +132,11 @@ App::App(const dh_platform& platform, const dh_config& config)
   input_stereo_ = lib_->setting("audio.input_stereo", "0") == "1";
   talk_depth_ = std::clamp(static_cast<float>(std::atof(lib_->setting("audio.mic_depth", "-12").c_str())), -24.0f, 0.0f);
   show_phrases_ = lib_->setting("ui.show_phrases", "1") != "0";
+  tips_on_ = lib_->setting("ui.tips", "1") != "0";
+  {
+    const std::string art = lib_->setting("jog.art", "rotate");
+    jog_art_mode_ = art == "off" ? 0 : art == "static" ? 1 : 2;
+  }
   variant_ = lib_->setting("ui.layout", "main") == "four" ? "four" : "main";
   load_prep_settings();
   load_keymap();
@@ -101,9 +165,24 @@ App::App(const dh_platform& platform, const dh_config& config)
   }
   apply_input(false);
   setup_automix();
+  setup_autodj();
   meta_ = std::make_unique<MetadataJob>(data_dir_ + "/library.db");
+  meta_->set_tagger_dir(metadata::tagger_dir(data_dir_));
+  meta_->set_covers_dir(metadata::covers_dir(data_dir_));
+  sync_tagger();
   apply_mixer_settings();
+  // read before the control thread starts writing this run's record
+  const std::vector<session_record::Deck> unfinished = session_record::take(data_dir_);
+  const bool closed_badly = session_record::mark_running(data_dir_);
+  if (closed_badly) {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    DH_LOG(Warn, "the last run of DeckHand did not close properly; a macOS crash report, if one was made, is in ~/Library/Logs/DiagnosticReports");
+#else
+    DH_LOG(Warn, "the last run of DeckHand did not close properly");
+#endif
+  }
   loader_ = std::thread([this] { loader_main(); });
+  local_start();
   control_ = std::thread([this] { control_main(); });
   vocals_thread_ = std::thread([this] { vocals_main(); });
   if (remote_ && remote_->attached_existing()) {
@@ -118,6 +197,21 @@ App::App(const dh_platform& platform, const dh_config& config)
       post(j);
     }
     set_status(T("engine.attached"));
+  }
+  // The decks of the last run come back paused where they stood: always after a run that did not close properly, and
+  // after a proper close unless the user turned that off. A surviving engine still has its decks.
+  restore_decks_ = lib_->setting("session.restore_decks", "1") != "0";
+  if (!unfinished.empty() && !(remote_ && remote_->attached_existing()) && (closed_badly || restore_decks_)) {
+    for (const session_record::Deck& d : unfinished) {
+      if (d.deck >= kMaxDecks) continue;
+      Job j;
+      j.kind = Job::Load;
+      j.deck = d.deck;
+      j.track_id = d.track_id;
+      j.ms = d.position_ms;
+      post(j);
+    }
+    if (closed_badly) set_status(T("session.restored"));
   }
   if (remote_ && remote_->attached_existing() && engine_->running()) {
     Job j;  // the engine kept its samples: only bring the slot names back
@@ -137,6 +231,19 @@ App::App(const dh_platform& platform, const dh_config& config)
     for (int i = 0; i < kMaxDecks; ++i)
       if (engine_->deck(i).playing) return true;
     return false;
+  }, [this] {
+    std::vector<std::int64_t> ids;
+    for (int i = 0; i < kMaxDecks; ++i)
+      if (const DeckView v = engine_->deck(i); v.loaded && v.track_id > 0) ids.push_back(v.track_id);
+    return ids;
+  });
+  stems_->set_model(lib_->setting("stems.model", ""));
+  stems_->set_failed_sink([this](std::int64_t track_id, const std::string& error) {
+    Job j;
+    j.kind = Job::StemsFailed;
+    j.track_id = track_id;
+    j.text = error;
+    post(j);
   });
   stems_->set_ready_sink([this](std::int64_t track_id) {
     Job j;
@@ -160,6 +267,23 @@ App::App(const dh_platform& platform, const dh_config& config)
     j.kind = Job::Sync;
     post(j);
   }
+  request_scan({});  // watched music folders: add what appeared since the last run
+  if (!restore_status.empty()) set_status(T(restore_status));
+  if (diagnostics::device_watch_enabled(data_dir_)) {
+    const std::vector<std::string> gone = diagnostics::observe_devices(
+        data_dir_, {crash_report::os_description(), hub_->connected(), engine_->devices()});
+    if (!gone.empty()) {
+      std::string names;
+      for (const std::string& n : gone) names += (names.empty() ? "" : ", ") + n;
+      set_status(T("diag.devices_gone", {{"devices", names}}));
+    }
+  }
+  for (const std::string& report : crashes) {
+    DH_LOG(Warn, "crash report from an earlier run: %s", report.c_str());
+    set_status(T("crash.report", {{"path", report}}));
+  }
+  start_backup_job(true, false);  // check the library and take the day's copy, off the UI thread
+  pads_load_config(*lib_);
   // Import by itself only when it can succeed: without the key file the user gets the message when they ask for it.
   if (lib_->track_count() == 0 && import_v6_available() && std::filesystem::exists(source_db()) &&
       std::filesystem::exists(data_dir_ + "/source-v6.key")) {
@@ -182,7 +306,17 @@ App::~App() {
   vocals_cv_.notify_all();
   if (vocals_thread_.joinable()) vocals_thread_.join();
   if (loader_.joinable()) loader_.join();
+  local_stop();
   if (control_.joinable()) control_.join();
+  if (restore_decks_) {  // closed properly: the next start finds the decks as they are now
+    session_record::save(data_dir_, decks_on_now());
+  } else {
+    session_record::remove(data_dir_);
+  }
+  session_record::mark_closed(data_dir_);
+  // Devices plugged in during this run count as seen. The system version cannot have changed since the start.
+  if (diagnostics::device_watch_enabled(data_dir_))
+    diagnostics::observe_devices(data_dir_, {crash_report::os_description(), hub_->connected(), engine_->devices()});
   stop_signal_watch();
   if (local_hub_) local_hub_->set_hid_io(nullptr);
   hid_.reset();
@@ -519,11 +653,25 @@ void App::control_main() {
       }
     }
     if (automix_) automix_->tick();
+    if (adj_) {
+      adj_->tick();
+      adj_on_ = adj_->status().running;
+      autodj_glow_tick();
+    }
     if (prep_) prep_->tick();
     if (lighting_) lighting_->tick(*engine_);
     DeckView views[kMaxDecks];
     for (int i = 0; i < kMaxDecks; ++i) views[i] = engine_->deck(i);
+    bool any_playing = false;
+    for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
+    sleep_guard_.set(any_playing);
+    keep_awake_ = any_playing;
     const double now = now_seconds();
+    if (std::vector<session_record::Deck> on_decks = decks_on_now(); session_record::worth_saving(recorded_decks_, on_decks, now - recorded_at_)) {
+      session_record::save(data_dir_, on_decks);
+      recorded_decks_ = std::move(on_decks);
+      recorded_at_ = now;
+    }
     // Play history: a track counts once it has been audible for a few seconds.
     for (int i = 0; i < kMaxDecks; ++i) {
       Played& p = played[i];
@@ -570,6 +718,11 @@ void App::control_main() {
       seq_dirty_ = false;
     }
     engine_->collect_garbage();
+    if (const bool output = engine_->running(); output != had_output_) {  // say so: silence alone explains nothing
+      if (!output) set_status(T("audio.output_lost")), output_was_lost_ = true;
+      else if (output_was_lost_) set_status(T("audio.output_back"));
+      had_output_ = output;
+    }
 
     // Follow controllers being plugged in or removed: use their audio interface when present.
     // (with the engine in its own process it follows controllers and reopens lost devices by itself)
@@ -629,7 +782,7 @@ void App::loader_main() {
 
 void App::run_job(Library& lib, const Job& j) {
   switch (j.kind) {
-    case Job::Load: load_track(lib, j.deck, j.track_id); break;
+    case Job::Load: load_track(lib, j.deck, j.track_id, false, j.ms); break;
     case Job::Reattach: load_track(lib, j.deck, j.track_id, true); break;
     case Job::RefreshLinks: {
       DeckInfo fresh;
@@ -650,27 +803,29 @@ void App::run_job(Library& lib, const Job& j) {
         if (v.loaded && v.track_id == j.track_id && v.stems_state == 0) attach_stems(lib, d, j.track_id);
       }
       break;
+    case Job::StemsList:  // a few tracks, then back to the end of the queue: a deck load asked meanwhile goes first
+      if (!stems_ || !j.stems || !stems_step(lib, *j.stems, true, 32)) break;
+      if (j.stems->next < j.stems->ids.size()) post(j);
+      else stems_report(*j.stems);
+      break;
+    case Job::StemsFailed:
+      if (const auto row = lib.track(j.track_id)) set_status(T("status.stems_failed", {{"title", row->title}, {"error", j.text}}));
+      break;
     case Job::AddFile: {
-      FileTags tags;
-      read_file_tags(j.path, tags);
-      NewTrack t;
-      t.path = j.path;
-      t.title = tags.title.empty() ? std::filesystem::path(j.path).stem().string() : tags.title;
-      t.artist = tags.artist;
-      t.album = tags.album;
-      t.duration_ms = tags.duration_ms;
-      const auto existing = lib.track_id_for_path(j.path);
-      const std::int64_t id = existing ? *existing : lib.upsert_track(t);
-      rows_dirty_ = true;
-      const int burst = add_burst_.note(now_seconds(), !existing);
+      bool fresh = false;
+      const std::int64_t id = add_track_file(lib, j.path, &fresh);
+      const int burst = add_burst_.note(now_seconds(), fresh);
       if (burst > 1) set_status(T("status.added_many", {{"count", burst}}));
-      else set_status(T("status.added", {{"title", t.title}}));
+      else if (const auto row = lib.track(id)) set_status(T("status.added", {{"title", row->title}}));
       reveal_id_ = id;  // the table shows it at its next refresh (when it can contain it)
       rows_dirty_ = true;
-      if (analyser_) analyser_->enqueue(id);
       if (j.deck >= 0) load_track(lib, j.deck, id);
       break;
     }
+    case Job::ScanFolder: scan_job(lib); break;
+    case Job::ImportForeign: foreign_import_job(lib, j); break;
+    case Job::Duplicates: duplicates_job(lib); break;
+    case Job::FillOverviews: overview_fill_job(lib, j.track_id); break;
     case Job::Sync: sync_job(lib, true); break;
     case Job::SyncInfo: sync_job(lib, false); break;
     case Job::RestoreSamples:
@@ -740,8 +895,12 @@ void App::run_job(Library& lib, const Job& j) {
     }
     case Job::SaveTrackColor: lib.set_track_color(j.track_id, j.color); rows_dirty_ = true; break;
     case Job::Reanalyse: reanalyse(lib, j.deck, j.track_id); break;
-    case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag); break;
+    case Job::SuggestCues: suggest_cues_job(lib, j.deck, j.track_id, j.flag, j.slot == 1); break;  // slot 1: redo
     case Job::SyncCues: sync_deck_cues(lib, j.track_id); break;
+    case Job::SyncGrid:
+      for (int d = 0; d < kMaxDecks; ++d)
+        if (!engine_->deck(d).playing) show_stored_grid(lib, d, j.track_id);
+      break;
     case Job::PreviewLoad: load_preview(lib, j.track_id, j.flag); break;
     case Job::Export: {
       {
@@ -751,6 +910,8 @@ void App::run_job(Library& lib, const Job& j) {
       UsbExportRequest req;
       req.destination = j.path;
       const ApiExportRequest* ar = j.export_req.get();
+      req.keep_existing = !ar && lib.setting("export.keep_existing", "1") == "1";  // the API and CLI replace, as before
+      if (!ar) req.onelibrary_key_file = onelibrary_key_file(data_dir_);
       req.convert_incompatible = j.flag || (ar && ar->convert_incompatible) || lib.setting("export.convert_incompatible") == "1";
       const std::string profile = ar && !ar->player_profile.empty() ? ar->player_profile : j.text;
       req.player_profile = profile.empty() ? lib.setting("export.player_profile") : profile;
@@ -841,7 +1002,22 @@ void App::run_job(Library& lib, const Job& j) {
       break;
     case Job::LoadSample: {
       std::string error;
-      const std::shared_ptr<TrackAudio> audio = decode_file(j.path, error);
+      std::string sample_path = j.path;
+      if (sample_path.empty() && j.track_id > 0) {  // the track selected in the browser
+        if (const auto row = lib.track(j.track_id)) sample_path = row->path;
+      }
+      if (sample_path.empty()) {  // nothing to load: the slot is emptied
+        if (j.slot < 0 || j.slot >= kSamplerSlots) break;
+        engine_->sampler_load(j.slot, nullptr);
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          sampler_names_[j.slot].clear();
+        }
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), "");
+        set_status(T("pads.cleared", {{"slot", j.slot + 1}}));
+        break;
+      }
+      const std::shared_ptr<TrackAudio> audio = decode_file(sample_path, error);
       if (!audio) {
         set_status(T("status.error", {{"message", error}}));
         break;
@@ -852,11 +1028,11 @@ void App::run_job(Library& lib, const Job& j) {
       if (j.slot >= 0 && j.slot < kSamplerSlots) {
         {
           std::lock_guard<std::mutex> lock(state_mutex_);
-          sampler_names_[j.slot] = std::filesystem::path(j.path).stem().string();
+          sampler_names_[j.slot] = std::filesystem::path(sample_path).stem().string();
         }
-        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), j.path);  // restored at the next start
+        lib.set_setting("sampler.slot." + std::to_string(j.slot + 1), sample_path);  // restored at the next start
       }
-      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(j.path).stem().string()}}));
+      set_status(T("status.sample_loaded", {{"slot", j.slot + 1}, {"title", std::filesystem::path(sample_path).stem().string()}}));
       break;
     }
     case Job::HistoryStart:
@@ -1031,7 +1207,17 @@ void App::restore_sampler(Library& lib, bool reload) {
   }
 }
 
-void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only) {
+// The decks that hold a track, and where each one stands.
+std::vector<session_record::Deck> App::decks_on_now() const {
+  std::vector<session_record::Deck> on;
+  for (int i = 0; i < kMaxDecks; ++i) {
+    const DeckView v = engine_->deck(i);
+    if (v.loaded && v.track_id > 0) on.push_back({i, v.track_id, v.sample_rate > 0 ? v.position / v.sample_rate * 1000.0 : 0.0});
+  }
+  return on;
+}
+
+void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only, double start_ms) {
   const auto row = lib.track(track_id);
   if (deck >= 0 && deck < kMaxDecks && !row) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1065,7 +1251,7 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   std::optional<double> gain = lib.gain_db(track_id);
   if (grid.empty() || !gain) {  // not analysed yet: do it once and keep the result (the same code the background queue runs)
     if (analyser_) analyser_->deck_took(track_id);  // the queue will not decode it again
-    const TrackAnalysis a = analyse_track(*audio);
+    const TrackAnalysis a = analyse_track(*audio, analysis_options(lib, track_id));
     const AnalysisState st = store_analysis(lib, track_id, a, false);
     grid = st.grid;
     key_text = st.key;
@@ -1097,6 +1283,13 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
       info.hot_color[c.slot] = c.color;
     }
   }
+  // "First hot cue": the earliest one in the track; without one the load cue above stays. A saved main cue still wins.
+  if (lib.setting("load_cue_mode") == "first_hot_cue" && !lib.track_cues(track_id).main_cue_ms) {
+    double first = -1;
+    for (int i = 0; i < kHotCues; ++i)
+      if (loaded->hot_cue[i] >= 0 && (first < 0 || loaded->hot_cue[i] < first)) first = loaded->hot_cue[i];
+    if (first >= 0) loaded->cue_point = first;
+  }
   std::sort(loaded->memory_cues.begin(), loaded->memory_cues.end());
   std::sort(info.mem.begin(), info.mem.end(), [](const MemCue& a, const MemCue& b) { return a.frame < b.frame; });
   info.grid_locked = grid_locked;
@@ -1109,18 +1302,8 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
   info.gain_db = gain.value_or(0.0);
   info.audio = audio;
   info.grid = loaded->grid;
-  const std::size_t columns = 800, points = audio->drawn().size();
-  info.overview.resize(columns);
-  for (std::size_t c = 0; c < columns && points > 0; ++c) {
-    const std::size_t a = c * points / columns, b = std::max(a + 1, (c + 1) * points / columns);
-    WavePoint p;
-    for (std::size_t i = a; i < b && i < points; ++i) {
-      p.low = std::max(p.low, audio->drawn()[i].low);
-      p.mid = std::max(p.mid, audio->drawn()[i].mid);
-      p.high = std::max(p.high, audio->drawn()[i].high);
-    }
-    info.overview[c] = p;
-  }
+  info.overview = pool_wave(*audio, 800);
+  info.overview.resize(800);  // a track without a waveform: flat
   if (attach_only) {  // the engine already holds this track: only rebuild what the UI shows
     if (engine_->deck(deck).track_id != track_id) return;
   } else {
@@ -1131,6 +1314,13 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     g.deck = static_cast<std::uint8_t>(deck);
     g.f = static_cast<float>(std::clamp(gain.value_or(0.0), -12.0, 12.0));
     engine_->send(g);
+    if (start_ms > 0) {  // a deck of the last run: paused where it stood
+      Command at;
+      at.op = Op::Seek;
+      at.deck = static_cast<std::uint8_t>(deck);
+      at.d = start_ms / 1000.0 * sr;
+      engine_->send(at);
+    }
     engine_->set_track_key(deck, loaded_key);
     if (lighting_) {
       LightingTrack lt;
@@ -1159,6 +1349,13 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     apply_key_sync_settings(*engine_, parse_key_sync_settings(lib.setting("keysync.mode"), lib.setting("keysync.fine"), lib.setting("keysync.limit")), deck);
   }
   attach_stems(lib, deck, track_id);
+  if (auto_separate(lib)) request_stems(lib, {track_id}, false);
+  info.art = load_cover_disc(row->path);  // the picture in the file's tags, for the platter
+  if (!info.art) {  // ... or the cover the metadata fill keeps for a file it could not, or may not, write one into
+    const std::string kept = metadata::Covers(metadata::covers_dir(data_dir_), nullptr).file_for_track(row->path);
+    if (!kept.empty()) info.art = load_picture_disc(kept);
+  }
+  store_overview(lib, track_id, *audio);  // the track list's preview column
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck] = std::move(info);
@@ -1177,6 +1374,62 @@ void App::attach_stems(Library& lib, int deck, std::int64_t track_id) {
   if (file.empty()) return;
   std::string error;
   if (!engine_->stems_attach(deck, track_id, file, error)) DH_LOG(Warn, "deck %d: stems not attached: %s", deck + 1, error.c_str());
+}
+
+void App::request_stems(Library& lib, const std::vector<std::int64_t>& ids, bool manual) {
+  if (!stems_) return;
+  StemBatch batch;
+  batch.ids = ids;
+  batch.switching = manual && stems_->model_switch_pending();
+  if (stems_step(lib, batch, manual, ids.size()) && manual) stems_report(batch);
+}
+
+void App::post_stems(std::vector<std::int64_t> ids) {
+  if (!stems_ || ids.empty()) return;
+  Job j;
+  j.kind = Job::StemsList;
+  j.stems = std::make_shared<StemBatch>();
+  j.stems->ids = std::move(ids);
+  j.stems->switching = stems_->model_switch_pending();
+  post(std::move(j));
+}
+
+bool App::stems_step(Library& lib, StemBatch& batch, bool manual, std::size_t limit) {
+  for (std::size_t n = 0; n < limit && batch.next < batch.ids.size(); ++n) {
+    const std::int64_t id = batch.ids[batch.next++];
+    const auto row = lib.track(id);
+    if (!row) continue;
+    // Stems made by another model are redone only when the user asks, never by the automatic setting.
+    if (!stems_->stems_file(id).empty()) {
+      if (!manual || stems_->has_current_stems(id)) {
+        ++batch.ready;
+        continue;
+      }
+      if (batch.switching) {  // the queue would only find the old stems again
+        ++batch.later;
+        continue;
+      }
+    }
+    std::uint64_t job = 0;
+    std::string error;
+    const std::string label = row->artist.empty() ? row->title : row->artist + " - " + row->title;
+    const StemService::Result res =
+        stems_->enqueue(id, row->path, label, job, error, manual ? StemService::Origin::Manual : StemService::Origin::Auto);
+    if (res != StemService::Result::Ok) {  // the same reason would hold for every other track
+      bool have_model = false;
+      for (const StemModelRow& m : stems_->models()) have_model = have_model || (m.installed && m.usable);
+      set_status(have_model ? T("status.stems_unavailable", {{"why", error}}) : T("status.stems_no_model"));
+      return false;
+    }
+    ++batch.queued;
+  }
+  return true;
+}
+
+void App::stems_report(const StemBatch& batch) {
+  if (batch.later > 0) set_status(T("status.stems_model_busy"));
+  else if (batch.queued > 0) set_status(T("status.stems_queued", {{"count", batch.queued}}));
+  else if (batch.ready > 0) set_status(T("status.stems_ready_already"));
 }
 
 // Starts or stops recording the master output. Safe from any thread.
@@ -1250,6 +1503,10 @@ void App::browse_press() {
 }
 
 void App::load_selected(int deck) {
+  if (deck >= kLoadToSamplerSlot) {  // SHIFT + an empty sampler pad on the controller
+    load_sample_from_selection(deck - kLoadToSamplerSlot);
+    return;
+  }
   std::int64_t id = 0;
   {
     std::lock_guard<std::mutex> lock(browse_mutex_);
@@ -1260,7 +1517,43 @@ void App::load_selected(int deck) {
 }
 
 // ---- input ----------------------------------------------------------------------------
-void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
+void App::pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id) {
+  if (touch_ && !multi()) {  // fingers: see touch_gesture.hpp
+    if (kind == DH_PTR_DOWN) hovering_ = false;
+    const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+    if (kind == DH_PTR_DOWN) {
+      TouchGesture::Area area = TouchGesture::Area::Control;
+      int region = -1;
+      if (overlay_open()) {
+        area = TouchGesture::Area::List;
+      } else {
+        const auto look = [&](const ui::SkinView& v, int base) {
+          bool wave = false;
+          if (const int i = v.surface_at(px, py, wave); i >= 0) {
+            area = wave ? TouchGesture::Area::Wave : TouchGesture::Area::List;
+            region = base + i;
+          }
+        };
+        bool docked = false;
+        int base = 0;
+        for (const auto& w : wins_) {
+          if (!w->panel && w->role != "main" && w->st.visible) docked = true;
+        }
+        if (!docked && skin_) look(*skin_, 0);
+        if (docked)
+          for (const auto& w : wins_) {
+            if (w->view && !w->panel && w->st.visible) look(*w->view, base);
+            base += 100000;
+          }
+      }
+      gesture_.down(id, px, py, clicks, area, region, now_seconds());
+    } else if (kind == DH_PTR_MOVE) {
+      gesture_.move(id, px, py);
+    } else {
+      gesture_.up(id, px, py, kind == DH_PTR_CANCEL);
+    }
+    return;
+  }
   raw_.x = x / (scale_ * fit_);
   raw_.y = y / (scale_ * fit_);
   if (kind == DH_PTR_DOWN) {
@@ -1272,17 +1565,33 @@ void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
   }
 }
 
+void App::hover(float x, float y) {
+  if (!gesture_.idle()) return;
+  raw_.x = x / (scale_ * fit_);
+  raw_.y = y / (scale_ * fit_);
+  hovering_ = true;
+}
+
+void App::context_click(float x, float y) {
+  raw_.x = x / (scale_ * fit_);
+  raw_.y = y / (scale_ * fit_);
+  raw_.context = true;
+}
+
 void App::apply_tree_selection() {  // browse_mutex_ held
   if (tree_sel_ < 0 || tree_sel_ >= static_cast<int>(tree_.size())) return;
   const TreeItem& item = tree_[static_cast<std::size_t>(tree_sel_)];
   confirm_delete_ = 0;
+  tree_multi_.clear();  // a click with shift or command puts its selection back (draw_tree)
   if (item.kind == TreeItem::HistoryHeader) return;  // a heading shows nothing
   if (item.kind == TreeItem::DiskHeader) {
     disk_on_ = !disk_on_;
+    if (disk_on_) request_scan({});
     rows_dirty_ = true;
     return;
   }
   if (item.kind == TreeItem::DiskFolder) {
+    request_scan(item.path);  // a watched folder (or one that holds or lies in one) is brought up to date when it is opened
     disk_path_ = item.path;
     if (!disk_open_.erase(item.path)) disk_open_.insert(item.path);  // a second click closes it again
   }
@@ -1421,7 +1730,26 @@ void App::text(const char* utf8) {
 }
 
 void App::open_file(const std::string& path, float x, float y) {
+  {
+    std::error_code ec;
+    if (std::filesystem::is_directory(utf8_path(path), ec)) {  // a folder: watch it and add what is in it
+      add_music_folder(path);
+      return;
+    }
+  }
   const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+  if (panel_ == Panel::Pads && pads_tab_ == 3 && x >= 0) {  // dropped on a sampler row of the pads panel
+    for (int i = 0; i < kSamplerSlots; ++i) {
+      if (pads_row_rect_[i].contains(px, py)) {
+        Job j;
+        j.kind = Job::LoadSample;
+        j.slot = i;
+        j.path = path;
+        post(j);
+        return;
+      }
+    }
+  }
   if (panel_ == Panel::Sampler && x >= 0) {  // dropped on a sampler slot
     for (int i = 0; i < kSamplerSlots; ++i) {
       if (sampler_slot_rect_[i].contains(px, py)) {
@@ -1466,6 +1794,7 @@ void App::refresh_rows() {
   }
   refresh_pane_rows();
   apply_reveal();
+  apply_session_selection();
 }
 
 void App::refresh_pane_rows() {
@@ -1473,6 +1802,12 @@ void App::refresh_pane_rows() {
   const std::vector<PlaylistNode> nodes = lib_->playlists();
   tree_.clear();
   tree_.push_back({TreeItem::Collection, 0, 0, T("browser.collection"), static_cast<int>(lib_->track_count())});
+  // Built in, under the Collection: every track whose file is not where the library has it. The files are looked at by
+  // the local worker (app_local.cpp), never here: a share that does not answer must not stop the UI.
+  tree_.push_back({TreeItem::Missing, 0, 1, T("browser.missing"), static_cast<int>(missing_ids_.size())});
+  const std::vector<std::int64_t> dynamic = lib_->dynamic_tempo_ids();
+  dynamic_ids_ = {dynamic.begin(), dynamic.end()};
+  tree_.push_back({TreeItem::Dynamic, 0, 1, T("browser.dynamic"), static_cast<int>(dynamic_ids_.size())});
   const auto add_children = [&](auto&& self, std::int64_t parent, int depth) -> void {
     if (depth > 16) return;
     for (const PlaylistNode& n : nodes) {
@@ -1485,6 +1820,7 @@ void App::refresh_pane_rows() {
   for (const SmartPlaylist& sp : lib_->smart_playlists())  // saved rule sets: live, counted when the tree is built
     tree_.push_back({TreeItem::Smart, sp.id, 0, sp.name, static_cast<int>(lib_->query_ids(sp.rules, sp.match_all).size())});
   {  // the library by the directories of its files (opens and closes like a folder)
+    watch_ = lib_->watch_folders();
     tree_.push_back({TreeItem::DiskHeader, 0, 0, T("browser.disk"), 0});
     if (disk_on_ || view_ == TreeItem::DiskFolder) {
       const auto add_disk = [&](auto&& self, const std::string& dir, int depth) -> void {
@@ -1494,6 +1830,7 @@ void App::refresh_pane_rows() {
           if (++shown > 300) break;
           TreeItem it{TreeItem::DiskFolder, 0, depth, f.name, f.total};
           it.path = f.path;
+          it.watched = std::find(watch_.begin(), watch_.end(), f.path) != watch_.end();
           tree_.push_back(std::move(it));
           if (f.has_children && disk_open_.count(f.path)) self(self, f.path, depth + 1);
         }
@@ -1506,6 +1843,10 @@ void App::refresh_pane_rows() {
     tree_.push_back({TreeItem::HistoryHeader, 0, 0, T("browser.history"), 0});
     for (std::size_t i = 0; i < sessions.size() && i < 30; ++i)
       tree_.push_back({TreeItem::HistorySession, sessions[i].id, 1, date_text(sessions[i].started_at_ms), sessions[i].entries});
+  }
+  for (auto it = tree_multi_.begin(); it != tree_multi_.end();) {  // drop what is no longer in the tree
+    const bool there = std::any_of(tree_.begin(), tree_.end(), [&](const TreeItem& t) { return static_cast<int>(t.kind) == it->first && t.id == it->second; });
+    it = there ? std::next(it) : tree_multi_.erase(it);
   }
   // Keep the tree selection on the item being viewed, even when the tree changed.
   tree_sel_ = 0;
@@ -1526,12 +1867,19 @@ void App::refresh_pane_rows() {
       if (lib_->track(e.track_id)) ids.push_back(e.track_id);
     }
     rows_.set(lib_.get(), std::move(ids));
+  } else if (view_ == TreeItem::Dynamic) {  // the Collection's order and search, the multi-tempo grids only
+    sources_.clear();
+    std::vector<std::int64_t> ids;
+    for (const std::int64_t id : lib_->track_ids(0, search_, sort_, sort_desc_))
+      if (dynamic_ids_.count(id)) ids.push_back(id);
+    rows_.set(lib_.get(), std::move(ids));
   } else {
     sources_.clear();
     std::vector<std::int64_t> ids = view_ == TreeItem::DiskFolder ? lib_->disk_folder_track_ids(disk_path_, true, search_, sort_, sort_desc_)
                                     : view_ == TreeItem::Folder   ? lib_->folder_track_ids(playlist_id_, search_, sort_, sort_desc_, &sources_)
                                     : view_ == TreeItem::Smart ? lib_->smart_track_ids(playlist_id_, search_, sort_, sort_desc_)
                                                            : lib_->track_ids(view_ == TreeItem::Playlist ? playlist_id_ : 0, search_, sort_, sort_desc_);
+    if (view_ == TreeItem::Missing) std::erase_if(ids, [&](std::int64_t id) { return missing_ids_.count(id) == 0; });
     double ref_bpm = 0;
     std::string ref_key;
     if (compat_on_ && compat_reference(ref_bpm, ref_key)) {  // keep what mixes with the reference: same / adjacent wheel keys, tempo within 6 % (or half / double)
@@ -1557,6 +1905,7 @@ void App::refresh_pane_rows() {
     rows_.set(lib_.get(), std::move(ids));
   }
   exists_.clear();
+  local_refresh_marks();
   sel_ = rows_.empty() ? 0 : std::clamp(sel_, 0, static_cast<int>(rows_.size()) - 1);
   {
     std::set<int> keep;  // the selection survives a refresh as far as it still fits
@@ -1587,6 +1936,12 @@ void App::prepare_frame() {
     set_status(status_note_);
     status_note_.clear();
   }
+  overview_fill_tick(now_seconds());
+  row_wave_fetches_ = 0;
+  if (!add_folder_pending_.empty()) {  // "+" on the Folders row of the tree
+    add_folder_pending_.clear();
+    choose_music_folder();
+  }
   pump_dialogs();
   {  // plug-in rescan: progress while it runs, the outcome when it ends
     const PluginScanStatus ps = plugin_service().status();
@@ -1597,6 +1952,19 @@ void App::prepare_frame() {
       plugin_scan_seen_ = ps.generation;
     }
   }
+  if (meta_) {
+    // The automatic fill wrote tags: show them. A switch was set (here or over the API): tell the background tagger.
+    if (const std::uint64_t n = meta_->changes(); n != meta_changes_seen_) {
+      meta_changes_seen_ = n;
+      rows_dirty_ = true;
+    }
+    if (const std::uint64_t n = meta_->settings_serial(); n != meta_settings_seen_) {
+      meta_settings_seen_ = n;
+      sync_tagger();
+    }
+  }
+  apply_local_marks();
+  session_view_tick();
   if (rows_dirty_.exchange(false)) refresh_rows();
 
   for (int i = 0; i < kMaxDecks; ++i) views_[i] = engine_->deck(i);
@@ -1636,7 +2004,16 @@ const dh_frame* App::frame() {
   dl_.begin(width_px_, height_px_, eff);
   dl_.rect(0, 0, w, h, theme_.bg);
 
-  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
+  if (touch_) gesture_.step(now_, raw_);
+  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0 || touch_shift_;
+  if (touch_menu_ && raw_.pressed) {  // Menu was tapped before: this tap is a right-click, unless it is on Menu again
+    const ui::Target* t = skin_ ? skin_->target_at(raw_.x, raw_.y) : nullptr;
+    if (!t || t->type != ui::Target::Type::Action || t->name != "menu_mode") {
+      raw_.context = true;
+      raw_.pressed = raw_.down = false;
+      touch_menu_ = false;
+    }
+  }
   in_ = raw_;
   if (overlay_open()) {  // the overlay owns the pointer: the main UI sees it far away and never pressed
     in_.x = in_.y = -1e4f;
@@ -1646,16 +2023,18 @@ const dh_frame* App::frame() {
     in_.magnify = 0;
   }
   any_down_ = raw_.down;
+  menu_input();
 
   if (docked) compose_single();
   else if (skin_ && skin_->loaded() && !legacy_) draw_skin_ui();
   else draw_legacy();
+  draw_popups(w, h);
   const float saved_scale = scale_;
   scale_ = eff;  // the overlays and the pointer bookkeeping below work in the same units the layout does
   draw_overlays();
   scale_ = saved_scale;
 
-  raw_.pressed = raw_.released = false;
+  raw_.pressed = raw_.released = raw_.context = false;
   raw_.clicks = 0;
   raw_.scroll = 0;
   raw_.magnify = 0;
@@ -1769,10 +2148,18 @@ void dh_app_set_display(dh_app* app, float w, float h, float scale, float il, fl
   app->app.set_display(w, h, scale, il, it, ir, ib);
 }
 void dh_app_modifiers(dh_app* app, uint32_t mods) { app->app.set_modifiers(mods); }
-void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
-  app->app.pointer(kind, x, y, clicks);
+void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x, float y, int clicks) {
+  app->app.pointer(kind, x, y, clicks, id);
 }
-void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
+void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.scroll_at(x, y, dy); }
+void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
+void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
+bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
+void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
+uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }
+void dh_app_menu_run(dh_app* app, const char* id) {
+  if (id) app->app.host_menu_run(id);
+}
 void dh_app_zoom(dh_app* app, float, float, float magnification) { app->app.pinch(magnification); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }
 void dh_app_text(dh_app* app, const char* utf8) { app->app.text(utf8); }
@@ -1783,6 +2170,7 @@ void dh_app_key_release_all(dh_app* app) { app->app.key_release_all(); }
 void dh_app_open_file(dh_app* app, const char* path, float x, float y) {
   if (path) app->app.open_file(path, x, y);
 }
+void dh_app_set_add_files(dh_app* app, void (*fn)(void*), void* user) { app->app.set_add_files(fn, user); }
 void dh_app_audio_route(dh_app* app) { app->app.audio_route(); }
 bool dh_app_may_quit(dh_app* app) { return app->app.may_quit(); }
 bool dh_app_quit_confirmed(dh_app* app) { return app->app.quit_confirmed(); }
@@ -1797,6 +2185,7 @@ const dh_frame* dh_app_end_frame(dh_app* app) { return app->app.end_frame(); }
 void dh_app_window_pointer(dh_app* app, uint32_t window, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
   app->app.window_pointer(window, kind, x, y, clicks);
 }
+void dh_app_window_context_click(dh_app* app, uint32_t window, float x, float y) { app->app.window_context_click(window, x, y); }
 void dh_app_window_scroll(dh_app* app, uint32_t window, float, float, float, float dy) { app->app.window_scroll(window, dy); }
 void dh_app_window_zoom(dh_app* app, uint32_t window, float, float, float magnification) {
   app->app.window_pinch(window, magnification);

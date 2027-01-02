@@ -69,6 +69,7 @@ bool App::automix_control(const std::string& action, bool has_value, double valu
     error = "automix is not available";
     return false;
   }
+  if (action.compare(0, 6, "autodj") == 0) return autodj_control(action, has_value, value, error);
   const AutomixStatus st = automix_->status();
   if (action == "run") return automix_control(has_value ? (value > 0.5 ? "start" : "stop") : (st.running ? "stop" : "start"), false, 0, error);
   if (action == "start") {
@@ -97,11 +98,11 @@ bool App::automix_control(const std::string& action, bool has_value, double valu
     }
     status_note_ = T("automix.skipping");
   } else if (action == "next_type") {
-    static const char* const kTypes[] = {"crossfade", "cut", "fade", "echo_out"};
+    static const char* const kTypes[] = {"crossfade", "cut", "fade", "echo_out", "filter"};
     AutomixSettings s = automix_->settings();
     std::size_t i = 0;
-    while (i < 4 && s.transition_type != kTypes[i]) ++i;
-    s.transition_type = kTypes[(i + 1) % 4];
+    while (i < 5 && s.transition_type != kTypes[i]) ++i;
+    s.transition_type = kTypes[(i + 1) % 5];
     automix_->set_settings(s);
     status_note_ = T("automix.transition", {{"type", s.transition_type}, {"beats", fmt("%g", s.transition_beats)}});
   } else if (action == "next_length") {

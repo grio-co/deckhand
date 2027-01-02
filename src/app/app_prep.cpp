@@ -44,11 +44,38 @@ void App::load_prep_settings() {
     const double z = std::atof(lib_->setting("ui.wave_zoom." + std::to_string(i + 1), "6").c_str());
     if (z >= kMinZoom && z <= kMaxZoom) wave_zoom_[i] = z;
   }
+  wave_lock_ = lib_->setting("ui.wave_lock", "0") == "1";
+}
+
+// Locked, a waveform shows a stretch of real time: a deck playing faster shows that much more of its track, so every
+// deck's waveform passes at the same speed and matched beats stay the same distance apart.
+double App::wave_window(int deck, double tempo) const {
+  if (deck < 0 || deck >= kMaxDecks) return 6.0;
+  return wave_lock_ ? wave_zoom_[deck] * std::clamp(1.0 + tempo, 0.25, 4.0) : wave_zoom_[deck];
+}
+
+// Switching the lock on gives every deck the zoom of `from_deck`.
+void App::set_wave_lock(bool on, int from_deck) {
+  wave_lock_ = on;
+  lib_->set_setting("ui.wave_lock", on ? "1" : "0");
+  if (on && from_deck >= 0 && from_deck < kMaxDecks) {
+    const double z = wave_zoom_[from_deck];
+    for (int i = 0; i < kMaxDecks; ++i) wave_zoom_[i] = z;  // set_wave_zoom below stores them
+    set_wave_zoom(from_deck, z);
+  }
+  set_status(T(on ? "wave.lock_on" : "wave.lock_off"));
 }
 
 void App::set_wave_zoom(int deck, double seconds) {
   if (deck < 0 || deck >= kMaxDecks) return;
   seconds = std::clamp(seconds, kMinZoom, kMaxZoom);
+  if (wave_lock_) {  // locked: one zoom for every deck
+    for (int i = 0; i < kMaxDecks; ++i) {
+      wave_zoom_[i] = seconds;
+      lib_->set_setting("ui.wave_zoom." + std::to_string(i + 1), fmt("%.3f", seconds));
+    }
+    return;
+  }
   if (std::fabs(seconds - wave_zoom_[deck]) < 1e-9) return;
   wave_zoom_[deck] = seconds;
   lib_->set_setting("ui.wave_zoom." + std::to_string(deck + 1), fmt("%.3f", seconds));
@@ -140,6 +167,10 @@ bool App::prep(int deck, const std::string& action, const PrepArgs& a, std::stri
   if (action == "wave.zoom_in" || action == "wave.zoom_out" || action == "wave.zoom") {
     const double cur = wave_zoom_[deck];
     set_wave_zoom(deck, action == "wave.zoom" ? (a.has_value ? a.value : 6.0) : action == "wave.zoom_in" ? cur / 1.5 : cur * 1.5);
+    return true;
+  }
+  if (action == "wave.lock") {
+    set_wave_lock(a.has_value ? a.value != 0 : !wave_lock_.load(), deck);
     return true;
   }
   error = "unknown action";
@@ -515,15 +546,20 @@ bool App::prep_cue(int deck, const std::string& action, const PrepArgs& a, std::
   return false;
 }
 
-void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory) {
+void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool memory, bool redo) {
   SuggestOptions o;
   o.memory = memory;
   o.habit = true;  // ignored by the analysis module until there are enough cued tracks to learn from
   ApplyResult r;
+  std::set<int> replaced;  // redo: the slots of the detected cues that were deleted first
   {
     EditScope scope("user");
+    // Redo: the cues detection wrote go first, but only when there is something to put in their place.
+    if (redo && !suggest_for_track(lib, track_id, o, &habit_cache_).items.empty())
+      for (const int slot : clear_suggested_hot_cues(lib, track_id)) replaced.insert(slot);
     r = apply_suggestions(lib, track_id, o, &habit_cache_, false);
   }
+  if (!replaced.empty()) sync_deck_cues(lib, track_id, &replaced);
   if (!r.has_phrases) {
     set_status(T("cues.suggest_no_phrases"));
     return;
@@ -537,7 +573,9 @@ void App::suggest_cues_job(Library& lib, int deck, std::int64_t track_id, bool m
   (void)deck;
 }
 
-void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
+// `replace`: hot slots a deck gives up for what the library holds now (moved to the new cue, or cleared when there is
+// none); every other occupied slot of a deck stays as the user has it.
+void App::sync_deck_cues(Library& lib, std::int64_t track_id, const std::set<int>* replace) {
   const std::vector<Cue> cues = lib.cues(track_id);
   for (int deck = 0; deck < kMaxDecks; ++deck) {
     double sr = 0;
@@ -549,6 +587,18 @@ void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
     }
     const DeckView v = engine_->deck(deck);
     std::vector<MemCue> mem;
+    if (replace) {
+      for (const int slot : *replace) {
+        bool kept = false;
+        for (const Cue& c : cues) kept = kept || c.slot == slot;
+        if (kept || slot < 0 || slot >= kHotCues || v.hot_cue[slot] < 0) continue;
+        Command cmd;
+        cmd.op = Op::HotCueClear;
+        cmd.deck = static_cast<std::uint8_t>(deck);
+        cmd.i = slot;
+        engine_->send(cmd);
+      }
+    }
     for (const Cue& c : cues) {
       const double frame = c.start_ms / 1000.0 * sr;
       if (c.slot < 0) {
@@ -558,7 +608,7 @@ void App::sync_deck_cues(Library& lib, std::int64_t track_id) {
         m.label = c.label;
         m.color = c.color;
         mem.push_back(std::move(m));
-      } else if (c.slot < kHotCues && v.hot_cue[c.slot] < 0) {  // only empty slots: what the user has on the deck stays
+      } else if (c.slot < kHotCues && (v.hot_cue[c.slot] < 0 || (replace && replace->count(c.slot)))) {  // empty slots: what the user has on the deck stays
         Command cmd;
         cmd.op = Op::HotCueSetAt;
         cmd.deck = static_cast<std::uint8_t>(deck);
@@ -595,38 +645,49 @@ void App::reanalyse(Library& lib, int deck, std::int64_t track_id) {
     set_status(T("grid.locked_note"));
     return;
   }
-  const TrackAnalysis an = analyse_track(*audio);
-  EditScope analysis_scope("analysis");  // the BPM stored below is DeckHand's own result
-  if (an.has_audible) lib.set_analysis_cues(track_id, an.suggested_cue_ms, an.first_audible_ms);
-  if (an.has_phrases) {
-    lib.set_phrases(track_id, an.phrases);
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    if (decks_[deck].row.id == track_id) decks_[deck].phrases = an.phrases;
-  }
+  const TrackAnalysis an = analyse_track(*audio, analysis_options(lib, track_id));
+  const AnalysisState st = store_analysis(lib, track_id, an, false, true);
   if (!an.has_grid) {
+    show_stored_grid(lib, deck, track_id);  // the phrases may be new
     set_status(T("grid.no_result"));
     return;
   }
-  const double sr = audio->sample_rate;
+  if (!st.grid_written) {  // locked while it was analysed
+    set_status(T("grid.locked_note"));
+    return;
+  }
+  show_stored_grid(lib, deck, track_id);
+  set_status(T("grid.reanalysed", {{"bpm", an.bpm}}));
+}
+
+void App::show_stored_grid(Library& lib, int deck, std::int64_t track_id) {
+  double sr = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    const DeckInfo& d = decks_[deck];
+    if (!d.audio || d.row.id != track_id || d.loading) return;
+    sr = d.audio->sample_rate;
+  }
+  const auto row = lib.track(track_id);
+  if (!row) return;
   gridedit::Grid g;
-  for (const BeatSection& b : an.grid) g.push_back({b.first_beat_ms / 1000.0 * sr, b.bpm, b.bar_beat});
+  for (const BeatSection& b : lib.beatgrid(track_id)) g.push_back({b.first_beat_ms / 1000.0 * sr, b.bpm, b.bar_beat});
   g = gridedit::normalise(g, sr);
+  const auto phrases = lib.phrases(track_id);
   std::vector<MemCue> mem;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     DeckInfo& d = decks_[deck];
     if (d.row.id != track_id) return;
+    if (phrases) d.phrases = *phrases;
     grid_undo_[deck].push_back(grid_of(d.grid));
     if (grid_undo_[deck].size() > kUndoDepth) grid_undo_[deck].erase(grid_undo_[deck].begin());
     d.grid = g;
-    d.row.bpm = an.bpm;
+    d.row.bpm = row->bpm;
     mem = d.mem;
   }
-  lib.replace_beatgrid(track_id, an.grid);
-  lib.set_bpm(track_id, an.bpm);
-  send_meta(deck, track_id, g, mem, an.bpm);
+  send_meta(deck, track_id, g, mem, row->bpm);
   rows_dirty_ = true;
-  set_status(T("grid.reanalysed", {{"bpm", an.bpm}}));
 }
 
 std::string App::api_deck_prep_json(int deck) {

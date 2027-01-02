@@ -4,17 +4,28 @@
 // name and moved into place in one commit phase; a failed run removes what it created.
 #include "deckhand/export/export.hpp"
 
+#include <deque>
 #include <algorithm>
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
 #include "anlz_writer.hpp"
 #include "bytes.hpp"
+#include "onelibrary.hpp"
+#include "readback.hpp"
 #include "deckhand/export/export_check.hpp"
 #include "deckhand/export/export_preflight.hpp"
 #include "deckhand/export/export_stems.hpp"
@@ -200,6 +211,7 @@ struct TrackRec {
   // Set when the audio is written as a converted 24-bit WAV instead of a plain copy.
   bool converted = false;
   bool generated = false;  // stem track: the audio is rendered from the stem cache
+  bool kept = false;       // already on the stick (ExportOptions::keep_existing): its files are left as they are
   int bitrate_kbps = 0, sample_rate = 0, depth = 16;
   ConversionPlan plan;
   FormatInfo fmt;
@@ -518,7 +530,33 @@ bool same_file_content(const fs::path& a, const fs::path& b) {
   return tail == 0 || sample(fa, tail) == sample(fb, tail);
 }
 
+// True when the file already holds exactly these bytes.
+bool same_bytes(const fs::path& path, const Bytes& data) {
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) != data.size() || ec) return false;
+  std::ifstream f(path, std::ios::binary);
+  Bytes on_disk(data.size());
+  if (!f || !f.read(reinterpret_cast<char*>(on_disk.data()), static_cast<std::streamsize>(on_disk.size()))) return false;
+  return on_disk == data;
+}
+
 // ---- transaction: stage under temporary names, commit by rename, roll back on failure -----------------------
+
+// Asks the system to put one file's data on the device.
+bool flush_file(const fs::path& path) {
+#if defined(_WIN32)
+  const int fd = _wopen(path.c_str(), _O_RDWR | _O_BINARY);
+  if (fd < 0) return false;
+  const bool ok = _commit(fd) == 0;
+  _close(fd);
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  const bool ok = ::fsync(fd) == 0;
+  ::close(fd);
+#endif
+  return ok;
+}
 
 class Txn {
  public:
@@ -542,9 +580,14 @@ class Txn {
     return true;
   }
 
+  // True when this run had to create the folder.
+  bool created(const fs::path& dir) const {
+    return std::find(created_dirs_.begin(), created_dirs_.end(), dir) != created_dirs_.end();
+  }
+
   // Registers `final` and returns the temporary path to write to.
   fs::path stage(const fs::path& final) {
-    entries_.push_back({final, fs::path(final.string() + ".dhtmp"), false, false});
+    entries_.push_back({final, fs::path(final.string() + ".dhtmp"), false, false, false});
     return entries_.back().tmp;
   }
 
@@ -557,6 +600,14 @@ class Txn {
 
   bool write(const fs::path& final, const Bytes& data, std::string& error) {
     if (!mkdirs(final.parent_path(), error)) return false;
+    // A re-export finds most analysis files as they were: reading them back is far quicker than writing them again.
+    // They are still flushed with the rest.
+    if (same_bytes(final, data)) {
+      std::error_code ec;
+      fs::remove(fs::path(final.string() + ".dhtmp"), ec);  // left by an interrupted export
+      entries_.push_back({final, fs::path(), false, false, true});
+      return true;
+    }
     const fs::path tmp = stage(final);
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (f) f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -579,6 +630,17 @@ class Txn {
     return true;
   }
 
+  // After commit(): make the system write the new files to the drive now, not at its leisure. A stick pulled right after
+  // "export finished" then holds what was written.
+  bool flush_to_drive(std::string& error) const {
+    for (const Entry& e : entries_)
+      if (!flush_file(e.final)) {
+        error = "export: cannot finish writing " + e.final.string() + " (was the stick removed?)";
+        return false;
+      }
+    return true;
+  }
+
   bool commit(int fail_after, std::string& error) {
     int done = 0;
     for (Entry& e : entries_) {
@@ -586,6 +648,10 @@ class Txn {
       if (fail_after >= 0 && done >= fail_after) {
         error = "export: simulated failure while finishing " + e.final.string();
         return false;
+      }
+      if (e.unchanged) {
+        ++done;
+        continue;
       }
       if (fs::exists(e.final, ec)) {
         fs::rename(e.final, e.final.string() + ".dhold", ec);
@@ -616,6 +682,7 @@ class Txn {
   void rollback() {
     std::error_code ec;
     for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+      if (it->unchanged) continue;  // nothing was done to it
       if (it->committed) {
         fs::remove(it->final, ec);
         if (it->had_old) fs::rename(it->final.string() + ".dhold", it->final, ec);
@@ -631,7 +698,7 @@ class Txn {
  private:
   struct Entry {
     fs::path final, tmp;
-    bool committed = false, had_old = false;
+    bool committed = false, had_old = false, unchanged = false;
   };
   std::vector<Entry> entries_;
   std::vector<fs::path> created_dirs_;
@@ -656,14 +723,102 @@ struct CopyPlan {
   ConversionPlan plan;
 };
 
-bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<ExportPlaylist>& lists,
+// "Folder/Sub/Name" of every list, by id. A damaged library can hold a cycle: the walk is bounded.
+std::map<int, std::string> list_paths(const std::vector<ExportPlaylist>& lists) {
+  std::map<int, const ExportPlaylist*> by_id;
+  for (const auto& p : lists) by_id[p.id] = &p;
+  std::map<int, std::string> out;
+  for (const auto& p : lists) {
+    std::string path = p.name;
+    int parent = p.parent_id;
+    for (int depth = 0; depth < 64; ++depth) {
+      const auto it = by_id.find(parent);
+      if (it == by_id.end()) break;
+      path = it->second->name + "/" + path;
+      parent = it->second->parent_id;
+    }
+    out[p.id] = std::move(path);
+  }
+  return out;
+}
+
+// ---- read-back check: nothing is moved into place until what was written reads back as intended ----------------
+
+// Where a file of this run can be read before the commit: its temporary name, or itself when it was left as it was.
+fs::path written_path(const fs::path& final) {
+  const fs::path tmp = final.string() + ".dhtmp";
+  std::error_code ec;
+  return fs::exists(tmp, ec) ? tmp : final;
+}
+
+// One analysis file (kind 0 = .DAT, 1 = .EXT, 2 = .2EX): the bytes on the drive are the bytes meant, and they parse.
+bool verify_anlz(const fs::path& final, const Bytes& meant, int kind, const ExportOptions& opt, std::string& error) {
+  const fs::path file = written_path(final);
+  if (opt.before_verify) opt.before_verify(file.string());
+  ReadTrack parsed;
+  std::string why;
+  if (!same_bytes(file, meant)) why = "it does not hold what was written";
+  else if (!detail::parse_anlz(meant, parsed, kind, why)) why = "it cannot be read back: " + why;
+  if (why.empty()) return true;
+  error = "export: check of " + final.string() + " failed (" + why + "); the library on the stick was not changed";
+  return false;
+}
+
+bool pdb_matches(const Bytes& db, const std::vector<TrackRec>& recs, const std::vector<ExportPlaylist>& lists,
+                 std::string& why) {
+  ReadExport back;
+  if (!detail::parse_export_pdb(db, back, why)) return false;
+  if (back.tracks.size() != recs.size() || back.playlists.size() != lists.size()) {
+    why = "it holds " + std::to_string(back.tracks.size()) + " tracks and " + std::to_string(back.playlists.size()) +
+          " playlists instead of " + std::to_string(recs.size()) + " and " + std::to_string(lists.size());
+    return false;
+  }
+  std::map<int, const ReadTrack*> tracks;
+  for (const ReadTrack& t : back.tracks) tracks[t.track.id] = &t;
+  for (const TrackRec& r : recs) {
+    const auto it = tracks.find(r.t->id);
+    if (it == tracks.end() || it->second->file_path != r.file_path || it->second->analyze_path != r.analyze_path ||
+        it->second->file_size != static_cast<std::uint32_t>(r.file_size)) {
+      why = "track " + std::to_string(r.t->id) + " is missing or differs";
+      return false;
+    }
+  }
+  std::map<int, const ExportPlaylist*> playlists;
+  for (const ExportPlaylist& p : back.playlists) playlists[p.id] = &p;
+  for (const ExportPlaylist& p : lists) {
+    const auto it = playlists.find(p.id);
+    if (it == playlists.end() || it->second->parent_id != p.parent_id || it->second->is_folder != p.is_folder ||
+        (!p.is_folder && it->second->track_ids != p.track_ids)) {
+      why = "playlist " + std::to_string(p.id) + " is missing or differs";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool verify_pdb(const fs::path& final, const std::vector<TrackRec>& recs, const std::vector<ExportPlaylist>& lists,
+                const ExportOptions& opt, std::string& error) {
+  const fs::path file = written_path(final);
+  if (opt.before_verify) opt.before_verify(file.string());
+  std::ifstream f(file, std::ios::binary);
+  const Bytes db{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+  std::string why = "it cannot be read";
+  if (f && pdb_matches(db, recs, lists, why)) return true;
+  error = "export: check of " + final.string() + " failed (" + why + "); the library on the stick was not changed";
+  return false;
+}
+
+bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<ExportPlaylist>& lists_in,
                  const ExportOptions& opt, Txn& txn, std::string& error, ExportResult* result) {
   if (opt.destination.empty()) {
     error = "export: no destination";
     return false;
   }
   if (result) result->stems.bytes = 0, result->stems.reused = 0;
-  if (!validate_input(tracks_in, lists, error)) return false;
+  if (!validate_input(tracks_in, lists_in, error)) return false;
+  std::string onelibrary_key;  // read before anything is written, so a bad key file changes nothing
+  if (!opt.onelibrary_key_file.empty() && !detail::read_onelibrary_key(opt.onelibrary_key_file, onelibrary_key, error)) return false;
+  std::vector<ExportPlaylist> lists = lists_in;
   std::vector<const ExportTrack*> tracks;
   for (const auto& t : tracks_in) tracks.push_back(&t);
   std::sort(tracks.begin(), tracks.end(), [](auto* a, auto* b) { return a->id < b->id; });
@@ -796,7 +951,15 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
               } else if (!convert_this && !t->source_path.empty() && fs::is_regular_file(dest, xe) &&
                   fs::file_size(dest, xe) == r.file_size && same_file_content(src, dest))
                 reuse_existing = true;
-              else
+              else if (convert_this && fs::is_regular_file(dest, xe) && fs::file_size(dest, xe) == r.file_size) {
+                // An earlier export's converted copy: convert again aside and reuse it only if every byte matches.
+                const fs::path again = fs::temp_directory_path(xe) / ("deckhand-convert-" + std::to_string(t->id) + ".wav");
+                std::string convert_error;
+                reuse_existing = convert_to_pcm24_wav(t->source_path, r.fmt, r.plan, again.string(), convert_error) &&
+                                 same_file_content(again, dest);
+                fs::remove(again, xe);
+                clash_on_disk = !reuse_existing;
+              } else
                 clash_on_disk = true;
             }
           }
@@ -846,6 +1009,114 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
     r.analyze_path = "/PIONEER/USBANLZ/" + analyze_dir(t->id) + "/ANLZ0000.DAT";
     r.date = date;
     recs.push_back(std::move(r));
+  }
+
+  // Playlists already on the stick that this export does not write: carried into the new database with their tracks.
+  std::deque<ExportTrack> kept_tracks;
+  ReadExport stick;
+  std::string stick_error;
+  if (opt.keep_existing && fs::exists(root / "PIONEER/rekordbox/export.pdb", ec) &&
+      !read_export_index(opt.destination, stick, stick_error)) {
+    DH_LOG(Warn, "export: the library on the stick is replaced, %s", stick_error.c_str());
+    stick = ReadExport{};
+  }
+  if (!stick.playlists.empty()) {
+    const std::map<int, std::string> mine = list_paths(lists), theirs = list_paths(stick.playlists);
+    std::map<std::string, int> folders;  // path -> id in the new library
+    std::set<std::string> written;
+    int next_list = 0;
+    for (const auto& p : lists) {
+      next_list = std::max(next_list, p.id);
+      if (p.is_folder) folders[mine.at(p.id)] = p.id;
+      else written.insert(mine.at(p.id));
+    }
+    std::map<std::string, int> by_path;  // lower-cased stick path -> track id in the new library
+    std::set<int> used_ids;
+    int next_id = 0;
+    for (const TrackRec& r : recs) {
+      by_path.emplace(lower(r.file_path), r.t->id);
+      used_ids.insert(r.t->id);
+      next_id = std::max(next_id, r.t->id);
+    }
+    std::map<int, const ReadTrack*> old_tracks;
+    for (const ReadTrack& t : stick.tracks) old_tracks[t.track.id] = &t;
+    std::map<int, int> new_id;  // stick id -> id in the new library
+    const auto carry = [&](int old) -> int {
+      if (const auto it = new_id.find(old); it != new_id.end()) return it->second;
+      const auto found = old_tracks.find(old);
+      if (found == old_tracks.end()) return new_id[old] = 0;
+      const ReadTrack& was = *found->second;
+      if (const auto it = by_path.find(lower(was.file_path)); it != by_path.end()) return new_id[old] = it->second;
+      ExportTrack t = was.track;
+      t.source_path.clear();
+      if (used_ids.count(t.id) != 0 || t.id <= 0) t.id = ++next_id;
+      next_id = std::max(next_id, t.id);
+      used_ids.insert(t.id);
+      kept_tracks.push_back(std::move(t));
+      TrackRec r;
+      r.t = &kept_tracks.back();
+      r.kept = true;
+      r.artist = intern(artists, r.t->artist);
+      r.genre = intern(genres, r.t->genre);
+      r.key = intern(keys, r.t->key);
+      if (!r.t->album.empty())
+        r.album = albums.emplace(std::make_pair(r.artist, r.t->album), static_cast<std::uint32_t>(albums.size() + 1)).first->second;
+      r.file_path = was.file_path;
+      r.file_name = was.file_path.substr(was.file_path.find_last_of('/') + 1);
+      r.analyze_path = was.analyze_path;
+      r.date = was.date_added;
+      r.file_size = was.file_size;
+      r.file_type = was.file_type;
+      r.depth = static_cast<int>(was.depth);
+      by_path.emplace(lower(r.file_path), r.t->id);
+      recs.push_back(std::move(r));
+      return new_id[old] = recs.back().t->id;
+    };
+    // The stick's lists in an order where a folder comes before what it holds.
+    std::vector<const ExportPlaylist*> order;
+    for (const auto& p : stick.playlists) order.push_back(&p);
+    std::stable_sort(order.begin(), order.end(), [&](const ExportPlaylist* a, const ExportPlaylist* b) {
+      const std::string &x = theirs.at(a->id), &y = theirs.at(b->id);
+      return std::count(x.begin(), x.end(), '/') < std::count(y.begin(), y.end(), '/');
+    });
+    const std::string stem_prefix = opt.stems.enabled() ? opt.stems.folder_name + "/" : std::string();
+    const auto folder_for = [&](const auto& self, const std::string& path) -> int {  // id of the folder, made if needed
+      if (path.empty()) return 0;
+      if (const auto it = folders.find(path); it != folders.end()) return it->second;
+      const auto cut = path.find_last_of('/');
+      const int parent = self(self, cut == std::string::npos ? std::string() : path.substr(0, cut));
+      ExportPlaylist f;
+      f.id = ++next_list;
+      f.parent_id = parent;
+      f.name = cut == std::string::npos ? path : path.substr(cut + 1);
+      f.is_folder = true;
+      lists.push_back(f);
+      return folders[path] = f.id;
+    };
+    for (const ExportPlaylist* p : order) {
+      const std::string& path = theirs.at(p->id);
+      if (p->is_folder || written.count(path) != 0) continue;
+      if (!stem_prefix.empty() && path.rfind(stem_prefix, 0) == 0) continue;  // the stem mirror is written again
+      const auto cut = path.find_last_of('/');
+      ExportPlaylist copy;
+      copy.parent_id = folder_for(folder_for, cut == std::string::npos ? std::string() : path.substr(0, cut));
+      copy.id = ++next_list;
+      copy.name = p->name;
+      for (const int old : p->track_ids)
+        if (const int id = carry(old); id > 0) copy.track_ids.push_back(id);
+      lists.push_back(std::move(copy));
+    }
+    // A new track must not write over the analysis files a kept one still uses.
+    std::set<std::string> taken;
+    for (const TrackRec& r : recs)
+      if (r.kept) taken.insert(lower(r.analyze_path));
+    for (TrackRec& r : recs) {
+      if (r.kept) continue;
+      for (int n = 1; taken.count(lower(r.analyze_path)) != 0 && n < 1000; ++n)
+        r.analyze_path = "/PIONEER/USBANLZ/" + analyze_dir(r.t->id + n * 1000003) + "/ANLZ0000.DAT";
+      taken.insert(lower(r.analyze_path));
+    }
+    std::sort(recs.begin(), recs.end(), [](const TrackRec& a, const TrackRec& b) { return a.t->id < b.t->id; });
   }
 
   // Tables.
@@ -934,12 +1205,14 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
   // Free space: audio plus an upper estimate of the database and analysis files.
   {
     std::uint64_t need = audio_bytes + 4u * kPage * kNumTables;
+    if (!onelibrary_key.empty()) need += (1u << 20) + 2048ull * recs.size();
     for (const Table& t : tables) {
       std::uint64_t b = 0;
       for (const Row& r : t.rows) b += r.data.size() + 4;
       need += b + b / 8 + kPage;
     }
     for (const auto& r : recs) {
+      if (r.kept) continue;
       const std::uint64_t n = std::max<std::uint64_t>(r.t->waveform.size(), static_cast<std::uint64_t>(std::max<std::int64_t>(0, r.t->duration_ms)) * 150 / 1000);
       need += 6 * n + 24000 + 40ull * r.t->cues.size() + 8ull * r.t->beats.size() + 400;
     }
@@ -988,29 +1261,49 @@ bool export_impl(const std::vector<ExportTrack>& tracks_in, const std::vector<Ex
         result->cues_not_exported += extra;
         ++result->tracks_with_cues_not_exported;
       }
+    std::set<int> converted_ids;
+    for (const auto& r : recs)
+      if (r.converted) converted_ids.insert(r.t->id);
     for (auto& t : result->report.tracks) {
-      for (const auto& r : recs)
-        if (r.t->id == t.track_id && r.converted) t.converted = true;
+      if (converted_ids.count(t.track_id)) t.converted = true;
       if (t.converted) ++result->converted;
     }
   }
   for (const auto& r : recs) {
+    if (r.kept) continue;
     const AnlzFiles a = build_anlz(*r.t, r.file_path, r.file_size, opt);
-    const fs::path base = root / ("PIONEER/USBANLZ/" + analyze_dir(r.t->id)) / "ANLZ0000";
+    fs::path base = root / r.analyze_path.substr(1);
+    base.replace_extension();
     if (!txn.write(base.string() + ".DAT", a.dat, error) || !txn.write(base.string() + ".EXT", a.ext, error)) return false;
     if (!a.ex2.empty() && !txn.write(base.string() + ".2EX", a.ex2, error)) return false;
+    if (!verify_anlz(base.string() + ".DAT", a.dat, 0, opt, error) || !verify_anlz(base.string() + ".EXT", a.ext, 1, opt, error))
+      return false;
+    if (!a.ex2.empty() && !verify_anlz(base.string() + ".2EX", a.ex2, 2, opt, error)) return false;
   }
   std::uint32_t total = 0;
   {
     const fs::path pdb = root / "PIONEER/rekordbox/export.pdb";
     if (!txn.mkdirs(pdb.parent_path(), error)) return false;
     if (!stream_pdb(txn.stage(pdb), tables, total, error)) return false;
+    if (!verify_pdb(pdb, recs, lists, opt, error)) return false;
     if (opt.write_ext_db) {
       std::uint32_t ext_total = 0;
       if (!stream_pdb(txn.stage(root / "PIONEER/rekordbox/exportExt.pdb"), ext_tables, ext_total, error)) return false;
     }
   }
+  if (!onelibrary_key.empty()) {
+    std::vector<detail::OneLibraryTrack> one;
+    one.reserve(recs.size());
+    for (const TrackRec& r : recs)
+      one.push_back({r.t, r.file_path, r.file_name, r.analyze_path, r.date, r.file_size, r.file_type,
+                     r.bitrate_kbps ? r.bitrate_kbps : r.t->bitrate, r.sample_rate ? r.sample_rate : r.t->sample_rate, r.depth});
+    const std::u8string staged = txn.stage(root / "PIONEER/rekordbox/exportLibrary.db").u8string();
+    if (!detail::write_onelibrary(std::string(staged.begin(), staged.end()), onelibrary_key, one, lists, date, error)) return false;
+  }
   if (!txn.commit(opt.fail_after_commits, error)) return false;
+  if (!txn.flush_to_drive(error)) return false;
+  if (!onelibrary_key.empty())  // journals left beside the database this one replaced do not belong to it
+    for (const char* side : {"-wal", "-shm", "-journal"}) fs::remove(root / (std::string("PIONEER/rekordbox/exportLibrary.db") + side), ec);
   DH_LOG(Info, "export: wrote %zu tracks, %zu playlists, %u pages to %s", recs.size(), lists.size(), total,
          opt.destination.c_str());
   return true;
@@ -1022,6 +1315,8 @@ static bool export_usb_impl(const std::vector<ExportTrack>& tracks, const std::v
                             const ExportOptions& options, std::string& error, ExportResult* result) {
   error.clear();
   Txn txn;
+  std::error_code start_ec;
+  const bool had_destination = !options.destination.empty() && fs::is_directory(fs::path(options.destination), start_ec);
   try {
     std::vector<ExportTrack> all;
     std::vector<ExportPlaylist> lists;
@@ -1046,6 +1341,11 @@ static bool export_usb_impl(const std::vector<ExportTrack>& tracks, const std::v
   } catch (...) {
     error = "export: unknown failure";
   }
+  // A stick pulled mid-export shows up as whatever write failed next: say what happened instead. Asked before the
+  // rollback; a destination this run had to create again was gone too.
+  std::error_code end_ec;
+  if (had_destination && (!fs::is_directory(fs::path(options.destination), end_ec) || txn.created(fs::path(options.destination))))
+    error = "export: the destination " + options.destination + " is gone (was the USB stick removed?) - " + error;
   try {
     txn.rollback();
   } catch (...) {

@@ -87,6 +87,10 @@ class RemoteEngine final : public IEngine {
   // layer 0 / 1, -1 = toggle; false when the mapping is not switchable or no such controller is connected. `now` = layer after.
   bool hub_switch_decks(const std::string& mapping, int layer, int* now = nullptr);
   double hub_jog_ticks(const std::string& mapping);
+  // Pads (midi/pad_config.hpp): the configuration as PadConfig text, a deck's pad mode, and mode + SHIFT of every deck.
+  bool hub_set_pad_config(const std::string& text);
+  bool hub_set_pad_mode(int deck, int mode);
+  unsigned hub_pad_state() const;
   bool hub_reload_mappings();
   bool hub_prefer_mappings(const std::vector<std::string>& names);
   bool hub_audio_hint(std::string& device_match, int& master_channel, int& phones_channel) const;

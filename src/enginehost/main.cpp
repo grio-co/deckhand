@@ -35,6 +35,7 @@
 #include <thread>
 
 #include "deckhand/core/utf8_path.hpp"
+#include "crash_report.hpp"
 #include "deckhand/audio/plugin_host.hpp"
 #include "deckhand/audio/engine.hpp"
 #include "deckhand/audio/ipc.hpp"
@@ -570,6 +571,7 @@ void Host::publish_hub() {
     h.audio_phones = p;
     copy_text(h.audio_match, sizeof h.audio_match, match);
   }
+  h.pad_state = hub_->pad_state();
   const LearnState st = hub_->learn_state();
   h.learn_state = static_cast<std::uint32_t>(st);
   copy_text(h.learn_device, sizeof h.learn_device, hub_->learn_device());
@@ -966,6 +968,11 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
       const int slot = rd.i32(), block = rd.i32();
       const std::uint64_t gen = rd.u64();
       std::string error;
+      if (rd.ok() && slot >= 0 && slot < kSamplerSlots && block == -1) {  // empty the slot
+        engine_.sampler_load(slot, nullptr);
+        out.u8(1);
+        return;
+      }
       if (!rd.ok() || slot < 0 || slot >= kSamplerSlots || block < 0 || block >= kBlockSlots) {
         out.u8(0), out.str("bad request");
         return;
@@ -1095,6 +1102,15 @@ void Host::dispatch(std::uint8_t type, Rd& rd, Wr& out) {
         for (std::uint16_t i = 0; i < n && i < 64 && rd.ok(); ++i) names.push_back(rd.str());
         if (hub_ && rd.ok()) hub_->prefer_mappings(names);
         out.u8(hub_ && rd.ok() ? 1 : 0);
+      } else if (verb == 5) {
+        const std::string text = rd.str();
+        if (hub_ && rd.ok()) hub_->set_pad_config(PadConfig::from_text(text));
+        out.u8(hub_ && rd.ok() ? 1 : 0);
+      } else if (verb == 6) {
+        const int deck = rd.i32();
+        const int mode = rd.i32();
+        if (hub_ && rd.ok()) hub_->set_pad_mode(deck, mode);
+        out.u8(hub_ && rd.ok() ? 1 : 0);
       } else {
         out.u8(0);
       }
@@ -1191,6 +1207,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  deckhand::crash_report::install(o.data_dir, "engine");  // picked up by the application at its next start
   Host host(std::move(o));
   std::string error;
   if (!host.init(error)) {

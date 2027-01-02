@@ -45,6 +45,28 @@ std::string build_request(const Url& u, const std::string& user_agent) {
          "\r\nUser-Agent: " + ua + "\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
 }
 
+std::string build_request(const Url& u, const std::string& user_agent, const std::string& method,
+                          const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+  const auto clean = [](const std::string& in, bool name) {
+    std::string out;
+    for (char c : in)
+      if (c != '\r' && c != '\n' && !(name && (c == ':' || c == ' '))) out += c;
+    return out;
+  };
+  std::string verb;
+  for (char c : method)
+    if (c >= 'A' && c <= 'Z') verb += c;
+  if (verb.empty()) verb = "GET";
+  std::string rq = verb + " " + u.target + " HTTP/1.1\r\nHost: " + u.host + (u.port == 443 ? "" : ":" + std::to_string(u.port)) +
+                   "\r\nUser-Agent: " + clean(user_agent, false) + "\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n";
+  for (const auto& [name, value] : headers) {
+    const std::string n = clean(name, true);
+    if (!n.empty()) rq += n + ": " + clean(value, false) + "\r\n";
+  }
+  if (!body.empty() || verb != "GET") rq += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+  return rq + "\r\n" + body;
+}
+
 bool parse_head(const std::string& raw, Head* out) {
   Head h;
   const std::size_t eol = raw.find("\r\n");
@@ -104,7 +126,7 @@ bool decode_chunked(const std::string& in, std::string* out, std::size_t cap, bo
   return true;
 }
 
-std::string resolve_redirect(const Url& base, const std::string& location) {
+std::string resolve_redirect(const Url& base, const std::string& location, const std::vector<std::string>& also) {
   if (location.empty()) return {};
   std::string abs;
   if (location[0] == '/' && (location.size() < 2 || location[1] != '/')) {
@@ -113,8 +135,14 @@ std::string resolve_redirect(const Url& base, const std::string& location) {
     abs = location;
   }
   Url u;
-  if (!parse_https_url(abs, &u) || u.host != base.host) return {};
-  return abs;
+  if (!parse_https_url(abs, &u)) return {};
+  if (u.host == base.host) return abs;
+  for (const std::string& h : also) {
+    if (h.empty()) continue;
+    if (u.host == h) return abs;
+    if (u.host.size() > h.size() + 1 && u.host.compare(u.host.size() - h.size(), h.size(), h) == 0 && u.host[u.host.size() - h.size() - 1] == '.') return abs;
+  }
+  return {};
 }
 
 }  // namespace deckhand::metadata::http

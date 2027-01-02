@@ -246,5 +246,27 @@ int main() {
     CHECK(std::fabs(off) < 0.015);
   }
   std::puts("engine ok");
+  // A synced deck that is playing keeps its tempo when the other deck stops and gets a new track.
+  {
+    Engine s;
+    s.configure_offline(44100, 4);
+    s.load(0, sine_track(440, 20, 44100, 120));
+    s.load(1, sine_track(220, 30, 44100, 100));
+    run(s, 0.1);
+    s.send(cmd(Op::PlayToggle, 0));
+    s.send(cmd(Op::PlayToggle, 1));
+    s.send(cmd(Op::SyncToggle, 1));
+    run(s, 0.5);
+    CHECK(std::fabs(s.deck(1).bpm - 120.0) < 0.1);
+    s.send(cmd(Op::PlayToggle, 0));  // the leading deck stops
+    run(s, 0.5);
+    CHECK(std::fabs(s.deck(1).bpm - 120.0) < 0.1);
+    s.load(0, sine_track(330, 20, 44100, 90));
+    run(s, 0.5);
+    CHECK(std::fabs(s.deck(1).bpm - 120.0) < 0.1);
+    s.send(cmd(Op::PlayToggle, 0));  // on air again: followed again
+    run(s, 0.5);
+    CHECK(std::fabs(s.deck(1).bpm - 90.0) < 0.1);
+  }
   return 0;
 }

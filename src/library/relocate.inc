@@ -40,6 +40,25 @@ bool file_exists(const std::string& p) {
   return std::filesystem::is_regular_file(std::filesystem::path(p), ec);
 }
 
+// False when `path` is on a removable or network volume that is not there now: its files are unreachable, not moved.
+bool storage_present(const std::string& path) {
+  const std::string p = slashes(path);
+  std::string volume;
+  if (p.size() > 2 && p[1] == ':') {
+    volume = p.substr(0, 2) + "/";
+  } else {
+    for (const auto& [prefix, parts] : {std::pair<const char*, int>{"/Volumes/", 1}, {"/media/", 2}, {"/run/media/", 2}, {"/mnt/", 1}}) {
+      if (p.rfind(prefix, 0) != 0) continue;
+      std::size_t end = std::strlen(prefix) - 1;
+      for (int i = 0; i < parts && end != std::string::npos; ++i) end = p.find('/', end + 1);
+      if (end != std::string::npos) volume = p.substr(0, end);
+      break;
+    }
+  }
+  std::error_code ec;
+  return volume.empty() || std::filesystem::exists(std::filesystem::path(volume), ec);
+}
+
 }  // namespace
 
 RelocateReport Library::relocate_scan(const RelocateOptions& o) {
@@ -209,6 +228,79 @@ RelocateResult Library::relocate_apply(const std::vector<RelocateMatch>& matches
   return res;
 }
 
+void Library::record_fingerprint(std::int64_t track_id) {
+  std::string path;
+  std::int64_t known_size = 0;
+  bool complete = false;
+  {
+    Stmt s(db_, "SELECT r.last_seen_path, t.rel_path, coalesce(t.file_size, 0), coalesce(t.content_hash, '')"
+                " FROM tracks t JOIN library_roots r ON r.id = t.root_id WHERE t.id = ?1");
+    s.bind(1, track_id);
+    if (!s.step()) return;
+    path = join_path(s.text(0), s.text(1));
+    known_size = s.i64(2);
+    complete = known_size > 0 && !s.text(3).empty();
+  }
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(std::filesystem::path(path), ec);
+  if (ec || size == 0) return;
+  // A file changed where it lies (a cover written into its tags, its tags edited in another program) has another size: its
+  // fingerprint is taken again, or the track could not be recognised after a later move.
+  if (complete && static_cast<std::int64_t>(size) == known_size) return;
+  const std::string hash = hash_file(path);
+  if (hash.empty()) return;
+  Stmt u(db_, "UPDATE tracks SET file_size = ?1, content_hash = ?2 WHERE id = ?3");
+  u.bind(1, static_cast<std::int64_t>(size)).bind(2, hash).bind(3, track_id);
+  u.run();
+}
+
+std::optional<std::int64_t> Library::adopt_moved_file(const std::string& path, std::int64_t duration_ms) {
+  std::error_code ec;
+  const auto bytes = std::filesystem::file_size(std::filesystem::path(path), ec);
+  if (ec || bytes == 0) return std::nullopt;
+  const std::int64_t size = static_cast<std::int64_t>(bytes);
+  const std::string name = lower_ascii(file_name_of(path));
+  struct Candidate {
+    std::int64_t id = 0, duration = 0;
+    std::string path, hash;
+    std::int64_t size = 0;
+  };
+  std::vector<Candidate> candidates;
+  {
+    Stmt s(db_, "SELECT t.id, r.last_seen_path, t.rel_path, coalesce(t.file_size, 0), coalesce(t.content_hash, ''), coalesce(t.duration_ms, 0)"
+                " FROM tracks t JOIN library_roots r ON r.id = t.root_id WHERE t.file_size = ?1 OR instr(lower(t.rel_path), ?2) > 0 ORDER BY t.id");
+    s.bind(1, size).bind(2, name);
+    while (s.step()) candidates.push_back({s.i64(0), s.i64(5), join_path(s.text(1), s.text(2)), s.text(4), s.i64(3)});
+  }
+  std::string hash;  // computed only when a candidate needs it
+  std::vector<const Candidate*> by_content, by_name;
+  for (const Candidate& c : candidates) {
+    if (file_exists(c.path) || !storage_present(c.path)) continue;
+    const bool same_name = lower_ascii(file_name_of(c.path)) == name;
+    if (!c.hash.empty() && c.size > 0) {
+      if (c.size != size) continue;
+      if (hash.empty()) hash = hash_file(path);
+      if (c.hash == hash) by_content.push_back(&c);
+    } else if (same_name && (c.size <= 0 || c.size == size) && duration_ms > 0 && c.duration > 0 &&
+               std::abs(c.duration - duration_ms) <= 1000) {
+      by_name.push_back(&c);
+    }
+  }
+  if (by_content.size() > 1) {  // several copies are gone: only the one with this file's name, if there is just one
+    std::erase_if(by_content, [&](const Candidate* c) { return lower_ascii(file_name_of(c->path)) != name; });
+    if (by_content.size() != 1) return std::nullopt;
+  }
+  const std::vector<const Candidate*>& hit = by_content.empty() ? by_name : by_content;
+  if (hit.size() != 1) return std::nullopt;
+  RelocateMatch m;
+  m.track_id = hit[0]->id;
+  m.old_path = hit[0]->path;
+  m.new_path = path;
+  m.how = by_content.empty() ? "name+duration" : "hash";
+  if (relocate_apply({m}).applied != 1) return std::nullopt;
+  return m.track_id;
+}
+
 RelocateResult Library::relink_track(std::int64_t track_id, const std::string& new_path) {
   RelocateMatch m;
   m.track_id = track_id;
@@ -281,6 +373,78 @@ std::vector<std::int64_t> Library::folder_track_ids(std::int64_t folder_id, cons
   for (const std::int64_t id : order)
     if (allowed.count(id)) out.push_back(id);
   if (descending) std::reverse(out.begin(), out.end());
+  return out;
+}
+
+// ---- watched music folders ----
+namespace {
+std::string clean_dir(const std::string& dir_in) {
+  std::string d = slashes(dir_in);
+  while (d.size() > 1 && d.back() == '/') d.pop_back();
+  return d;
+}
+bool dir_within(const std::string& dir, const std::string& root) {
+  return dir == root || (dir.size() > root.size() && dir.compare(0, root.size(), root) == 0 && (root.back() == '/' || dir[root.size()] == '/'));
+}
+}  // namespace
+
+std::vector<std::string> Library::watch_folders() {
+  std::vector<std::string> out;
+  std::istringstream in(setting("library.watch_folders"));
+  for (std::string line; std::getline(in, line);)
+    if (!line.empty()) out.push_back(line);
+  return out;
+}
+
+bool Library::in_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  for (const std::string& w : watch_folders())
+    if (dir_within(dir, w)) return true;
+  return false;
+}
+
+bool Library::audio_file_name(const std::string& name) { return audio_extension(name); }
+
+bool Library::add_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  if (dir.empty() || in_watch_folder(dir)) return false;
+  std::string text;
+  for (const std::string& w : watch_folders())
+    if (!dir_within(w, dir)) text += w + "\n";  // a folder inside the new one is covered by it
+  set_setting("library.watch_folders", text + dir + "\n");
+  return true;
+}
+
+bool Library::remove_watch_folder(const std::string& dir_in) {
+  const std::string dir = clean_dir(dir_in);
+  std::string text;
+  bool found = false;
+  for (const std::string& w : watch_folders()) {
+    if (w == dir) found = true;
+    else text += w + "\n";
+  }
+  if (found) set_setting("library.watch_folders", text);
+  return found;
+}
+
+std::vector<std::string> Library::new_files_in(const std::string& dir, const std::function<bool()>& cancelled) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(deckhand::utf8_path(dir), std::filesystem::directory_options::skip_permission_denied, ec), end;
+  while (!ec && it != end) {
+    if (cancelled && cancelled()) break;
+    std::error_code e2;
+    const std::u8string n8 = it->path().filename().u8string(), p8 = it->path().u8string();
+    const std::string name(n8.begin(), n8.end());
+    if (!name.empty() && name[0] == '.') {  // hidden: ".Trashes", "._song.mp3" ...
+      if (it->is_directory(e2)) it.disable_recursion_pending();
+    } else if (it->is_regular_file(e2) && audio_extension(name)) {
+      const std::string path = slashes(std::string(p8.begin(), p8.end()));
+      if (!track_id_for_path(path)) out.push_back(path);
+    }
+    it.increment(ec);
+  }
+  std::sort(out.begin(), out.end());
   return out;
 }
 

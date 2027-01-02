@@ -1,6 +1,7 @@
 // DJ library XML ("DJ_PLAYLISTS") export and import. Written from the publicly documented structure: COLLECTION/TRACK
 // entries (Location is a file URL), TEMPO grid sections, POSITION_MARK cues and loops, and a PLAYLISTS tree of NODE
 // folders and playlists that reference tracks by key. Includes a small self-contained XML reader/writer.
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -730,11 +731,16 @@ struct Importer {
     }
     for (const auto& [slot, m] : hot) {
       if (slots.count(slot)) continue;
+      Cue gone;
+      gone.slot = slot;
+      gone.start_ms = m->start_ms;
+      if (!opt.overwrite_cues && lib.cue_was_removed(id, gone)) continue;
       lib.set_hot_cue(id, slot, m->start_ms, m->type == 4 && m->end_ms > m->start_ms ? m->end_ms : -1);
       if (!m->name.empty() || m->color >= 0) lib.set_hot_cue_style(id, slot, m->name, m->color);
       ++st.cues;
       changed = true;
     }
+    if (!opt.overwrite_cues) std::erase_if(memory, [&](const Cue& c) { return lib.cue_was_removed(id, c); });
     if (!memory.empty() && (opt.overwrite_cues || !has_memory)) {
       lib.replace_memory_cues(id, memory);
       st.cues += static_cast<int>(memory.size());
@@ -1133,5 +1139,7 @@ InterchangeStats import_library_xml(Library& lib, const std::string& path, const
   }
   return st;
 }
+
+#include "interchange_foreign.inc"
 
 }  // namespace deckhand

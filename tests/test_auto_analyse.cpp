@@ -3,6 +3,7 @@
 // catch-up, quitting while a track is in flight, the setting, and the reveal / burst logic of the browser.
 // No sound, no device: the audio is synthesised into WAV files here.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include "check.hpp"
 #include "deckhand/app/auto_analyse.hpp"
 #include "deckhand/library/library.hpp"
+#include "deckhand/services/track_analysis.hpp"
 
 using namespace deckhand;
 namespace fs = std::filesystem;
@@ -147,6 +149,23 @@ int hot_cues(Library& lib, std::int64_t id) {
   for (const Cue& c : lib.cues(id))
     if (c.slot >= 0) ++n;
   return n;
+}
+
+void test_tempo_choice() {
+  std::printf("  the tempo setting, and a track's own choice over it\n");
+  World w("tempo");
+  const std::int64_t id = w.add("one", 8);
+  Library lib(w.db());
+  CHECK(analysis_options(lib, id).tempo_mode == TempoMode::Automatic);
+  CHECK(std::fabs(analysis_options(lib, id).dynamic_share - 0.15) < 1e-9);
+  lib.set_setting("grid.tempo_mode", "steady");
+  lib.set_setting("grid.dynamic_percent", "90");
+  CHECK(analysis_options(lib, id).tempo_mode == TempoMode::Steady);
+  CHECK(std::fabs(analysis_options(lib, id).dynamic_share - 0.50) < 1e-9);  // held to the slider's range
+  lib.set_setting(tempo_override_key(id), "dynamic");
+  CHECK(analysis_options(lib, id).tempo_mode == TempoMode::Dynamic);
+  lib.set_setting(tempo_override_key(id), "auto");  // Automatic for this track, whatever the setting says
+  CHECK(analysis_options(lib, id).tempo_mode == TempoMode::Automatic);
 }
 
 void test_added_file_is_analysed() {
@@ -379,16 +398,200 @@ void test_reveal_and_burst() {
   CHECK(b.note(110.0, true) == 1);  // a later drop starts a new count
 }
 
+// A track that looks analysed by an older version: a grid and a BPM that are wrong, loudness, a key and a hot cue.
+std::int64_t add_old(World& w, const std::string& title) {
+  const std::int64_t id = w.add(title, 24);
+  w.lib->replace_beatgrid(id, {{10.0, 99.0, 1}});
+  w.lib->set_bpm(id, 99.0);
+  w.lib->set_gain_db(id, -1.25);
+  w.lib->set_key(id, "7A");
+  w.lib->set_hot_cue(id, 2, 1234.0);
+  w.lib->set_hot_cue_style(id, 2, "mine", -1);
+  return id;
+}
+
+bool old_grid(Library& lib, std::int64_t id) {
+  const auto g = lib.beatgrid(id);
+  return g.size() == 1 && g[0].bpm == 99.0;
+}
+
+void test_reanalyse() {
+  std::printf("  analyse again: the grid is replaced; locked and playing tracks, cues, key and loudness are left alone\n");
+  World w("again");
+  const std::int64_t plain = add_old(w, "plain"), locked = add_old(w, "locked"), playing = add_old(w, "playing");
+  const std::int64_t gone = w.add("gone", 16, false);
+  w.lib->set_grid_locked(locked, true);
+  w.lib->set_setting("library.analyse_on_add", "0");  // does not apply to what the user asks for
+  HabitCache habit;
+  Recorder rec;
+  std::vector<std::int64_t> refreshed;
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.on_playing_deck = [playing](std::int64_t id) { return id == playing; };
+  h.reanalysed = [&refreshed](std::int64_t id) { refreshed.push_back(id); };
+  h.progress = [&end](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse({plain, locked, playing, gone, plain});
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  an.stop();
+  CHECK(end.again_total == 4 && end.again_done == 4);
+  CHECK(end.again_updated == 1 && end.again_locked == 1 && end.again_playing == 1 && end.again_failed == 1);
+  CHECK(refreshed == std::vector<std::int64_t>{plain});
+  Library lib(w.db());
+  CHECK(!old_grid(lib, plain));
+  CHECK(std::fabs(lib.track(plain)->bpm - 128.0) < 0.5);
+  CHECK(old_grid(lib, locked) && old_grid(lib, playing));
+  CHECK(lib.track(plain)->key == "7A");
+  CHECK(lib.gain_db(plain).value_or(0) == -1.25);
+  CHECK(lib.cues(plain).size() == 1 && lib.cues(plain)[0].label == "mine" && lib.cues(plain)[0].start_ms == 1234.0);
+}
+
+void test_cancel_reanalyse() {
+  std::printf("  stopping an analyse-again run: nothing more is stored, and the queue ends idle\n");
+  World w("again_stop");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 3; ++i) ids.push_back(add_old(w, "c" + std::to_string(i)));
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AutoAnalyser::Hooks h = rec.hooks();
+  AnalysisProgress end;
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
+  h.on_playing_deck = [&](std::int64_t) {  // holds the worker on the first track until the run is stopped
+    in_hook = true;
+    while (!release) std::this_thread::yield();
+    return false;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse(ids);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  CHECK(an.cancel_reanalyse() == 2);  // the two waiting ones
+  release = true;
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  CHECK(!an.progress().active);
+  Library lib(w.db());
+  for (const std::int64_t id : ids) CHECK(old_grid(lib, id));
+  CHECK(end.again_left == 3 && end.again_updated == 0);  // the waiting ones and the one in flight
+  CHECK(an.cancel_reanalyse() == 0);  // with nothing running
+  CHECK(an.idle());
+  an.stop();
+}
+
+// Every track that was asked for is in exactly one of the counts of the run's last report.
+int accounted(const AnalysisProgress& p) { return p.again_updated + p.again_locked + p.again_playing + p.again_failed + p.again_left; }
+
+void test_quit_during_reanalyse() {
+  std::printf("  quitting during an analyse-again run: the last report counts the tracks that were not analysed\n");
+  World w("again_quit");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 4; ++i) ids.push_back(add_old(w, "q" + std::to_string(i)));
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+  };
+  h.on_playing_deck = [&](std::int64_t) {  // holds the worker on the first track until the queue has been told to quit
+    in_hook = true;
+    while (!release) std::this_thread::yield();
+    return false;
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.reanalyse(ids);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  std::thread quit([&] { an.stop(); });
+  while (an.progress().queued != 0 && Clock::now() < deadline) std::this_thread::yield();
+  release = true;
+  quit.join();
+  CHECK(end.again_total == 4);
+  CHECK(accounted(end) == 4);
+  CHECK(end.again_left == 4);
+}
+
+void test_reanalyse_gone_and_in_flight() {
+  std::printf("  analyse again: a track gone from the library is counted, one being analysed for the first time is done again\n");
+  World w("again_gone");
+  const std::int64_t first = w.add("first", 24);  // no grid: the queue analyses it for the first time
+  HabitCache habit;
+  Recorder rec;
+  std::atomic<bool> in_hook{false}, release{false};
+  AnalysisProgress end;
+  AutoAnalyser::Hooks h = rec.hooks();
+  h.progress = [&](const AnalysisProgress& p) {
+    if (!p.active) end = p;
+    else if (!in_hook.exchange(true))
+      while (!release) std::this_thread::yield();
+  };
+  AutoAnalyser an(w.db(), &habit, std::move(h));
+  an.enqueue(first);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  while (!in_hook && Clock::now() < deadline) std::this_thread::yield();
+  CHECK(in_hook.load());
+  an.reanalyse({first, 999999});  // no track has the second id
+  release = true;
+  CHECK(an.wait_idle(std::chrono::seconds(120)));
+  an.stop();
+  CHECK(end.again_total == 2);
+  CHECK(accounted(end) == 2);
+  CHECK(end.again_updated == 1 && end.again_left == 1);
+}
+
 }  // namespace
 
+void test_several_workers() {
+  std::printf("  several workers: every track once, one run, and only one worker takes work while a deck plays\n");
+  CHECK(AutoAnalyser::default_workers() >= 1 && AutoAnalyser::default_workers() <= 3);
+  World w("workers");
+  std::vector<std::int64_t> ids;
+  for (int i = 0; i < 5; ++i) ids.push_back(w.add("t" + std::to_string(i), 24));
+  for (const bool playing : {false, true}) {
+    for (const std::int64_t id : ids) {
+      Library lib(w.db());
+      lib.replace_beatgrid(id, {});
+    }
+    HabitCache habit;
+    Recorder rec;
+    AutoAnalyser::Hooks h = rec.hooks();
+    h.playing = [playing] { return playing; };
+    AutoAnalyser an(w.db(), &habit, std::move(h), 3);
+    for (const std::int64_t id : ids) an.enqueue(id);
+    CHECK(an.wait_idle(std::chrono::seconds(300)));
+    std::lock_guard<std::mutex> lock(rec.m);
+    std::vector<std::int64_t> got = rec.order;
+    std::sort(got.begin(), got.end());
+    CHECK(got == ids);
+    if (playing) CHECK(rec.order == ids);  // one at a time: the order given
+    CHECK(rec.run_ends >= 1);
+    Library lib(w.db());
+    for (const std::int64_t id : ids) CHECK(!lib.beatgrid(id).empty());
+    an.stop();
+  }
+}
+
 int main() {
+  test_several_workers();
   test_reveal_and_burst();
+  test_reanalyse();
+  test_cancel_reanalyse();
+  test_quit_during_reanalyse();
+  test_reanalyse_gone_and_in_flight();
   test_added_file_is_analysed();
   test_nothing_replaced();
   test_deck_load_during_queue();
   test_bad_files_skipped();
   test_startup_catch_up();
   test_setting_off();
+  test_tempo_choice();
   test_quit_while_analysing();
   std::printf("auto analyse: ok\n");
   return 0;
