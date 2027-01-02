@@ -1,6 +1,9 @@
 // Overlay panels drawn by the application, styled from the active skin's tokens (ui::Theme): settings,
 // sampler, MIDI learn, track details, relink, USB export destinations and the add-to-playlist menu.
 // They take the raw pointer (ov_) because the main UI is blocked while one is open.
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "app_impl.hpp"
 #include "deckhand/app/sync_settings.hpp"
 #include "deckhand/services/track_analysis.hpp"
@@ -156,6 +159,8 @@ void App::begin_export_menu() {
   }
 #if defined(_WIN32)
   if (const char* home = std::getenv("USERPROFILE")) export_targets_.push_back(std::string(home) + "\\Music\\DeckHand USB Export");
+#elif defined(__APPLE__) && TARGET_OS_IPHONE  // only Documents shows in the Files app
+  if (const char* home = std::getenv("HOME")) export_targets_.push_back(std::string(home) + "/Documents/DeckHand USB Export");
 #else
   if (const char* home = std::getenv("HOME")) export_targets_.push_back(std::string(home) + "/Music/DeckHand USB Export");
 #endif
@@ -570,7 +575,7 @@ void App::draw_settings(const Rect& m) {
   const float line = 28;
 
   if (settings_tab_ == 0) {
-  if (ui_toggle({x, y, rw, 24}, T("settings.tips"), tips_on_)) {  // mouseover tips
+  if (ui_toggle({x, y, rw, 24}, T(touch_ ? "settings.tips_touch" : "settings.tips"), tips_on_)) {  // mouseover tips
     tips_on_ = !tips_on_;
     lib_->set_setting("ui.tips", tips_on_ ? "1" : "0");
   }

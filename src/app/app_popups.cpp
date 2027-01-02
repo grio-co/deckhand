@@ -15,7 +15,8 @@
 namespace deckhand {
 
 namespace {
-constexpr float kMenuRow = 24, kMenuPad = 4;
+constexpr float kMenuPad = 4;
+float menu_row(bool touch) { return touch ? 40.0f : 24.0f; }  // a finger needs the taller row
 constexpr double kTipDelay = 0.6, kTipFor = 8.0;  // seconds the pointer rests before a tip shows, and how long it stays
 }  // namespace
 
@@ -34,7 +35,9 @@ void App::open_menu(std::vector<MenuItem> items) {
 void App::menu_input() {
   if (menu_items_.empty() || menu_win_ != (cur_win_ ? cur_win_->id : 0u)) return;
   if (!in_.pressed && !in_.context) return;
-  const Rect m{menu_x_, menu_y_, menu_w_, kMenuRow * static_cast<float>(menu_items_.size()) + 2 * kMenuPad};
+  const float row_h = menu_row(touch_);
+  const int cols = (static_cast<int>(menu_items_.size()) + menu_rows_ - 1) / menu_rows_;
+  const Rect m{menu_x_, menu_y_, menu_w_ * static_cast<float>(cols), row_h * static_cast<float>(menu_rows_) + 2 * kMenuPad};
   std::vector<MenuItem> items = std::move(menu_items_);
   menu_items_.clear();
   if (!m.contains(in_.x, in_.y)) {  // a right-click elsewhere may open another menu there; a click only closes this one
@@ -42,8 +45,10 @@ void App::menu_input() {
     in_.clicks = 0;
     return;
   }
-  const int row = std::clamp(static_cast<int>((in_.y - m.y - kMenuPad) / kMenuRow), 0, static_cast<int>(items.size()) - 1);
-  const bool pick = in_.pressed;
+  const int line = std::clamp(static_cast<int>((in_.y - m.y - kMenuPad) / row_h), 0, menu_rows_ - 1);
+  const int col = std::clamp(static_cast<int>((in_.x - m.x) / menu_w_), 0, cols - 1);
+  const int row = col * menu_rows_ + line;
+  const bool pick = in_.pressed && row < static_cast<int>(items.size());
   in_.pressed = in_.context = false;
   in_.clicks = 0;
   if (pick && items[static_cast<std::size_t>(row)].run) items[static_cast<std::size_t>(row)].run();
@@ -325,24 +330,32 @@ void App::draw_popups(float w, float h) {
   const std::string now_tip = std::move(tip_now_);
   tip_now_.clear();
   if (!menu_items_.empty() && menu_win_ == win) {
-    const float mh = kMenuRow * static_cast<float>(menu_items_.size()) + 2 * kMenuPad;
-    menu_x_ = std::clamp(menu_x_, 2.0f, std::max(2.0f, w - menu_w_ - 2));
+    const float row_h = menu_row(touch_);
+    const int n = static_cast<int>(menu_items_.size());
+    menu_rows_ = std::clamp(static_cast<int>((h - 4 - 2 * kMenuPad) / row_h), 1, n);
+    const int cols = (n + menu_rows_ - 1) / menu_rows_;
+    menu_w_ = std::min(menu_w_, (w - 4) / static_cast<float>(cols));
+    const float mh = row_h * static_cast<float>(menu_rows_) + 2 * kMenuPad, mw = menu_w_ * static_cast<float>(cols);
+    menu_x_ = std::clamp(menu_x_, 2.0f, std::max(2.0f, w - mw - 2));
     menu_y_ = std::clamp(menu_y_, 2.0f, std::max(2.0f, h - mh - 2));
-    const Rect m{menu_x_, menu_y_, menu_w_, mh};
+    const Rect m{menu_x_, menu_y_, mw, mh};
     dl_.rrect(m.x + 2, m.y + 3, m.w, m.h, 5, rgba(0, 0, 0, 90));
     dl_.rrect(m.x, m.y, m.w, m.h, 5, th.panel);
     dl_.rrect_outline(m.x, m.y, m.w, m.h, 5, th.line);
     for (std::size_t i = 0; i < menu_items_.size(); ++i) {
       const MenuItem& it = menu_items_[i];
-      const Rect row{m.x + kMenuPad, m.y + kMenuPad + kMenuRow * static_cast<float>(i), m.w - 2 * kMenuPad, kMenuRow};
-      if (it.separator && i > 0) dl_.rect(row.x + 4, row.y, row.w - 8, 1, th.line);
+      const int col = static_cast<int>(i) / menu_rows_, line = static_cast<int>(i) % menu_rows_;
+      const Rect row{m.x + static_cast<float>(col) * menu_w_ + kMenuPad, m.y + kMenuPad + row_h * static_cast<float>(line),
+                     menu_w_ - 2 * kMenuPad, row_h};
+      const float ty = row.y + (row_h - 24) / 2;  // text keeps its place in the middle of a taller row
+      if (it.separator && line > 0) dl_.rect(row.x + 4, row.y, row.w - 8, 1, th.line);
       if (!it.run) {  // a heading
-        dl_.text(row.x + 8, row.y + 6, skin_ ? skin_->fit(it.label, 11, 1, row.w - 16) : it.label, 11, th.dim, Align::Left, row.w - 16, 1);
+        dl_.text(row.x + 8, ty + 6, skin_ ? skin_->fit(it.label, 11, 1, row.w - 16) : it.label, 11, th.dim, Align::Left, row.w - 16, 1);
         continue;
       }
       if (row.contains(raw_.x, raw_.y)) dl_.rrect(row.x, row.y + 1, row.w, row.h - 2, 3, th.hover);
-      if (it.checked) dl_.circle(row.x + 11, row.y + kMenuRow / 2, 3, th.accent);
-      dl_.text(row.x + 22, row.y + 5, skin_ ? skin_->fit(it.label, 12, 0, row.w - 28) : it.label, 12, it.checked ? th.accent : th.text, Align::Left,
+      if (it.checked) dl_.circle(row.x + 11, row.y + row_h / 2, 3, th.accent);
+      dl_.text(row.x + 22, ty + 5, skin_ ? skin_->fit(it.label, 12, 0, row.w - 28) : it.label, 12, it.checked ? th.accent : th.text, Align::Left,
                row.w - 28);
     }
     ts.text.clear();  // no tip under a menu
@@ -357,6 +370,7 @@ void App::draw_popups(float w, float h) {
     ts.since = now_;
     return;
   }
+  if (touch_ && !hovering_) return;  // a lifted finger is not a resting pointer
   if (!tips_on_ || ts.text.empty() || now_ - ts.since < kTipDelay || now_ - ts.since > kTipFor) return;
   const float max_w = std::min(320.0f, w - 16);
   const std::string text = skin_ ? skin_->fit(ts.text, 11, 0, max_w - 14) : ts.text;

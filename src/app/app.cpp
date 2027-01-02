@@ -12,6 +12,7 @@
 #include "deckhand/app/instance_lock.hpp"
 #include "deckhand/analysis/analysis.hpp"
 #include "deckhand/core/key_math.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/broadcast/json.hpp"
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/sync_settings.hpp"
@@ -38,6 +39,32 @@
 #endif
 
 namespace deckhand {
+
+namespace {
+// Tracks kept inside the data folder (recordings, captures, files copied into the iOS app's Documents) follow it when
+// it moves: iOS gives an app a new container path on reinstall and on some updates, and a desktop data folder can be
+// moved by hand. The folder's absolute path is remembered in ".data-dir"; when it differs at start-up, paths under the
+// old location are rewritten. Only '/'-rooted paths (macOS, iOS, Linux).
+void follow_moved_data_dir(Library& lib, const std::string& data_dir) {
+  std::string here = data_dir;
+  while (here.size() > 1 && here.back() == '/') here.pop_back();
+  if (here.empty() || here[0] != '/') return;
+  const std::filesystem::path marker = utf8_path(here + "/.data-dir");
+  std::string before;
+  {
+    std::ifstream in(marker);
+    std::getline(in, before);
+  }
+  if (!before.empty() && before != here && before[0] == '/') {
+    const int n = lib.relink_prefix(before + "/", here + "/");
+    DH_LOG(Info, "Data folder moved from %s; %d track path(s) updated", before.c_str(), n);
+  }
+  if (before != here) {
+    std::ofstream out(marker, std::ios::trunc);
+    out << here << '\n';
+  }
+}
+}  // namespace
 
 // =================================================================================
 App::App(const dh_platform& platform, const dh_config& config)
@@ -87,6 +114,7 @@ App::App(const dh_platform& platform, const dh_config& config)
     if (copies.empty()) throw;
     throw std::runtime_error(std::string(e.what()) + " (to restore the newest copy, run: deckhandctl restore \"" + copies.front().path + "\")");
   }
+  follow_moved_data_dir(*lib_, data_dir_);
 
   if (version_copied) lib_->set_setting("app.version", crash_report::app_version());
 
@@ -637,6 +665,7 @@ void App::control_main() {
     bool any_playing = false;
     for (const DeckView& v : views) any_playing = any_playing || (v.loaded && v.playing);
     sleep_guard_.set(any_playing);
+    keep_awake_ = any_playing;
     const double now = now_seconds();
     if (std::vector<session_record::Deck> on_decks = decks_on_now(); session_record::worth_saving(recorded_decks_, on_decks, now - recorded_at_)) {
       session_record::save(data_dir_, on_decks);
@@ -1488,7 +1517,43 @@ void App::load_selected(int deck) {
 }
 
 // ---- input ----------------------------------------------------------------------------
-void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
+void App::pointer(dh_ptr_kind kind, float x, float y, int clicks, std::uint32_t id) {
+  if (touch_ && !multi()) {  // fingers: see touch_gesture.hpp
+    if (kind == DH_PTR_DOWN) hovering_ = false;
+    const float px = x / (scale_ * fit_), py = y / (scale_ * fit_);
+    if (kind == DH_PTR_DOWN) {
+      TouchGesture::Area area = TouchGesture::Area::Control;
+      int region = -1;
+      if (overlay_open()) {
+        area = TouchGesture::Area::List;
+      } else {
+        const auto look = [&](const ui::SkinView& v, int base) {
+          bool wave = false;
+          if (const int i = v.surface_at(px, py, wave); i >= 0) {
+            area = wave ? TouchGesture::Area::Wave : TouchGesture::Area::List;
+            region = base + i;
+          }
+        };
+        bool docked = false;
+        int base = 0;
+        for (const auto& w : wins_) {
+          if (!w->panel && w->role != "main" && w->st.visible) docked = true;
+        }
+        if (!docked && skin_) look(*skin_, 0);
+        if (docked)
+          for (const auto& w : wins_) {
+            if (w->view && !w->panel && w->st.visible) look(*w->view, base);
+            base += 100000;
+          }
+      }
+      gesture_.down(id, px, py, clicks, area, region, now_seconds());
+    } else if (kind == DH_PTR_MOVE) {
+      gesture_.move(id, px, py);
+    } else {
+      gesture_.up(id, px, py, kind == DH_PTR_CANCEL);
+    }
+    return;
+  }
   raw_.x = x / (scale_ * fit_);
   raw_.y = y / (scale_ * fit_);
   if (kind == DH_PTR_DOWN) {
@@ -1498,6 +1563,13 @@ void App::pointer(dh_ptr_kind kind, float x, float y, int clicks) {
     raw_.down = false;
     raw_.released = true;
   }
+}
+
+void App::hover(float x, float y) {
+  if (!gesture_.idle()) return;
+  raw_.x = x / (scale_ * fit_);
+  raw_.y = y / (scale_ * fit_);
+  hovering_ = true;
 }
 
 void App::context_click(float x, float y) {
@@ -1932,7 +2004,16 @@ const dh_frame* App::frame() {
   dl_.begin(width_px_, height_px_, eff);
   dl_.rect(0, 0, w, h, theme_.bg);
 
-  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0;
+  if (touch_) gesture_.step(now_, raw_);
+  raw_.shift = (mods_ & DH_MOD_SHIFT) != 0 || touch_shift_;
+  if (touch_menu_ && raw_.pressed) {  // Menu was tapped before: this tap is a right-click, unless it is on Menu again
+    const ui::Target* t = skin_ ? skin_->target_at(raw_.x, raw_.y) : nullptr;
+    if (!t || t->type != ui::Target::Type::Action || t->name != "menu_mode") {
+      raw_.context = true;
+      raw_.pressed = raw_.down = false;
+      touch_menu_ = false;
+    }
+  }
   in_ = raw_;
   if (overlay_open()) {  // the overlay owns the pointer: the main UI sees it far away and never pressed
     in_.x = in_.y = -1e4f;
@@ -2067,16 +2148,18 @@ void dh_app_set_display(dh_app* app, float w, float h, float scale, float il, fl
   app->app.set_display(w, h, scale, il, it, ir, ib);
 }
 void dh_app_modifiers(dh_app* app, uint32_t mods) { app->app.set_modifiers(mods); }
-void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t, float x, float y, int clicks) {
-  app->app.pointer(kind, x, y, clicks);
+void dh_app_pointer(dh_app* app, dh_ptr_kind kind, uint32_t id, float x, float y, int clicks) {
+  app->app.pointer(kind, x, y, clicks, id);
 }
+void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.scroll_at(x, y, dy); }
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
+void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
+bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
 void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
 uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }
 void dh_app_menu_run(dh_app* app, const char* id) {
   if (id) app->app.host_menu_run(id);
 }
-void dh_app_scroll(dh_app* app, float, float, float, float dy) { app->app.scroll(dy); }
 void dh_app_zoom(dh_app* app, float, float, float magnification) { app->app.pinch(magnification); }
 void dh_app_key(dh_app* app, dh_key key, uint32_t mods) { app->app.key(key, mods); }
 void dh_app_text(dh_app* app, const char* utf8) { app->app.text(utf8); }
@@ -2087,6 +2170,7 @@ void dh_app_key_release_all(dh_app* app) { app->app.key_release_all(); }
 void dh_app_open_file(dh_app* app, const char* path, float x, float y) {
   if (path) app->app.open_file(path, x, y);
 }
+void dh_app_set_add_files(dh_app* app, void (*fn)(void*), void* user) { app->app.set_add_files(fn, user); }
 void dh_app_audio_route(dh_app* app) { app->app.audio_route(); }
 bool dh_app_may_quit(dh_app* app) { return app->app.may_quit(); }
 bool dh_app_quit_confirmed(dh_app* app) { return app->app.quit_confirmed(); }

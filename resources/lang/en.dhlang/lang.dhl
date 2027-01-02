@@ -90,6 +90,7 @@ status.sample_loaded = Sampler {slot}: {title}
 fx.on = ON
 
 # Skins, panels, settings, sampler, MIDI learn, track details
+app.add_files = Add files
 app.settings = Settings
 app.sampler = Sampler
 app.learn = MIDI learn
@@ -1263,3 +1264,13 @@ settings.tempo_percent = Dynamic when over {percent}% of the track leaves one te
 settings.tempo_hint = Used when a track is analysed. Right-click a track to set it for that track alone.
 browser.dynamic = Dynamic tempo
 browser.dynamic_tip = The grid has more than one tempo
+
+# Page tabs of the phone layouts.
+page.decks = Decks
+page.mixer = Mixer
+page.fx = FX
+page.library = Library
+touch.shift = Shift
+touch.menu = Menu
+status.menu_mode = Tap a control to open its menu
+settings.tips_touch = Show tips when a trackpad pointer rests on a control

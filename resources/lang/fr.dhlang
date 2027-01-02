@@ -87,6 +87,7 @@ status.sample_loaded = Sampler {slot} : {title}
 fx.on = ON
 
 # Skins, panneaux, réglages, sampler, MIDI learn, détails du morceau
+app.add_files = Ajouter…
 app.settings = Réglages
 app.sampler = Sampler
 app.learn = MIDI learn
@@ -1263,3 +1264,13 @@ settings.tempo_percent = Dynamique si plus de {percent} % du morceau sort d'un t
 settings.tempo_hint = Utilisé à l'analyse. Clic droit sur un morceau pour le régler pour lui seul.
 browser.dynamic = Tempo dynamique
 browser.dynamic_tip = La grille a plus d'un tempo
+
+# Page tabs of the phone layouts.
+page.decks = Platines
+page.mixer = Mixage
+page.fx = FX
+page.library = Collection
+touch.shift = Maj
+touch.menu = Menu
+status.menu_mode = Touchez une commande pour ouvrir son menu
+settings.tips_touch = Afficher des conseils quand le pointeur du trackpad reste sur une commande

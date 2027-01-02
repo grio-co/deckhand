@@ -5,6 +5,9 @@
 
 #include "deckhand/app/local_sync.hpp"
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -16,12 +19,17 @@ namespace ls = local_sync;
 std::string App::local_folder(Library& lib) {
   const std::string set = lib.setting("local.folder");
   if (!set.empty()) return set;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  // In Documents, which the Files app shows; HOME/Music is inside the app's container, out of sight.
+  return (std::filesystem::path(data_dir_) / "Local").string();
+#else
 #ifdef _WIN32
   const char* home = std::getenv("USERPROFILE");
 #else
   const char* home = std::getenv("HOME");
 #endif
   return (std::filesystem::path(home ? home : data_dir_.c_str()) / "Music" / "DeckHand" / "Local").make_preferred().string();
+#endif
 }
 
 void App::local_start() {

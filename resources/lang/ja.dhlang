@@ -87,6 +87,7 @@ status.sample_loaded = サンプラー {slot}: {title}
 fx.on = ON
 
 # スキン、パネル、設定、サンプラー、MIDIラーン、トラック詳細
+app.add_files = 追加…
 app.settings = 設定
 app.sampler = サンプラー
 app.learn = MIDIラーン
@@ -1263,3 +1264,13 @@ settings.tempo_percent = 曲の {percent}% を超える部分が単一テンポ�
 settings.tempo_hint = 解析時に使われます。曲を右クリックすると個別に指定できます。
 browser.dynamic = 可変テンポ
 browser.dynamic_tip = グリッドに複数のテンポがあります
+
+# Page tabs of the phone layouts.
+page.decks = デッキ
+page.mixer = ミキサー
+page.fx = FX
+page.library = ライブラリ
+touch.shift = Shift
+touch.menu = メニュー
+status.menu_mode = コントロールをタップするとメニューが開きます
+settings.tips_touch = トラックパッドのポインタを合わせるとヒントを表示
