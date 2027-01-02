@@ -147,6 +147,11 @@ void    dh_app_hover(dh_app* app, float x_px, float y_px);
 /* True while a deck plays, as of the last frame. A shell on a system where the core cannot hold off idle sleep itself
    (iOS) does it with this. */
 bool    dh_app_keep_awake(const dh_app* app);
+/* What the fingers should feel since the last call, the strongest of it (dh_config.touch only; UI thread, after each
+   dh_app_frame). Tick: a fader, knob or jog wheel moving. Tap: a button, or taking hold of a jog wheel. Detent: a fader
+   or knob at its resting point or an end. Pad: a performance pad. A device that cannot vibrate need not ask. */
+typedef enum { DH_HAPTIC_NONE = 0, DH_HAPTIC_TICK, DH_HAPTIC_TAP, DH_HAPTIC_DETENT, DH_HAPTIC_PAD } dh_haptic;
+dh_haptic dh_app_take_haptic(dh_app* app);
 /* The app's window left the screen (true) or came back (false). A phone or tablet may end a process that is in the
    background without telling it: while it is there and no deck plays, the core keeps the decks saved and counts as
    closed properly, so the next start does not report a crash. */

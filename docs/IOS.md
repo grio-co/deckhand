@@ -32,6 +32,8 @@ The Xcode project is generated from `platform/ios/project.yml` (needs `brew inst
   being entered again meanwhile). Folders picked this way are the export targets, so a USB stick is picked once through
   "Other folder...". Documents shows in Files (`UIFileSharingEnabled`); "Open in DeckHand" and audio drag and drop are
   supported. Background audio via `UIBackgroundModes: audio`.
+- `Haptics.swift`: plays what the core says a finger should feel (`dh_app_take_haptic`, rules in `src/app/haptics.hpp`), once per
+  frame. iPads have no haptic hardware. Off with the system's own switch (Settings > Sounds & Haptics > System Haptics).
 - Closing: iOS ends an app in the background without calling `applicationWillTerminate` (memory pressure, an update, a
   reinstall from Xcode), so the core's "closed properly" marker (`session.running`) would stay and the next start would
   report a crash. The scene delegate tells the core when the window leaves the screen and comes back

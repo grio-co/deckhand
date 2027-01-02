@@ -1,5 +1,7 @@
 # iOS changelog
 ## Unreleased
+- Haptic feedback on an iPhone: pads, buttons, faders and knobs (ticks, and a bump at the resting point and the ends) and jog wheels (ticks that get harder the faster they spin).
+- On a touch screen faders and knobs stick at their resting point until pushed past it, and jog wheels have some weight.
 - The screen neither dims nor locks while DeckHand is open, whether or not a deck plays.
 - The decks of the last run come back when their tracks are outside the app's folder (iCloud Drive, other Files locations): saved file access is opened before the core starts. A track that may not be opened shows its error on the deck and is logged.
 - No false "DeckHand did not close properly last time": in the background with nothing playing, the decks are saved and the run counts as closed (`dh_app_set_background`), because iOS ends a background app without telling it.

@@ -2183,6 +2183,7 @@ void dh_app_scroll(dh_app* app, float x, float y, float, float dy) { app->app.sc
 void dh_app_context_click(dh_app* app, float x, float y) { app->app.context_click(x, y); }
 void dh_app_hover(dh_app* app, float x, float y) { app->app.hover(x, y); }
 bool dh_app_keep_awake(const dh_app* app) { return app->app.keep_awake(); }
+dh_haptic dh_app_take_haptic(dh_app* app) { return static_cast<dh_haptic>(app->app.take_haptic()); }
 void dh_app_set_background(dh_app* app, bool background) { app->app.set_background(background); }
 void dh_app_set_host_menu(dh_app* app, bool shown) { app->app.set_host_menu(shown); }
 uint32_t dh_app_menu(dh_app* app, dh_menu_entry* out, uint32_t cap) { return app->app.host_menu(out, cap); }

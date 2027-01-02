@@ -1201,6 +1201,10 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
     jog_deck_ = di;
     jog_top_ = dist < rad * 0.78f;
     jog_angle_ = pa;
+    jog_felt_ = {};
+    jog_weight_ = {};
+    jog_at_ = now_;
+    felt(Haptic::Tap);
     if (jog_top_) {
       c.op = Op::JogTouch;
       c.i = 1;
@@ -1212,7 +1216,11 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
     if (da > kPi) da -= 2 * kPi;
     if (da < -kPi) da += 2 * kPi;
     jog_angle_ = pa;
-    if (std::fabs(da) > 1e-4f) {
+    const double dt = now_ - jog_at_;
+    jog_at_ = now_;
+    if (const Haptic h = jog_felt_.move(da, dt); h != Haptic::None) felt(h);
+    if (touch_) da = static_cast<float>(jog_weight_.move(da, dt));
+    if (std::fabs(da) > 1e-5f) {
       c.op = Op::JogTurn;
       c.d = da / (2 * kPi);
       c.i = jog_top_ ? 1 : 0;
@@ -1220,6 +1228,12 @@ void App::draw_jog(int di, const Rect& r, const DeckView& v, Color base, const s
     }
   }
   if (jog_deck_ == di && !in_.down) {
+    if (const double left = jog_weight_.let_go(); std::fabs(left) > 1e-5) {  // the platter arrives where the finger left it
+      c.op = Op::JogTurn;
+      c.d = left / (2 * kPi);
+      c.i = jog_top_ ? 1 : 0;
+      engine_->send(c);
+    }
     if (jog_top_) {
       c.op = Op::JogTouch;
       c.i = 0;
@@ -1341,6 +1355,7 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
     for (std::size_t s = 0; touch_ && !overlay_open() && s < extra_pad_.size(); ++s) {  // further fingers
       const auto& e = gesture_.extra()[s];
       if (e.id < 0 || !e.in.pressed || !pr.contains(e.in.x, e.in.y)) continue;
+      felt(Haptic::Pad);
       std::string error;
       if (mode == 2) {
         apply_control(*engine_, dn + ".beatjump", true, static_cast<double>(pad_cfg_.jump[k] * pad_jump_scale(pad_jump_page_)), error);
@@ -1353,6 +1368,7 @@ void App::draw_pads(const ui::Target& t, const skin::ResolvedWidget& w, const Re
       }
     }
     if (!clicked(pr)) continue;
+    felt(Haptic::Pad);
     std::string error;
     if (mode == 1) {
       pad_fx(di, k, true);

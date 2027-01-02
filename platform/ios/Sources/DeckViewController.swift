@@ -89,6 +89,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
     private var deck: DeckView { view as! DeckView }
     private let audio = AudioSessionManager()
     private let files = FileAccess()
+    private let haptics = Haptics()
     private var touchIDs: [UITouch: UInt32] = [:]
     private var secondary = Set<UITouch>()  // secondary clicks: not pointers
     private var lastSize = CGSize.zero, lastInsets = UIEdgeInsets.zero
@@ -209,6 +210,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
             core.setDisplay(size: size, scale: view.contentScaleFactor, insets: insets)
         }
         guard let f = core.frame(dt: 1.0 / 60) else { return }
+        haptics.play(core.takeHaptic())
         renderer.draw(frame: f.pointee, in: deck)
         stayAwake()  // checked each frame: a system sheet shown over the app may have switched it back
         if f.pointee.wants_text_input != deck.isFirstResponder {
@@ -218,6 +220,7 @@ final class DeckViewController: UIViewController, MTKViewDelegate, UIDropInterac
 
     // MARK: touch -> pointer events (pixels)
     private func send(_ touches: Set<UITouch>, _ kind: dh_ptr_kind) {
+        if kind == DH_PTR_DOWN { haptics.prepare() }
         let s = deck.contentScaleFactor
         for t in touches {
             var id = touchIDs[t]
