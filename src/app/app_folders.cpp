@@ -10,6 +10,7 @@
 #include "app_impl.hpp"
 #include "deckhand/app/metadata_job.hpp"
 #include "deckhand/core/utf8_path.hpp"
+#include "deckhand/library/cloud.hpp"
 
 namespace deckhand {
 
@@ -31,6 +32,14 @@ std::int64_t App::add_track_file(Library& lib, const std::string& path, bool* fr
   if (existing) {
     lib.record_fingerprint(*existing);  // tracks added by earlier versions get one the next time they are seen
     return *existing;
+  }
+  if (cloud_only(path)) {  // listed by its name; the rest follows when the file is here (finish_cloud_track)
+    const std::u8string stem = utf8_path(path).stem().u8string();
+    NewTrack t;
+    t.path = path;
+    t.title.assign(stem.begin(), stem.end());
+    rows_dirty_ = true;
+    return lib.upsert_track(t);
   }
   FileTags tags;
   read_file_tags(path, tags);
@@ -55,6 +64,23 @@ std::int64_t App::add_track_file(Library& lib, const std::string& path, bool* fr
   rows_dirty_ = true;
   if (analyser_) analyser_->enqueue(id);
   return id;
+}
+
+// A track that was added while its file was only in the cloud, and whose file is here now.
+bool App::finish_cloud_track(Library& lib, std::int64_t id, const std::string& path) {
+  if (path_missing(path) || cloud_only(path)) return false;
+  FileTags tags;
+  read_file_tags(path, tags);
+  NewTrack t;
+  t.path = path;
+  t.title = tags.title;
+  t.artist = tags.artist;
+  t.album = tags.album;
+  t.duration_ms = tags.duration_ms;
+  lib.fill_unread_track(id, t);
+  lib.record_fingerprint(id);
+  rows_dirty_ = true;
+  return true;
 }
 
 void App::add_music_folder(const std::string& dir_in) {
@@ -113,6 +139,15 @@ void App::scan_job(Library& lib) {
       } catch (const std::exception& e) {
         DH_LOG(Warn, "folder scan of %s failed: %s", root.c_str(), e.what());
       }
+      for (const std::int64_t id : lib.unread_tracks_in(root)) {
+        if (quit_.load()) break;
+        try {
+          const auto row = lib.track(id);
+          if (row && finish_cloud_track(lib, id, row->path) && analyser_) analyser_->enqueue(id);
+        } catch (const std::exception& e) {
+          DH_LOG(Warn, "could not read track %lld: %s", static_cast<long long>(id), e.what());
+        }
+      }
     }
   }
   std::vector<std::int64_t> added;
@@ -121,7 +156,7 @@ void App::scan_job(Library& lib) {
       bool fresh = false;
       const std::int64_t id = add_track_file(lib, scan_todo_.front(), &fresh);
       scan_added_ += fresh ? 1 : 0;
-      if (fresh) added.push_back(id);
+      if (fresh && !lib.unread_track(id)) added.push_back(id);  // one that is only in the cloud cannot be looked up yet
     } catch (const std::exception& e) {
       DH_LOG(Warn, "could not add %s: %s", scan_todo_.front().c_str(), e.what());
     }

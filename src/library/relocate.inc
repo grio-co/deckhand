@@ -228,6 +228,34 @@ RelocateResult Library::relocate_apply(const std::vector<RelocateMatch>& matches
   return res;
 }
 
+bool Library::unread_track(std::int64_t track_id) {
+  Stmt s(db_, "SELECT coalesce(content_hash, '') = '' FROM tracks WHERE id = ?1");
+  s.bind(1, track_id);
+  return s.step() && s.i64(0) != 0;
+}
+
+std::vector<std::int64_t> Library::unread_tracks_in(const std::string& dir_in) {
+  const std::string dir = slashes(dir_in);
+  std::vector<std::int64_t> out;
+  Stmt s(db_, "SELECT t.id, r.last_seen_path, t.rel_path FROM tracks t JOIN library_roots r ON r.id = t.root_id"
+              " WHERE coalesce(t.content_hash, '') = '' ORDER BY t.id");
+  while (s.step()) {
+    const std::string path = slashes(join_path(s.text(1), s.text(2)));
+    if (path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 && (dir.back() == '/' || path[dir.size()] == '/')) out.push_back(s.i64(0));
+  }
+  return out;
+}
+
+void Library::fill_unread_track(std::int64_t track_id, const NewTrack& tags) {
+  const std::string name = file_name_of(tags.path), stem = name.substr(0, name.find_last_of('.'));
+  Stmt u(db_, "UPDATE tracks SET title = CASE WHEN ?1 <> '' AND (coalesce(title, '') = '' OR title = ?2) THEN ?1 ELSE title END,"
+              " artist = CASE WHEN coalesce(artist, '') = '' THEN ?3 ELSE artist END,"
+              " album = CASE WHEN coalesce(album, '') = '' THEN ?4 ELSE album END,"
+              " duration_ms = CASE WHEN coalesce(duration_ms, 0) = 0 THEN ?5 ELSE duration_ms END WHERE id = ?6");
+  u.bind(1, tags.title).bind(2, stem).bind(3, tags.artist).bind(4, tags.album).bind(5, tags.duration_ms).bind(6, track_id);
+  u.run();
+}
+
 void Library::record_fingerprint(std::int64_t track_id) {
   std::string path;
   std::int64_t known_size = 0;

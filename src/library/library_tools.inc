@@ -525,8 +525,9 @@ struct Sha256 {
   }
 };
 
-// Empty on a read error.
+// Empty on a read error, and for a file that is only in the cloud: looking for duplicates or moved files downloads nothing.
 std::string hash_file(const std::string& path) {
+  if (cloud_only(path)) return {};
   std::FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return {};
   Sha256 sha;

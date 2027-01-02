@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) once releases begin.
 ## [Unreleased]
 
 ### Added
+- Cloud storage: music folders from iCloud Drive, Google Drive, Box, Dropbox, OneDrive and other providers, through their own
+  apps (docs/CLOUD.md). Files that are only in the cloud are listed by name and downloaded when they are loaded, no longer
+  all at once when the folder is added. Settings, Library shows the cloud drives found and has a way to ask for another.
+  Tracks in a cloud drive now count as not being on this computer, so "Keep on this computer" and automatic copying
+  (off by default) include them.
 - Beat grid tempo: Steady, Automatic (the default) or Dynamic, in Settings and per track from the right-click menu.
   Automatic gives one grid unless more of the track than a chosen percentage (15 %) clearly leaves one tempo. Tracks
   with more than one tempo are marked "~" in the list and collected under "Dynamic tempo" below the Collection.

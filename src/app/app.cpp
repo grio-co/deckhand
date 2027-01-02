@@ -13,6 +13,7 @@
 #include "deckhand/analysis/analysis.hpp"
 #include "deckhand/core/key_math.hpp"
 #include "deckhand/core/utf8_path.hpp"
+#include "deckhand/library/cloud.hpp"
 #include "deckhand/broadcast/json.hpp"
 #include "deckhand/app/chain_presets.hpp"
 #include "deckhand/app/sync_settings.hpp"
@@ -1246,7 +1247,7 @@ std::vector<session_record::Deck> App::decks_on_now() const {
 }
 
 void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_only, double start_ms) {
-  const auto row = lib.track(track_id);
+  auto row = lib.track(track_id);
   if (deck >= 0 && deck < kMaxDecks && !row) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     load_failed_[deck] = track_id;
@@ -1257,13 +1258,17 @@ void App::load_track(Library& lib, int deck, std::int64_t track_id, bool attach_
     decks_[deck].loading = true;
     decks_[deck].error.clear();
   }
+  const bool from_cloud = cloud_only(row->path);  // opening the file downloads it
+  if (from_cloud) set_status(T("cloud.downloading", {{"title", row->title}}));
   std::string error;
   const std::shared_ptr<TrackAudio> audio = decode_file(row->path, error);
-  if (!audio) {
+  if (!audio && from_cloud) error = T("cloud.download_failed", {{"title", row->title}});
+  if (audio && from_cloud && lib.unread_track(track_id) && finish_cloud_track(lib, track_id, row->path)) row = lib.track(track_id);
+  if (!audio || !row) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     decks_[deck].loading = false;
     load_failed_[deck] = track_id;
-    decks_[deck].error = path_missing(row->path) ? T("deck.file_not_found", {{"path", row->path}}) : error;
+    decks_[deck].error = row && path_missing(row->path) ? T("deck.file_not_found", {{"path", row->path}}) : error;
     DH_LOG(Warn, "deck %d: %s", deck + 1, decks_[deck].error.c_str());
     return;
   }

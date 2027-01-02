@@ -628,7 +628,14 @@ class Library {
   RelocateResult relink_track(std::int64_t track_id, const std::string& new_path);
   // Stores the file's size and content hash, so the track can be recognised after a move. Nothing is read when both are
   // known and the file still has that size; a file that changed in place gets a new fingerprint.
+  // A file that is only in the cloud (deckhand/library/cloud.hpp) is left alone: reading it would download it.
   void record_fingerprint(std::int64_t track_id);
+  // Tracks in dir and below whose file was never read: added while it was only in the cloud.
+  std::vector<std::int64_t> unread_tracks_in(const std::string& dir);
+  bool unread_track(std::int64_t track_id);
+  // What the file of such a track says, once it can be read. Only what the library does not know is filled in: an empty
+  // field, or a title that is still the file's name.
+  void fill_unread_track(std::int64_t track_id, const NewTrack& tags);
   // For a file that is about to be added: if exactly one track whose own file has gone is this file (same content; for a
   // track without a fingerprint, same name and length), that track is relinked to `path` and its id returned, keeping its
   // cues, grid and playlists. Nothing is guessed, and a track on an unplugged drive is left alone.

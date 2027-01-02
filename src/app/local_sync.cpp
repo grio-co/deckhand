@@ -1,5 +1,7 @@
 #include "deckhand/app/local_sync.hpp"
 
+#include "deckhand/library/cloud.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -81,6 +83,7 @@ Mode parse_mode(const std::string& s) { return s == "move" ? Mode::Move : s == "
 const char* mode_name(Mode m) { return m == Mode::Move ? "move" : m == Mode::Playlists ? "playlists" : "copy"; }
 
 bool is_local(const std::string& path) {
+  if (!cloud_provider_of(path, home_dir()).empty()) return false;  // the provider's app may take the file off this disk any time
   if (path.empty()) return true;
 #ifdef _WIN32
   const fs::path p(path);
@@ -129,6 +132,11 @@ Result make_local(Library& lib, std::int64_t track_id, const std::string& folder
   }
   const fs::path src(row->path);
   std::error_code ec;
+  const std::string into = fs::path(folder).generic_string() + "/";
+  if (!folder.empty() && src.generic_string().compare(0, into.size(), into) == 0 && fs::exists(src, ec)) {  // a copy already, also when
+    r.status = Result::Status::AlreadyLocal;                                                                // that folder is in a cloud drive
+    return r;
+  }
   if (local(row->path) && fs::exists(src, ec)) {
     r.status = Result::Status::AlreadyLocal;
     return r;

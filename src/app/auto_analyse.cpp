@@ -6,6 +6,8 @@
 #include <memory>
 
 #include "deckhand/analysis/analysis.hpp"
+#include "deckhand/library/cloud.hpp"
+#include "deckhand/core/utf8_path.hpp"
 #include "deckhand/log/log.hpp"
 
 #if defined(__APPLE__)
@@ -241,7 +243,8 @@ void AutoAnalyser::process_again(Library& lib, std::int64_t id, bool& ok, bool& 
   if (playing_holds(id)) return count(again_playing_);
   std::string error;
   std::shared_ptr<TrackAudio> audio;
-  if (!std::filesystem::exists(row->path)) error = "file not found";
+  if (path_missing(row->path)) error = "file not found";
+  else if (cloud_only(row->path)) error = "the file is only in the cloud";  // a large selection would download it all
   else audio = decode_file(row->path, error);
   TrackAnalysis a;
   if (audio) {
@@ -340,7 +343,8 @@ void AutoAnalyser::process(Library& lib, std::int64_t id, bool& ok) {
   if (needs_analysis(lib, id)) {
     std::string error;
     std::shared_ptr<TrackAudio> audio;
-    if (!std::filesystem::exists(row->path)) error = "file not found";
+    if (cloud_only(row->path)) return;  // not a failure: it is queued again once the file is here
+    if (path_missing(row->path)) error = "file not found";
     else audio = decode_file(row->path, error);
     if (!audio) {
       DH_LOG(Warn, "not analysed (%s): %s", row->path.c_str(), error.c_str());

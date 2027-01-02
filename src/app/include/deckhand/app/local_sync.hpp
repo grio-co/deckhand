@@ -21,7 +21,8 @@ enum class Mode { Copy, Move, Playlists };
 Mode parse_mode(const std::string& s);
 const char* mode_name(Mode m);
 
-// True when the path is on the disk this computer starts from (the volume of the home directory or of the root).
+// True when the path is on the disk this computer starts from (the volume of the home directory or of the root) and not
+// in a cloud drive's folder, whose files come and go as the provider's app decides.
 // A path that does not exist is judged by its nearest existing parent.
 bool is_local(const std::string& path);
 

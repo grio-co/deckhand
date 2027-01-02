@@ -2,7 +2,7 @@
 
 DeckHand can keep your library the same on several computers (macOS, Windows, Linux, iOS) and on a USB stick.
 There is no DeckHand server and no account. Sync works through a folder that you already replicate yourself:
-iCloud Drive, Dropbox, OneDrive, Syncthing, a NAS share, or a stick you carry around.
+iCloud Drive, Google Drive, Box, Dropbox, OneDrive ([CLOUD.md](CLOUD.md)), Syncthing, a NAS share, or a stick you carry around.
 
 ## What syncs
 

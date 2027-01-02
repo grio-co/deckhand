@@ -1,3 +1,4 @@
+#include "deckhand/library/cloud.hpp"
 #include "deckhand/library/library.hpp"
 
 #include <algorithm>
